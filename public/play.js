@@ -33,6 +33,8 @@ const G2 = {
   ws: null, sentCards: "", moveAt: 0, moveTimer: null, // the shared room (server/room.js)
   others: new Map(), // peer id -> { color, cards: [[i,x,y,rot,hl]], drag, cur }
   stack: [], // card instances on the board, bottom to top
+  touches: new Map(), // touch pointer id -> [x, y] on screen, for pinch-zoom
+  primary: null, // the touch that started the gesture: only it drags a card or pans
   inst: new Map(), // key -> card instance on the board
   hud: [], // landing page, pile, help button and end card, rebuilt as the view changes
   intro: 1, introTo: 1, introOnce: true,
@@ -314,9 +316,32 @@ const topZ = () => Math.max(0, ...Object.values(G2.me.placed).map((p) => p.z || 
 
 function showIntro(on) { G2.introTo = on ? 1 : 0; animate(); }
 
+// ---- pinch-zoom on touchscreens (#26) ------------------------------------------------------------
+
+function pinchGeom() {
+  const [a, b] = [...G2.touches.values()];
+  return { mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], dist: Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])) };
+}
+/** The board point between the fingers stays between them: zoom by their spread, pan by their middle. */
+function startPinch() { const g = pinchGeom(); G2.drag = { kind: "pinch", d0: g.dist, z0: S.cam.z, at: toWorld(g.mid[0], g.mid[1]) }; }
+function pinchTo() {
+  const d = G2.drag, g = pinchGeom(), z = Math.min(8, Math.max(0.02, d.z0 * g.dist / d.d0));
+  S.cam = { z, x: d.at[0] - g.mid[0] / z, y: d.at[1] - g.mid[1] / z };
+  cameraMoved(); // keeps the camera on the board (#22)
+}
+
 ov.addEventListener("pointerdown", (e) => {
   if (PRESET !== "play") return;
   e.stopImmediatePropagation(); e.preventDefault();
+  if (e.pointerType === "touch") {
+    G2.touches.set(e.pointerId, [e.clientX, e.clientY]);
+    if (G2.touches.size === 1) G2.primary = e.pointerId;
+    if (G2.touches.size >= 2) {
+      // A second finger pinches, unless a card is in hand or the instructions are up.
+      if (G2.touches.size === 2 && G2.introTo < 0.5 && (!G2.drag || G2.drag.kind === "pan")) { ov.setPointerCapture(e.pointerId); startPinch(); }
+      return;
+    }
+  }
   if (e.button !== 0) return;
   ov.setPointerCapture(e.pointerId);
   const sx = e.clientX, sy = e.clientY, [wx, wy] = toWorld(sx, sy);
@@ -367,6 +392,9 @@ function dragTo(sx, sy) {
 ov.addEventListener("pointermove", (e) => {
   if (PRESET !== "play") return;
   e.stopImmediatePropagation();
+  if (G2.touches.has(e.pointerId)) G2.touches.set(e.pointerId, [e.clientX, e.clientY]);
+  if (G2.drag?.kind === "pinch") { if (G2.touches.size >= 2) pinchTo(); return; }
+  if (e.pointerType === "touch" && e.pointerId !== G2.primary) return; // an extra finger
   const [wx, wy] = toWorld(e.clientX, e.clientY);
   G2.cursor = [Math.round(wx), Math.round(wy)];
   if (G2.drag) dragTo(e.clientX, e.clientY);
@@ -381,6 +409,16 @@ ov.addEventListener("pointermove", (e) => {
 ov.addEventListener("pointerup", (e) => {
   if (PRESET !== "play") return;
   e.stopImmediatePropagation();
+  G2.touches.delete(e.pointerId);
+  if (G2.drag?.kind === "pinch") {
+    // One finger left: it carries on panning.
+    const [id, rest] = [...G2.touches.entries()][0] || [];
+    G2.drag = rest && G2.touches.size === 1 ? { kind: "pan", sx: rest[0], sy: rest[1], cam: { ...S.cam } } : null;
+    G2.primary = G2.drag ? id : null;
+    return;
+  }
+  if (e.pointerType === "touch" && e.pointerId !== G2.primary) return; // an extra finger lifted: the card stays in hand
+  if (e.pointerType === "touch") G2.primary = null;
   const d = G2.drag; G2.drag = null; ov.style.cursor = "default";
   if (!d) return;
   if (d.kind === "new") {
@@ -399,7 +437,7 @@ ov.addEventListener("pointerup", (e) => {
 // The instructions are a page, not the board: no zooming or panning under them.
 ov.addEventListener("wheel", (e) => { if (PRESET === "play" && G2.introTo > 0.5) { e.preventDefault(); e.stopImmediatePropagation(); } }, { capture: true, passive: false });
 for (const t of ["gesturestart", "gesturechange"]) addEventListener(t, (e) => { if (PRESET === "play" && G2.introTo > 0.5) e.preventDefault(); }, { passive: false });
-ov.addEventListener("pointercancel", () => { if (PRESET === "play") { G2.drag = null; assemble(); } }, true);
+ov.addEventListener("pointercancel", (e) => { if (PRESET === "play") { G2.touches.delete(e.pointerId); G2.drag = null; assemble(); } }, true);
 ov.addEventListener("dblclick", (e) => {
   if (PRESET !== "play") return;
   e.stopImmediatePropagation(); e.preventDefault();
