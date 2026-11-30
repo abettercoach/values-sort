@@ -33,12 +33,9 @@ const G2 = {
   ws: null, sentCards: "", moveAt: 0, moveTimer: null, // the shared room (server/room.js)
   others: new Map(), // peer id -> { color, cards: [[i,x,y,rot,hl]], drag, cur }
   stack: [], // card instances on the board, bottom to top
-<<<<<<< HEAD
   boil: "off", // "off" | "subtle" | "full" (see BOIL)
-=======
   touches: new Map(), // touch pointer id -> [x, y] on screen, for pinch-zoom
   primary: null, // the touch that started the gesture: only it drags a card or pans
->>>>>>> main
   inst: new Map(), // key -> card instance on the board
   hud: [], // landing page, pile, help button and end card, rebuilt as the view changes
   intro: 1, introTo: 1, introOnce: true,
