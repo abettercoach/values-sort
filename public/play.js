@@ -472,8 +472,9 @@ function animate() {
 // press.boil ("off", "subtle", "full", or true = "full") and, for trying them, by ?boil= in the URL.
 const BOIL = {
   off: null,
-  // A new pull 8 times a second: half the misregistration, texture moving at about a third.
-  subtle: (press) => ({ rate: 8, registration: press.registrationDefault * 0.5, pinholes: 0.35, streaks: 0.3, drift: 0.3, mottle: 0 }),
+  // A new pull 8 times a second: the passes barely wobble (a fifth of full), the texture sparkles
+  // at about a third.
+  subtle: (press) => ({ rate: 8, registration: press.registrationDefault * 0.2, pinholes: 0.35, streaks: 0.3, drift: 0.3, mottle: 0 }),
   full: (press) => ({ rate: 12, registration: press.registrationDefault }),
 };
 function boilLevel(fromDeck) {
@@ -489,9 +490,31 @@ function boilLevel(fromDeck) {
   const base = applyCamera;
   applyCamera = function () {
     base();
-    if (PRESET !== "play" || !G2.boil || !BOIL[G2.boil]) return;
+    if (PRESET !== "play" || !S.press.boil || !BOIL[G2.boil]) return;
     press.boil = { ...BOIL[G2.boil](press), edges: tiny, tooth: tiny, paperTexture: tiny };
   };
+}
+
+/**
+ * Boiling redraws every frame, which competes with loading (fonts, and drawing every card the
+ * first time). So the boil waits until the fonts are in and everything on screen is drawn, and
+ * stays drawn for a moment; then it starts. Gives up waiting after 6 s.
+ */
+function boilWhenSettled() {
+  if (G2.boil === "off") return;
+  const t0 = performance.now();
+  let calm = 0;
+  const tick = () => {
+    const ready = document.fonts?.status !== "loading" && atlas.settled;
+    calm = ready ? calm + 1 : 0;
+    if ((calm >= 4 && performance.now() - t0 > 800) || performance.now() - t0 > 6000) {
+      S.press.boil = true; // the room keeps drawing frames while this is on
+      requestRender();
+      return;
+    }
+    setTimeout(tick, 100);
+  };
+  tick();
 }
 
 // ---- the overlay: cursors and halos in each player's ink -----------------------------------------
@@ -609,7 +632,7 @@ async function startPlay() {
   if (deck.press) S.press = deck.press;
   S.press.view = "print";
   G2.boil = boilLevel(S.press.boil);
-  S.press.boil = G2.boil !== "off"; // the room keeps drawing frames while this is on
+  S.press.boil = false; // still while loading: boilWhenSettled() turns it on
   buildPress(); afterInkChange(); loadFonts();
   let st = null;
   try { st = JSON.parse(localStorage.getItem(STORE_KEY) || "null"); } catch {}
@@ -617,6 +640,7 @@ async function startPlay() {
   S.cam = { z: START_ZOOM, x: -W / 2 / START_ZOOM, y: -H / 2 / START_ZOOM };
   G2.intro = G2.introTo = 1;
   assemble(); cameraMoved();
+  boilWhenSettled();
 }
 
 // What others send is checked before it's drawn: the server checks it too, but trust neither.
