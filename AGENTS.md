@@ -58,8 +58,8 @@ Every command is a `just` recipe (`justfile`). Tools come from mise (`mise.toml`
 |---|---|
 | `just setup` | Install dependencies from `package-lock.json` |
 | `just dev` | Run the server (`server/index.js`) at http://localhost:8000 |
-| `just check` | Lint + typecheck + all tests. **Run before calling anything done.** (Lint is minimal until #6.) |
-| `just test` / `just lint` / `just typecheck` | The parts of `check` |
+| `just check` | Lint + typecheck + all tests. **Run before calling anything done.** |
+| `just test` / `just lint` / `just typecheck` | The parts of `check`. Lint (`tools/check.mjs`): JSON parses, JS and `index.html` scripts compile, Node pins match. No typecheck yet. |
 | `just labels` | Create or update the GitHub labels |
 
 New dependencies: pin exact versions, and only versions published at least 7 days ago.
@@ -76,6 +76,7 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 | `public/cards.json` / `public/scenes.json` | Card designs, swatches, press settings / landing, pile, help, end card |
 | `public/fonts/` | Zorzal and Sato (commercial web licenses) |
 | `reference/` | The full Riso Room editor, UI sketches, and the 117-card deck board (not deployed) |
+| `tools/` | Dev scripts (`check.mjs` for `just lint`) |
 | `HANDOFF.md` | How the prototype works and what comes next |
 | `docs/architecture.md` | Current design (living; updated with each accepted ADR) |
 | `docs/decisions/` | ADRs (numbered, short; accepted ADRs are not edited, only superseded) |
