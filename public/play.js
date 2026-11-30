@@ -32,6 +32,7 @@ const G2 = {
   me: { color: null, order: [], placed: {}, savedAt: 0 },
   ws: null, sentCards: "", moveAt: 0, moveTimer: null, // the shared room (server/room.js)
   others: new Map(), // peer id -> { color, cards: [[i,x,y,rot,hl]], drag, cur }
+  stack: [], // card instances on the board, bottom to top
   inst: new Map(), // key -> card instance on the board
   hud: [], // landing page, pile, help button and end card, rebuilt as the view changes
   intro: 1, introTo: 1, introOnce: true,
@@ -264,15 +265,15 @@ G2.hudObjs = new Map();
 /** Puts the board's objects in drawing order: the others' cards, yours, the one being dragged,
  *  then everything pinned to the screen. */
 function assemble() {
-  const list = [];
+  const list = [], stack = []; // stack: the board's cards, bottom to top (outlines are hidden under higher cards)
   for (const [peer, o] of G2.others) {
-    for (const [i, x, y, rot] of o.cards || []) if (!(o.drag && o.drag[0] === i)) { const c = instance(peer + ":" + i, i); placeCard(c, x, y, 1, rot); list.push(...c.all); }
-    if (o.drag) { const [i, x, y, k, rot] = o.drag; const c = instance(peer + ":" + i, i); placeCard(c, x, y, k, rot); list.push(...c.all); }
+    for (const [i, x, y, rot] of o.cards || []) if (!(o.drag && o.drag[0] === i)) { const c = instance(peer + ":" + i, i); placeCard(c, x, y, 1, rot); list.push(...c.all); stack.push(c); }
+    if (o.drag) { const [i, x, y, k, rot] = o.drag; const c = instance(peer + ":" + i, i); placeCard(c, x, y, k, rot); list.push(...c.all); stack.push(c); }
   }
   const mine = Object.entries(G2.me.placed).sort((a, b) => (a[1].z || 0) - (b[1].z || 0));
   for (const [i, pl] of mine) {
     if (G2.drag?.i === Number(i)) continue;
-    const c = instance("me:" + i, Number(i)); placeCard(c, pl.x, pl.y, 1, pl.rot || 0); list.push(...c.all);
+    const c = instance("me:" + i, Number(i)); placeCard(c, pl.x, pl.y, 1, pl.rot || 0); list.push(...c.all); stack.push(c);
   }
   // Cards no longer shown leave the board.
   const live = new Set(list);
@@ -289,6 +290,7 @@ function assemble() {
   }
   // The card in your hand goes over everything, the pile included.
   S.objects = [...list, ...hud, ...(G2.drag?.c ? G2.drag.c.all : [])];
+  G2.stack = G2.drag?.c ? [...stack, G2.drag.c] : stack;
   changedLive();
 }
 
@@ -339,8 +341,9 @@ ov.addEventListener("pointerdown", (e) => {
     G2.inst.set("me:" + i, c);
     assemble(); return;
   }
+  // Scrolling pans with a mouse or trackpad. Touch still pans by dragging: phones have no other way yet.
+  if (e.pointerType !== "touch") return;
   G2.drag = { kind: "pan", sx, sy, cam: { ...S.cam } };
-  ov.style.cursor = "grabbing";
 }, true);
 
 function dragTo(sx, sy) {
@@ -390,7 +393,7 @@ ov.addEventListener("pointerup", (e) => {
   } else if (d.kind === "move" && d.moved) {
     const pl = G2.me.placed[d.i]; pl.x = Math.round(d.x); pl.y = Math.round(d.y);
     save();
-  }
+  } else if (d.kind === "move") save(); // a click brings the card forward: keep that too
   assemble(); share();
 }, true);
 // The instructions are a page, not the board: no zooming or panning under them.
@@ -443,6 +446,25 @@ function animate() {
   addEventListener("resize", () => { if (G2.deck) assemble(); });
 }
 
+// ---- the camera stays on the board ---------------------------------------------------------------
+
+// The press only prints within ±ORIGIN board units, and the pinned layers (pile, help button,
+// instructions) sit at the window's edges. So the whole window must stay inside the board: zoom out
+// only until it fits, and pan only to the board's edge (#22).
+{
+  const base = cameraMoved;
+  cameraMoved = function () {
+    if (PRESET === "play") {
+      const lim = ORIGIN * 0.95, c = S.cam;
+      const zMin = Math.max(W, H) / (2 * lim);
+      if (c.z < zMin) { const mx = c.x + W / 2 / c.z, my = c.y + H / 2 / c.z; c.z = zMin; c.x = mx - W / 2 / c.z; c.y = my - H / 2 / c.z; }
+      c.x = Math.min(lim - W / c.z, Math.max(-lim, c.x));
+      c.y = Math.min(lim - H / c.z, Math.max(-lim, c.y));
+    }
+    base();
+  };
+}
+
 // ---- the overlay: cursors and halos in each player's ink -----------------------------------------
 
 {
@@ -465,20 +487,39 @@ function animate() {
     c.moveTo(h.cx + h.r + 4, h.cy); c.arc(h.cx, h.cy, h.r + 4, 0, Math.PI * 2);
     if (G2.finish) { const u = screenUnit(); c.rect(40 * u, 40 * u, 520 * u, reflectH() * u); }
     c.clip("evenodd");
-    const halo = (box, color, wide) => {
-      // Sized to the card on screen: full width on a card of 150 px and up, thinner as it shrinks.
-      const [x, y] = toScreen(box.cx, box.cy), s = box.s * z, f = Math.max(0.2, Math.min(1, s / 150)), pad = (wide ? 7 : 4) * f;
-      c.save(); c.translate(x, y); c.rotate((box.rot || 0) * D2R);
-      c.strokeStyle = color; c.lineWidth = Math.max(0.75, (wide ? 6 : 2.5) * f);
-      c.beginPath(); c.roundRect(-s / 2 - pad, -s / 2 - pad, s + 2 * pad, s + 2 * pad, 8 * z + pad); c.stroke();
-      c.restore();
-    };
-    // Others' cards wear their ink; a card someone marked (step 3) wears it wide.
+    // Outlines, by painting: on a layer of their own, go through the board's cards bottom to top.
+    // Each card first erases its paper from the layer (hiding the outlines of cards under it),
+    // then draws its own outline. What's on top always wins, whatever the order or overlap (#19).
+    const ink = new Map(); // card instance -> [color, wide]
     for (const [peer, o] of G2.others) {
-      for (const [i, , , , hl] of o.cards || []) { const k = G2.inst.get(peer + ":" + i); if (k?.box) halo(k.box, o.color, hl); }
-      if (o.drag) { const k = G2.inst.get(peer + ":" + o.drag[0]); if (k?.box) halo(k.box, o.color, false); }
+      for (const [i, , , , hl] of o.cards || []) { const k = G2.inst.get(peer + ":" + i); if (k) ink.set(k, [o.color, !!hl]); }
+      if (o.drag) { const k = G2.inst.get(peer + ":" + o.drag[0]); if (k) ink.set(k, [o.color, false]); }
     }
-    for (const [i, pl] of Object.entries(G2.me.placed)) if (pl.hl) { const k = G2.inst.get("me:" + i); if (k?.box) halo(k.box, G2.me.color, true); }
+    for (const [i, pl] of Object.entries(G2.me.placed)) if (pl.hl) { const k = G2.inst.get("me:" + i); if (k) ink.set(k, [G2.me.color, true]); }
+    if (ink.size) {
+      const L = G2.haloLayer || (G2.haloLayer = document.createElement("canvas")), h = L.getContext("2d");
+      if (L.width !== Math.round(W * DPR) || L.height !== Math.round(H * DPR)) { L.width = Math.round(W * DPR); L.height = Math.round(H * DPR); }
+      h.setTransform(DPR, 0, 0, DPR, 0, 0); h.clearRect(0, 0, W, H);
+      for (const card of G2.stack) {
+        const box = card.box;
+        if (!box) continue;
+        const [x, y] = toScreen(box.cx, box.cy), s = box.s * z, bleed = BLEED * (box.s / CARD) * z;
+        h.save(); h.translate(x, y); h.rotate((box.rot || 0) * D2R);
+        // Its paper (printed card plus bleed) hides whatever is under it.
+        h.globalCompositeOperation = "destination-out";
+        h.beginPath(); h.roundRect(-s / 2 - bleed, -s / 2 - bleed, s + 2 * bleed, s + 2 * bleed, 8 * z + bleed); h.fill();
+        h.globalCompositeOperation = "source-over";
+        const mark = ink.get(card);
+        if (mark) {
+          // Just outside the paper; full width on a card of 150 px and up, thinner as it shrinks.
+          const [color, wide] = mark, f = Math.max(0.2, Math.min(1, s / 150)), pad = bleed + (wide ? 5 : 3) * f;
+          h.strokeStyle = color; h.lineWidth = Math.max(0.75, (wide ? 6 : 2.5) * f);
+          h.beginPath(); h.roundRect(-s / 2 - pad, -s / 2 - pad, s + 2 * pad, s + 2 * pad, 8 * z + pad); h.stroke();
+        }
+        h.restore();
+      }
+      c.drawImage(L, 0, 0, W, H);
+    }
     // Everyone else's cursor, in their ink. No names: the room has no identities.
     for (const [, o] of G2.others) {
       if (!o.cur) continue;
@@ -504,7 +545,8 @@ const r1 = (v) => Math.round(v * 10) / 10;
  */
 function share() {
   if (!G2.ws) return;
-  const cards = Object.entries(G2.me.placed).filter(([i]) => G2.drag?.i !== Number(i) || G2.drag.kind !== "move").map(([i, p]) => [Number(i), r1(p.x), r1(p.y), r1(p.rot || 0), p.hl ? 1 : 0]);
+  // Bottom to top: others draw your cards in this order, so a card you bring forward is on top for them too.
+  const cards = Object.entries(G2.me.placed).sort((a, b) => (a[1].z || 0) - (b[1].z || 0)).filter(([i]) => G2.drag?.i !== Number(i) || G2.drag.kind !== "move").map(([i, p]) => [Number(i), r1(p.x), r1(p.y), r1(p.rot || 0), p.hl ? 1 : 0]);
   const key = G2.me.color + JSON.stringify(cards);
   if (key !== G2.sentCards) { G2.sentCards = key; send({ t: "cards", c: G2.me.color, cards }); }
   sendMove();
@@ -552,11 +594,25 @@ const okCards = (a) => (Array.isArray(a) ? a.filter((x) => Array.isArray(x) && N
 const okDrag = (d) => (Array.isArray(d) && Number.isInteger(d[0]) && d[0] >= 0 && d[0] < G2.deck.length && d.slice(1, 5).every(Number.isFinite) ? d : null);
 const okCur = (c) => (Array.isArray(c) && c.length === 2 && c.every(Number.isFinite) ? c : null);
 
+/**
+ * No two players share an ink: if someone already in the room has yours, take an unused one.
+ * Only the newcomer changes (this runs on joining), so players already there keep theirs.
+ */
+function freeInk() {
+  const used = new Set([...G2.others.values()].map((o) => o.color.toLowerCase()));
+  if (!used.has(G2.me.color.toLowerCase())) return;
+  const free = PALETTE.map((p) => p[1]).filter((c) => !used.has(c));
+  if (!free.length) return; // more players than inks
+  G2.me.color = free[Math.floor(Math.random() * free.length)];
+  save(); share(); // the card list carries the ink, so this resends it
+}
+
 function onRoom(m) {
   if (!m || typeof m !== "object") return;
   if (m.t === "hello" && m.peers && typeof m.peers === "object") {
     G2.others.clear();
     for (const [id, p] of Object.entries(m.peers)) if (p) G2.others.set(id, { color: okColor(p.c), cards: okCards(p.cards), drag: okDrag(p.drag), cur: okCur(p.cur) });
+    freeInk();
   } else if (typeof m.id !== "string") return;
   else if (m.t === "cards") {
     const o = G2.others.get(m.id) || { drag: null, cur: null };

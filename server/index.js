@@ -71,13 +71,16 @@ export const server = createServer(async (req, res) => {
   if (!info.isFile()) return send(res, 404, "Not found");
 
   const type = TYPES[extname(file).toLowerCase()] || "application/octet-stream";
-  res.writeHead(200, {
-    ...HEADERS,
-    "Content-Type": type,
-    "Content-Length": info.size,
-    // HTML always revalidates so a deploy shows up at once; the rest can cache briefly.
-    "Cache-Control": type.startsWith("text/html") ? "no-cache" : "public, max-age=300",
-  });
+  // Every file revalidates, so a deploy (or a local edit) shows up on the next load, never a mix of
+  // old and new files. Unchanged files answer 304 with no body, so this stays cheap.
+  const modified = new Date(Math.floor(info.mtimeMs / 1000) * 1000);
+  const cache = { "Cache-Control": "no-cache", "Last-Modified": modified.toUTCString() };
+  const since = Date.parse(req.headers["if-modified-since"] || "");
+  if (!Number.isNaN(since) && modified.getTime() <= since) {
+    res.writeHead(304, { ...HEADERS, ...cache });
+    return res.end();
+  }
+  res.writeHead(200, { ...HEADERS, ...cache, "Content-Type": type, "Content-Length": info.size });
   if (req.method === "HEAD") return res.end();
   createReadStream(file).pipe(res);
 });
