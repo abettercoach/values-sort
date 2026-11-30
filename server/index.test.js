@@ -1,0 +1,56 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { request } from "node:http";
+import { server } from "./index.js";
+
+let base;
+before(() => new Promise((ok) => server.listen(0, () => {
+  base = `http://127.0.0.1:${server.address().port}`;
+  ok();
+})));
+after(() => new Promise((ok) => server.close(ok)));
+
+// Raw request so paths like /../ reach the server unnormalized.
+function get(path, method = "GET") {
+  return new Promise((ok, fail) => {
+    const req = request(base + "/", { method, path }, (res) => {
+      let body = "";
+      res.on("data", (c) => (body += c));
+      res.on("end", () => ok({ status: res.statusCode, headers: res.headers, body }));
+    });
+    req.on("error", fail);
+    req.end();
+  });
+}
+
+test("serves the landing page with no-referrer and no caching", async () => {
+  const r = await get("/");
+  assert.equal(r.status, 200);
+  assert.match(r.headers["content-type"], /text\/html/);
+  assert.equal(r.headers["referrer-policy"], "no-referrer");
+  assert.equal(r.headers["cache-control"], "no-cache");
+});
+
+test("serves JS, JSON and fonts with the right types", async () => {
+  assert.match((await get("/play.js")).headers["content-type"], /text\/javascript/);
+  assert.match((await get("/cards.json")).headers["content-type"], /application\/json/);
+  assert.equal((await get("/fonts/Zorzal-Regular.otf", "HEAD")).headers["content-type"], "font/otf");
+});
+
+test("health check", async () => {
+  const r = await get("/healthz");
+  assert.equal(r.status, 200);
+  assert.equal(r.body, "ok");
+});
+
+test("refuses paths outside public/", async () => {
+  for (const p of ["/../package.json", "/%2e%2e/package.json", "/fonts/../../package.json", "/..%2fserver/index.js"]) {
+    assert.equal((await get(p)).status, 404, p);
+  }
+});
+
+test("missing files, folders and other methods", async () => {
+  assert.equal((await get("/nope.js")).status, 404);
+  assert.equal((await get("/fonts")).status, 404);
+  assert.equal((await get("/", "POST")).status, 405);
+});
