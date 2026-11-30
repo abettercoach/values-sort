@@ -48,8 +48,9 @@ How we work: `docs/process/working-agreement.md`
 Tool versions are pinned in `mise.toml` (ADR-0002). First-time setup: `docs/process/dev-setup.md`.
 GitHub access and tokens: `docs/process/github-setup.md`.
 
-Hosting is one Railway service (ADR-0003): it serves `public/` (static, no build) and, from M1,
-runs our own WebSocket relay. Deploying is set up in M0 (#3).
+Hosting is one Railway service (ADR-0003): it serves `public/` (static, no build) and runs our own
+WebSocket relay. `main` deploys to production; every PR gets a preview environment with its own
+link and its own room. Give the owner the preview link to check a PR on real devices.
 
 ## Commands
 Every command is a `just` recipe (`justfile`). Tools come from mise (`mise.toml`).
