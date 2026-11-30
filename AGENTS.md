@@ -54,8 +54,8 @@ Every command is a `just` recipe (`justfile`). Tools come from mise (`mise.toml`
 
 | Command | What |
 |---|---|
-| `just dev` | Serve `public/` at http://localhost:8000 |
-| `just check` | Lint + typecheck + all tests. **Run before calling anything done.** (Placeholder until M0 decides what it checks.) |
+| `just dev` | Run the server (`server/index.js`) at http://localhost:8000 |
+| `just check` | Lint + typecheck + all tests. **Run before calling anything done.** (Lint is minimal until #6.) |
 | `just test` / `just lint` / `just typecheck` | The parts of `check` |
 | `just labels` | Create or update the GitHub labels |
 
@@ -64,7 +64,8 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 ## Repo map
 | Path | What |
 |---|---|
-| `public/` | The site, as deployed: static files, no build |
+| `server/` | The Node server (no npm packages yet): serves `public/`, `/healthz`; the relay from M1. Logs no requests. |
+| `public/` | The site: static files, no build |
 | `public/index.html` | Riso Room (canvas + press) in "play" mode |
 | `public/play.js` | The game: pile, dragging, halos, cursors, popups, finish, saving, `playConnect()` |
 | `public/riso-strands.js` | The riso press (vendored build; to be replaced by the riso.strands beta) |

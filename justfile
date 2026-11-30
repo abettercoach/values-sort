@@ -11,18 +11,24 @@ setup:
 
 # Run the app in dev mode
 dev:
-    cd public && python3 -m http.server 8000
+    node server/index.js
 
 # Lint, typecheck, and test: run before every PR
 check: lint typecheck test
 
 # Run all tests
 test:
-    @echo "test: no tests yet"
+    node --test
 
 # Lint and format check (no changes)
 lint:
-    @echo "lint: nothing to lint yet"
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # Railway reads the Node version from package.json, mise from mise.toml: they must match.
+    pkg=$(node -p 'require("./package.json").engines.node')
+    mse=$(sed -n 's/^node = "\(.*\)"/\1/p' mise.toml)
+    [[ "$pkg" == "$mse" ]] || { echo "Node pins differ: package.json $pkg, mise.toml $mse"; exit 1; }
+    echo "lint: Node pins match ($pkg); more checks in #6"
 
 # Typecheck
 typecheck:

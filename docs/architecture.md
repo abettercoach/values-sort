@@ -14,7 +14,8 @@ in the room and stores nothing (AGENTS.md hard rule 3). The prototype is describ
 | `public/index.html` | HTML/JS | Riso Room in "play" mode: canvas, overlay, press | Prototype (HANDOFF.md) |
 | `public/play.js` | JS | The game; rebuilds `S.objects` each frame; `playConnect()` is the realtime seam | Prototype |
 | `public/riso-strands.js` | JS (WebGL) | The riso press (vendored build) | Prototype |
-| Relay (M1) | Node + `ws` | Serves `public/`; forwards presence within a room; keeps nothing after a player leaves | ADR-0003 |
+| `server/index.js` | Node 26 (built-ins only) | Serves `public/` (and `/fonts/` from `FONTS_DIR` if set), `/healthz`; logs no requests | ADR-0003, #3 |
+| Relay (M1) | Node + `ws` | Added to `server/`: forwards presence within a room; keeps nothing after a player leaves | ADR-0003 |
 | Hosting | Railway (Hobby) | One service; Postgres later for M2 | ADR-0003 |
 
 ## Data
