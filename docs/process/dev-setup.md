@@ -30,12 +30,12 @@ packages (the lockfiles). So a fresh machine is these steps, in order.
 5. **Clone the repo** with that token (nothing is saved to git's config):
    ```
    mkdir -p ~/Documents/Dev && cd ~/Documents/Dev
-   GH_TOKEN="$(security find-generic-password -s gh-token-{{PROJECT}} -a "$USER" -w)" \
-     ~/.local/bin/mise x gh@2.103.3 -- gh repo clone {{GH_OWNER}}/{{PROJECT}}
+   GH_TOKEN="$(security find-generic-password -s gh-token-values-sort -a "$USER" -w)" \
+     ~/.local/bin/mise x gh@2.103.3 -- gh repo clone abettercoach/values-sort
    ```
 6. **In the repo:**
    ```
-   cd ~/Documents/Dev/{{PROJECT}}
+   cd ~/Documents/Dev/values-sort
    mise trust && mise install
    direnv allow
    ```
@@ -52,4 +52,5 @@ show the token.
 
 ## Not in the repo
 - **The token:** only in the Keychain. Make a new one per machine.
-<!-- seed: real data, models, anything else to back up or recreate -->
+- **Font source files and licenses** for Zorzal and Sato: kept by the owner, outside the repo.
+- No player data exists anywhere to back up: by design, nothing is stored server-side.

@@ -1,0 +1,583 @@
+"use strict";
+(() => {
+// Values Sort: a card sort several people play at once on one board, printed by the Riso Room's
+// press. Each player sorts their own deck; everyone sees everyone's cards and cursors, each in
+// that player's own riso ink. Runs inside the room (PRESET "play"): the room draws, this file
+// decides what's on the board and handles the pointer.
+
+const PALETTE = [
+  ["Fluorescent Pink", "#ff48b0"], ["Blue", "#0078bf"], ["Orange", "#ff6c2f"], ["Green", "#00a95c"],
+  ["Teal", "#00838a"], ["Purple", "#765ba7"], ["Scarlet", "#f65058"], ["Sunflower", "#ffb511"],
+  ["Cornflower", "#62a8e5"], ["Fluorescent Green", "#44d62c"], ["Violet", "#9d7ad2"], ["Turquoise", "#00aa93"],
+];
+const CARD = 360; // a card's side in board units
+const BLEED = 7; // paper past the printed edge, in board units
+const START_ZOOM = 0.2;
+// The underlined phrases on the landing page (where their underline runs in the 1440 × 900 sketch)
+// and what each opens. Only Yes is the designer's copy; the rest are drafts to replace.
+const TIPS = [
+  { line: [57, 449, 101], text: "Yes. Yes means Yes.\n\nThese are values you resonate with. They represent what matters to you. How you like to live.\n\nSometimes our values are in conflict with each other. That's cool too." },
+  { line: [119, 449, 207], text: "Maybe.\n\nThese matter some of the time, or to some part of you. Leave them here while you think. You can always move them later." },
+  { line: [285, 449, 318], text: "No.\n\nThey may be someone else's values. They may be yours in the future. They may have been yours in the past. But not today. Saying No is what gives the Yes pile its meaning." },
+  { line: [245, 564, 332], text: "Should?\n\nAre you drawn to some values because its expected by family, community, or peers? Shoulds can feel like doubt, pressure, or a forced sense of duty. Sometimes the values we pick up aren't the values we want.\n\nAnd yet some, or even many, of the values we were taught are values we are genuinely aligned with.\n\nWhich Shoulds to let go and which Shoulds to embrace, only you can tell." },
+  { line: [60, 714, 608], text: "Does it make you light up? Is it motivating, or perhaps profoundly soothing?\n\nWhat moves some people is different from what moves others, and yet we all have values that make us look forward to another day." },
+];
+const COMPANY = { line: [1097, 121, 1390], right: true, text: "You have company.\n\nOther people are sorting their own decks on this same board. You see their cursors and their cards, each in their own ink.\n\nYou can't move their cards, and they can't move yours." };
+const REFLECTION = "Look at the cards you marked.\n\nWhat do they have in common? Which one would you act on this week?";
+const STORE_KEY = "values-sort-1";
+
+const G2 = {
+  deck: null, // the cards: { name, objects } in card units
+  scene: null, // landing page, pile, help button, end card, from the sketches
+  me: { color: null, order: [], placed: {}, savedAt: 0 },
+  uid: null, db: null, room: null, user: null,
+  others: new Map(), // peer -> { by, color, cards: [[i,x,y,rot,hl]], drag, cur }
+  names: {},
+  inst: new Map(), // key -> card instance on the board
+  hud: [], // landing page, pile, help button and end card, rebuilt as the view changes
+  intro: 1, introTo: 1, introOnce: true,
+  drag: null,
+  layoutKey: "",
+  saveTimer: 0,
+};
+
+// ---- small helpers ------------------------------------------------------------------------------
+
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = (t) => t * t * (3 - 2 * t);
+const clamp01 = (t) => Math.max(0, Math.min(1, t));
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+function rotPt(x, y, cx, cy, deg) {
+  if (!deg) return [x, y];
+  const a = deg * D2R, c = Math.cos(a), s = Math.sin(a), dx = x - cx, dy = y - cy;
+  return [cx + dx * c - dy * s, cy + dx * s + dy * c];
+}
+/** A drawing scaled by k and moved by (ox, oy), then turned by rot degrees about (cx, cy). */
+function placeObj(src, k, ox, oy, rot = 0, cx = 0, cy = 0) {
+  const o = JSON.parse(JSON.stringify(src));
+  o.x = ox + src.x * k; o.y = oy + src.y * k; o.w = src.w * k; o.h = src.h * k;
+  // Text keeps a fixed inner padding (PAD) at every size: scale what's inside it, so lines break the same.
+  if (o.t === "text" || o.t === "note") { o.x = ox + (src.x + PAD) * k - PAD; o.y = oy + (src.y + PAD) * k - PAD; o.w = (src.w - 2 * PAD) * k + 2 * PAD; o.h = (src.h - 2 * PAD) * k + 2 * PAD; }
+  for (const f of ["size", "st", "r", "tracking", "outline", "wt", "trap"]) if (typeof o[f] === "number" && !(f === "wt" && o.t !== "pen" && o.t !== "line")) o[f] *= k;
+  if (o.fill && typeof o.fill.sp === "number") o.fill.sp *= k;
+  if (o.pts) o.pts = o.pts.map((v, i) => (i % 2 ? oy : ox) + v * k);
+  if (rot) {
+    if (o.pts) for (let i = 0; i < o.pts.length; i += 2) [o.pts[i], o.pts[i + 1]] = rotPt(o.pts[i], o.pts[i + 1], cx, cy, rot);
+    else { const [nx, ny] = rotPt(o.x + o.w / 2, o.y + o.h / 2, cx, cy, rot); o.x = nx - o.w / 2; o.y = ny - o.h / 2; o.rot = (o.rot || 0) + rot; }
+  }
+  return o;
+}
+/** Overwrites a board object with freshly placed values, keeping its id (and so its cached type). */
+function refresh(target, fresh) {
+  for (const k of Object.keys(target)) if (k !== "id" && k !== "in" && k !== "g" && !(k in fresh)) delete target[k];
+  Object.assign(target, fresh); target._bb = null; bound(target);
+}
+const recipeOf = (o) => (o.ink ? o.ink.slice() : swatchAmounts(o.sw || "a").slice());
+
+// ---- cards on the board ---------------------------------------------------------------------------
+
+/** One card on the board: a clipping frame (its corners rounded, turned with the card), the design,
+ *  and its printed edge. Placed by its top-left corner (x, y) in board units, k times its size. */
+function cardInstance(key, i) {
+  const tpl = G2.deck[i], gmap = new Map();
+  const frame = make({ t: "frame", x: 0, y: 0, w: CARD, h: CARD, clip: true, noBorder: true, noLabel: true, text: "" });
+  const objs = tpl.objects.map((src) => {
+    const o = make(JSON.parse(JSON.stringify(src)));
+    o.in = frame.id;
+    if (src.g) { if (!gmap.has(src.g)) gmap.set(src.g, S.nextGroup++); o.g = gmap.get(src.g); }
+    return o;
+  });
+  const edge = make({ t: "rect", x: 0, y: 0, w: CARD, h: CARD, st: 2.5, r: 8, sw: "a", in: frame.id });
+  // The card's stock: solid paper a little wider than its printed edge, so cards under it don't show through.
+  const back = make({ t: "rect", x: 0, y: 0, w: CARD, h: CARD, r: 8, sw: "paper", noClip: true });
+  return { key, i, frame, back, objs, edge, all: [back, frame, ...objs, edge], at: null };
+}
+function placeCard(c, x, y, k = 1, rot = 0) {
+  const at = `${x.toFixed(2)},${y.toFixed(2)},${k.toFixed(4)},${rot.toFixed(2)}`;
+  if (c.at === at) return;
+  c.at = at;
+  const s = CARD * k, cx = x + s / 2, cy = y + s / 2, tpl = G2.deck[c.i];
+  refresh(c.frame, { t: "frame", x, y, w: s, h: s, clip: true, noBorder: true, noLabel: true, text: "", r: 8 * k, rot: rot || undefined });
+  const m = BLEED * k;
+  refresh(c.back, { t: "rect", x: x - m, y: y - m, w: s + 2 * m, h: s + 2 * m, r: (8 + BLEED) * k, rot: rot || undefined, sw: "paper", noClip: true });
+  tpl.objects.forEach((src, j) => { const o = placeObj(src, k, x, y, rot, cx, cy); if (c.objs[j].g) o.g = c.objs[j].g; refresh(c.objs[j], o); });
+  refresh(c.edge, placeObj({ t: "rect", x: 0, y: 0, w: CARD, h: CARD, st: 2.5, r: 8, sw: "a" }, k, x, y, rot, cx, cy));
+  c.box = { cx, cy, s, rot };
+}
+function instance(key, i) {
+  let c = G2.inst.get(key);
+  if (!c || c.i !== i) { c = cardInstance(key, i); G2.inst.set(key, c); }
+  return c;
+}
+
+// ---- the view: what's on the board, in drawing order ---------------------------------------------
+
+function screenUnit() { return Math.max(0.55, Math.min(1.25, Math.min(W / 1440, H / 900))); }
+const sw2w = (sx, sy) => toWorld(sx, sy);
+/** A drawing from the 1440 × 900 sketches, pinned to the screen: anchored at (ax, ay) in screen px,
+ *  its own coordinates relative to (rx, ry) in the sketch. */
+function pinned(src, u, ax, ay, rx = 0, ry = 0, rot = 0, pcx = 0, pcy = 0) {
+  const z = S.cam.z, [wx, wy] = sw2w(ax, ay), k = u / z;
+  const o = placeObj({ ...src, x: src.x - rx, y: src.y - ry, pts: src.pts?.map((v, i) => v - (i % 2 ? ry : rx)) }, k, wx, wy, rot, ...sw2w(pcx, pcy));
+  o.noClip = true;
+  return o;
+}
+
+const remaining = () => G2.me.order.filter((i) => !(i in G2.me.placed) && !(G2.drag?.fromPile && G2.drag.i === i));
+function pileGeom() {
+  const u = screenUnit();
+  return { u, cx: W - 180 * u, cy: H - 178 * u, s: 344 * u, rot: -12.2 };
+}
+/** A popup's box on screen: beside the instructions, or under the note it explains. */
+function tipBox(tip, u) {
+  // As tall as its text (at least the sketch's box); a long text widens the box, then moves it up, to stay on screen.
+  const top = tip.right ? 150 : 348, room = H / u - 24 - top;
+  let w = 456, h = 0;
+  for (w of [456, 560, 680]) { h = Math.max(tip.right ? 200 : 460, layoutText(tip.text, 28.5, w - 38 - 2 * PAD, textStyle({ weight: 400 })).length * 28.5 * LH + 72); if (h <= room) break; }
+  const y = Math.max(tip.right ? 150 : 170, Math.min(top, H / u - 24 - h));
+  if (tip.right) return { x: W - (40 + w) * u, y: y * u, w: w * u, h: h * u };
+  return { x: 492 * u, y: y * u, w: w * u, h: h * u };
+}
+/** The underlined phrase under a screen point, while the instructions are up. */
+function tipAt(sx, sy) {
+  const u = screenUnit();
+  for (const tip of TIPS) { const [x0, y, x1] = tip.line; if (sx >= x0 * u - 4 && sx <= x1 * u + 4 && sy >= (y - 36) * u && sy <= (y + 6) * u) return tip; }
+  if (G2.others.size) { const ax = W - 1440 * u, [x0, y, x1] = COMPANY.line; if (sx >= ax + x0 * u - 4 && sx <= ax + x1 * u + 4 && sy >= (y - 38) * u && sy <= (y + 6) * u) return COMPANY; }
+  return null;
+}
+/** Which link of the end card is under a screen point. */
+function endLinkAt(sx, sy) {
+  const g = G2.endGeom; if (!g || G2.top) return null;
+  const [wx, wy] = toWorld(sx, sy), [lx, ly] = rotPt(wx, wy, g.cx, g.cy, -g.rot), k = g.s / CARD;
+  const cx = (lx - (g.cx - g.s / 2)) / k, cy = (ly - (g.cy - g.s / 2)) / k;
+  return g.links.find((l) => cx >= l.x0 && cx <= l.x1 && cy >= l.y0 && cy <= l.y1)?.link || null;
+}
+/** The reflection's height in sketch units, from its text. */
+function reflectH() { return layoutText(REFLECTION, 30, 520 - 44 - 2 * PAD, textStyle({ font: "Fraunces" })).length * 30 * 1.2 * 1.25 + 60; }
+function finish(on) {
+  G2.finish = on;
+  if (on) {
+    // Fly to the cards you marked, or all of yours if you marked none.
+    const ids = Object.entries(G2.me.placed).filter(([, p]) => p.hl).map(([i]) => i);
+    const show = (ids.length ? ids : Object.keys(G2.me.placed)).map((i) => G2.inst.get("me:" + i)?.frame).filter(Boolean);
+    if (show.length) {
+      // Frame them beside the reflection, clear of the end card.
+      const u = screenUnit(), b = selBounds(show), r = { x0: 600 * u, y0: 40 * u, x1: W - 40 * u, y1: H - 300 * u };
+      const z = Math.min(1.2, (r.x1 - r.x0) / (b.w + 80), (r.y1 - r.y0) / (b.h + 80));
+      flyTo({ z, x: b.x + b.w / 2 - (r.x0 + r.x1) / 2 / z, y: b.y + b.h / 2 - (r.y0 + r.y1) / 2 / z });
+    }
+    showIntro(false);
+  }
+  assemble();
+}
+function startOver() {
+  G2.confirmReset = false; G2.finish = false;
+  G2.me.placed = {}; G2.me.order = shuffle(G2.deck.map((_, i) => i));
+  save(); share(); showIntro(true);
+  S.cam = { z: START_ZOOM, x: -W / 2 / START_ZOOM, y: -H / 2 / START_ZOOM }; cameraMoved();
+}
+function helpGeom() { const u = screenUnit(); return { u, cx: (14 + 38) * u, cy: H - (110 - 38) * u, r: 40 * u }; }
+
+/** Rebuilds the pinned parts (landing page, pile, help button, end card) for the current view. */
+function layoutHUD() {
+  const u = screenUnit(), z = S.cam.z, a = ease(G2.intro), sc = G2.scene, out = [];
+  const keep = (key, o) => { let t = G2.hudObjs.get(key); if (!t) { t = make(o); G2.hudObjs.set(key, t); } else refresh(t, o); out.push(t); return t; };
+  // Landing page: a paper cover that gives way to the board as the instructions fade.
+  if (a > 0.01) {
+    const [x0, y0] = sw2w(0, 0);
+    keep("cover", { t: "rect", x: x0, y: y0, w: W / z, h: H / z, sw: "paper", fill: { style: "linear", from: a, to: a, angle: 90 }, noClip: true });
+    sc.intro.forEach((src, j) => {
+      const o = pinned(src, u, 0, 0);
+      if (o.sw === "paper") o.fill = { ...(o.fill || {}), style: o.fill?.style || "linear", from: a, to: a };
+      else { o.ink = recipeOf(src).map((v) => v * a); }
+      keep("intro" + j, o);
+    });
+  }
+  // The pile, bottom right: the cards under the top one, a paper cut with a gap, then the top card.
+  const left = remaining(), p = pileGeom();
+  const pileSrc = sc.pile.slice(0, 4); // stipple, lines, wood, crosshatch, from the sketch
+  const under = Math.min(4, Math.max(0, left.length - 1));
+  const pc = [1088 + 172, 550 + 172]; // the sketch's pile centre
+  pileSrc.slice(0, under).forEach((src, j) => keep("under" + j, pinned(src, u, p.cx, p.cy, pc[0], pc[1])));
+  if (left.length) {
+    // The top card knocks out the pile under it with a negative trap: a ring of bare paper.
+    const s = p.s / z, [cx, cy] = sw2w(p.cx, p.cy);
+    keep("cut", { t: "rect", x: cx - s / 2, y: cy - s / 2, w: s, h: s, r: 8 * s / CARD, rot: p.rot, sw: "paper", trap: -0.7, noClip: true });
+    G2.top = { i: left[0], cx, cy, k: s / CARD, rot: p.rot };
+    if (a > 0.01) {
+      const d = sc.drag, o = pinned(d, u, p.cx, p.cy, pc[0], pc[1]);
+      o.ink = recipeOf(d).map((v) => v * a);
+      keep("dragHint", o);
+    }
+  } else {
+    G2.top = null;
+    // That's all the cards.
+    const s = p.s / z, [cx, cy] = sw2w(p.cx, p.cy), e = sc.end;
+    keep("endCut", { t: "rect", x: cx - s / 2, y: cy - s / 2, w: s, h: s, r: 8 * s / CARD, rot: e.rot, sw: "paper", trap: -0.7, noClip: true });
+    keep("endEdge", { t: "rect", x: cx - s / 2, y: cy - s / 2, w: s, h: s, r: 8 * s / CARD, rot: e.rot, st: 2.5 * s / CARD, sw: "a", noClip: true });
+    const k = s / CARD;
+    // Lines in the card's own units (360 across), turned with it; two of them are links.
+    const lines = [["That's all the cards.", 70], ["When you're done,", 150], ["continue to finish", 188, "finish"], [G2.confirmReset ? "start over? click again." : "or start over.", 226, "reset"]];
+    const st = textStyle({ font: e.font, size: e.size }), x0 = 36, links = [];
+    lines.forEach(([text, y, link], j) => {
+      keep("endLine" + j, placeObj({ t: "text", x: x0 - PAD, y: y - PAD, w: 330, h: 10, text, size: e.size, font: e.font, sw: "a", noClip: true }, k, cx - s / 2, cy - s / 2, e.rot, cx, cy));
+      if (!link) return;
+      const words = link === "reset" && !G2.confirmReset ? "or " : "", from = layoutText(words, e.size, 999, st)[0]?.w || 0;
+      const w = layoutText(text, e.size, 999, st)[0].w - from - (link === "reset" ? layoutText(".", e.size, 999, st)[0].w : 0);
+      keep("endLink" + j, placeObj({ t: "line", pts: [x0 + from, y + 32, x0 + from + w, y + 32], x: 0, y: 0, w: 1, h: 1, wt: 1.5, sw: "a", ink: [0, 0.6, 0, 0], noClip: true }, k, cx - s / 2, cy - s / 2, e.rot, cx, cy));
+      links.push({ link, x0: x0 + from - 6, x1: x0 + from + w + 6, y0: y - 6, y1: y + 38 });
+    });
+    G2.endGeom = { cx, cy, s, rot: e.rot, links };
+  }
+  // Somebody else is here: say so, with what that means a hover away.
+  if (a > 0.01 && G2.others.size) {
+    const ax = W - 1440 * u;
+    const note = pinned({ t: "text", x: 982, y: 29, w: 418, h: 103, text: "you have company!\nwhat does this mean?", size: 28.5, font: "Fraunces", weight: 900, italic: true, align: "right", sw: "2h" }, u, ax, 0);
+    note.ink = [0, a, 0, 0]; keep("company", note);
+    const ul = pinned({ t: "line", pts: [COMPANY.line[0], 121, COMPANY.line[2], 121], x: 0, y: 0, w: 1, h: 1, wt: 2, sw: "2h" }, u, ax, 0);
+    ul.ink = [0, 0.4 * a, 0, 0]; keep("companyLine", ul);
+  }
+  // A popup for the phrase under the pointer, with an arrow from the pointer to it.
+  if (G2.tip && a > 0.5) {
+    const t = G2.tip, b = tipBox(t.tip, u), [bx, by] = sw2w(b.x, b.y), k = u / z;
+    keep("tipEdge", { t: "rect", x: bx, y: by, w: b.w / z, h: b.h / z, sw: "2h", ink: [0, 0.85, 0.85, 0.65], noClip: true });
+    keep("tipPaper", { t: "rect", x: bx + 4 * k, y: by + 3.5 * k, w: (b.w - 8 * u) / z, h: (b.h - 7 * u) / z, sw: "paper", ink: [0, 0, 0, 0], ko: true, trap: 0.65, noClip: true });
+    keep("tipText", placeObj({ t: "text", x: 19.5, y: 34.5, w: b.w / u - 38, h: 10, text: t.tip.text, size: 28.5, weight: 400, sw: "2h" }, k, bx, by));
+    // The arrowhead lands at the middle of the box's near side.
+    const end = t.tip.right ? [b.x + b.w / 2, b.y] : [b.x, b.y + b.h / 2];
+    const [p0, p1] = [sw2w(t.px, t.py), sw2w(end[0], end[1])];
+    keep("tipArrow", { t: "line", pts: [p0[0], p0[1], p1[0], p1[1]], x: 0, y: 0, w: 1, h: 1, wt: 5 * k, head: true, sw: "b", ink: [0, 1, 0, 0], mode: "invert", noClip: true }); // the instructions' own pass, so it inverts them
+  }
+  // Finishing: a reflection, pinned top left, over the cards you marked.
+  if (G2.finish) {
+    const [bx, by] = sw2w(40 * u, 40 * u), k = u / z, w = 520, h = reflectH();
+    keep("refEdge", { t: "rect", x: bx, y: by, w: w * k, h: h * k, sw: "2h", ink: [0, 0.85, 0.85, 0.65], noClip: true });
+    keep("refPaper", { t: "rect", x: bx + 4 * k, y: by + 3.5 * k, w: (w - 8) * k, h: (h - 7) * k, sw: "paper", ink: [0, 0, 0, 0], ko: true, trap: 0.65, noClip: true });
+    keep("refText", placeObj({ t: "text", x: 22, y: 26, w: w - 44, h: 10, text: REFLECTION, size: 30, font: "Fraunces", sw: "a", leading: 1.2 }, k, bx, by));
+  }
+  // The help button, bottom left.
+  const hb = sc.qbtn;
+  hb.forEach((src, j) => keep("help" + j, pinned(src, u, 0, H - 900 * u)));
+  G2.hud = out; G2.hudSet = new Set(out);
+}
+G2.hudObjs = new Map();
+
+/** Puts the board's objects in drawing order: the others' cards, yours, the one being dragged,
+ *  then everything pinned to the screen. */
+function assemble() {
+  const list = [];
+  for (const [peer, o] of G2.others) {
+    for (const [i, x, y, rot] of o.cards || []) if (!(o.drag && o.drag[0] === i)) { const c = instance(peer + ":" + i, i); placeCard(c, x, y, 1, rot); list.push(...c.all); }
+    if (o.drag) { const [i, x, y, k, rot] = o.drag; const c = instance(peer + ":" + i, i); placeCard(c, x, y, k, rot); list.push(...c.all); }
+  }
+  const mine = Object.entries(G2.me.placed).sort((a, b) => (a[1].z || 0) - (b[1].z || 0));
+  for (const [i, pl] of mine) {
+    if (G2.drag?.i === Number(i)) continue;
+    const c = instance("me:" + i, Number(i)); placeCard(c, pl.x, pl.y, 1, pl.rot || 0); list.push(...c.all);
+  }
+  // Cards no longer shown leave the board.
+  const live = new Set(list);
+  for (const [k, c] of G2.inst) if (!live.has(c.frame) && c !== G2.drag?.c && c !== G2.pileCard) G2.inst.delete(k);
+  layoutHUD();
+  // The pile's top card goes over the pile's cut, under the help button.
+  const hud = G2.hud.slice();
+  if (G2.top) {
+    if (!G2.pileCard || G2.pileCard.i !== G2.top.i) G2.pileCard = cardInstance("pile", G2.top.i);
+    const t = G2.top, s = CARD * t.k;
+    placeCard(G2.pileCard, t.cx - s / 2, t.cy - s / 2, t.k, t.rot);
+    const at = hud.findIndex((o) => o === G2.hudObjs.get("cut")) + 1;
+    hud.splice(at, 0, ...G2.pileCard.all);
+  }
+  // The card in your hand goes over everything, the pile included.
+  S.objects = [...list, ...hud, ...(G2.drag?.c ? G2.drag.c.all : [])];
+  changedLive();
+}
+
+// ---- input --------------------------------------------------------------------------------------
+
+function inCard(box, wx, wy) {
+  const [lx, ly] = rotPt(wx, wy, box.cx, box.cy, -(box.rot || 0));
+  return Math.abs(lx - box.cx) <= box.s / 2 && Math.abs(ly - box.cy) <= box.s / 2;
+}
+function myCardAt(wx, wy) {
+  const mine = Object.entries(G2.me.placed).sort((a, b) => (b[1].z || 0) - (a[1].z || 0));
+  for (const [i] of mine) { const c = G2.inst.get("me:" + i); if (c?.box && inCard(c.box, wx, wy)) return Number(i); }
+  return null;
+}
+function onPile(sx, sy) {
+  const p = pileGeom(), [lx, ly] = rotPt(sx, sy, p.cx, p.cy, -p.rot);
+  return Math.abs(lx - p.cx) <= p.s / 2 && Math.abs(ly - p.cy) <= p.s / 2;
+}
+function onHelp(sx, sy) { const h = helpGeom(); return Math.hypot(sx - h.cx, sy - h.cy) <= h.r; }
+const topZ = () => Math.max(0, ...Object.values(G2.me.placed).map((p) => p.z || 0)) + 1;
+
+function showIntro(on) { G2.introTo = on ? 1 : 0; animate(); }
+
+ov.addEventListener("pointerdown", (e) => {
+  if (PRESET !== "play") return;
+  e.stopImmediatePropagation(); e.preventDefault();
+  if (e.button !== 0) return;
+  ov.setPointerCapture(e.pointerId);
+  const sx = e.clientX, sy = e.clientY, [wx, wy] = toWorld(sx, sy);
+  if (onHelp(sx, sy)) { showIntro(G2.introTo < 0.5); return; }
+  const link = endLinkAt(sx, sy);
+  if (link === "finish") { finish(true); return; }
+  if (link === "reset") { if (G2.confirmReset) startOver(); else { G2.confirmReset = true; assemble(); } return; }
+  if (G2.confirmReset) { G2.confirmReset = false; assemble(); }
+  if (G2.finish) { finish(false); return; }
+  if (G2.top && onPile(sx, sy)) {
+    const p = pileGeom(), c = cardInstance("drag", G2.top.i);
+    G2.drag = { kind: "new", i: G2.top.i, c, fromPile: true, sx, sy, k0: p.s / CARD / S.cam.z, off: [p.cx - sx, p.cy - sy], moved: false };
+    dragTo(sx, sy);
+    return;
+  }
+  if (G2.intro > 0.5) return; // the instructions are up: only the pile and the help button answer
+  const i = myCardAt(wx, wy);
+  if (i !== null) {
+    const pl = G2.me.placed[i]; pl.z = topZ();
+    const c = instance("me:" + i, i);
+    G2.drag = { kind: "move", i, c, sx, sy, off: [pl.x - wx, pl.y - wy], moved: false };
+    G2.inst.set("me:" + i, c);
+    assemble(); return;
+  }
+  G2.drag = { kind: "pan", sx, sy, cam: { ...S.cam } };
+  ov.style.cursor = "grabbing";
+}, true);
+
+function dragTo(sx, sy) {
+  const d = G2.drag, z = S.cam.z;
+  if (d.kind === "pan") { S.cam = { ...d.cam, x: d.cam.x - (sx - d.sx) / z, y: d.cam.y - (sy - d.sy) / z }; cameraMoved(); return; }
+  if (Math.hypot(sx - d.sx, sy - d.sy) > 4 && !d.moved) { d.moved = true; if (d.kind === "new") showIntro(false); }
+  if (d.kind === "new") {
+    // Leaving the pile, the card shrinks from its pile size to its size on the board.
+    const t = ease(clamp01(Math.hypot(sx - d.sx, sy - d.sy) / (240 * screenUnit()))), k = lerp(d.k0, 1, t), rot = lerp(-12.2, 0, t);
+    const scx = sx + d.off[0] * (k / d.k0), scy = sy + d.off[1] * (k / d.k0), [wx, wy] = toWorld(scx, scy), s = CARD * k;
+    d.k = k; d.rot = rot; d.x = wx - s / 2; d.y = wy - s / 2;
+    placeCard(d.c, d.x, d.y, k, rot);
+  } else {
+    const [wx, wy] = toWorld(sx, sy), pl = G2.me.placed[d.i];
+    d.x = wx + d.off[0]; d.y = wy + d.off[1];
+    placeCard(d.c, d.x, d.y, 1, pl.rot || 0);
+  }
+  assemble();
+  share();
+}
+ov.addEventListener("pointermove", (e) => {
+  if (PRESET !== "play") return;
+  e.stopImmediatePropagation();
+  const [wx, wy] = toWorld(e.clientX, e.clientY);
+  G2.cursor = [Math.round(wx), Math.round(wy)];
+  if (G2.drag) dragTo(e.clientX, e.clientY);
+  else {
+    const sx = e.clientX, sy = e.clientY;
+    const tip = G2.intro > 0.5 ? tipAt(sx, sy) : null;
+    if (tip || G2.tip) { G2.tip = tip ? { tip, px: sx, py: sy } : null; assemble(); }
+    ov.style.cursor = tip ? "default" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : G2.intro < 0.5 && myCardAt(wx, wy) !== null ? "grab" : "default";
+  }
+  G2.room?.presence({ cur: G2.cursor }).catch(() => {});
+}, true);
+ov.addEventListener("pointerup", (e) => {
+  if (PRESET !== "play") return;
+  e.stopImmediatePropagation();
+  const d = G2.drag; G2.drag = null; ov.style.cursor = "default";
+  if (!d) return;
+  if (d.kind === "new") {
+    if (!d.moved || onPile(e.clientX, e.clientY)) { assemble(); return; } // back onto the pile
+    // Lands at its board size with a slight turn, like a card put down by hand.
+    const s = CARD, cx = d.x + CARD * d.k / 2, cy = d.y + CARD * d.k / 2;
+    G2.me.placed[d.i] = { x: Math.round(cx - s / 2), y: Math.round(cy - s / 2), rot: Math.round((Math.random() * 8 - 4) * 10) / 10, z: topZ() };
+    G2.inst.set("me:" + d.i, d.c);
+    save();
+  } else if (d.kind === "move" && d.moved) {
+    const pl = G2.me.placed[d.i]; pl.x = Math.round(d.x); pl.y = Math.round(d.y);
+    save();
+  }
+  assemble(); share();
+}, true);
+// The instructions are a page, not the board: no zooming or panning under them.
+ov.addEventListener("wheel", (e) => { if (PRESET === "play" && G2.introTo > 0.5) { e.preventDefault(); e.stopImmediatePropagation(); } }, { capture: true, passive: false });
+for (const t of ["gesturestart", "gesturechange"]) addEventListener(t, (e) => { if (PRESET === "play" && G2.introTo > 0.5) e.preventDefault(); }, { passive: false });
+ov.addEventListener("pointercancel", () => { if (PRESET === "play") { G2.drag = null; assemble(); } }, true);
+ov.addEventListener("dblclick", (e) => {
+  if (PRESET !== "play") return;
+  e.stopImmediatePropagation(); e.preventDefault();
+  if (G2.intro > 0.5) return;
+  const [wx, wy] = toWorld(e.clientX, e.clientY), i = myCardAt(wx, wy);
+  if (i === null) return;
+  // Step 3: a card that wakes you up in the morning, marked in your ink.
+  const pl = G2.me.placed[i]; if (pl.hl) delete pl.hl; else pl.hl = 1;
+  save(); share(); requestRender();
+}, true);
+addEventListener("keydown", (e) => {
+  if (PRESET !== "play") return;
+  e.stopImmediatePropagation();
+  if (e.key === "Escape") { if (G2.finish) finish(false); else showIntro(false); }
+  else if (e.key === "?") showIntro(true);
+  else if ((e.metaKey || e.ctrlKey) && ["=", "+", "-", "0"].includes(e.key)) {
+    e.preventDefault();
+    if (G2.introTo > 0.5) return;
+    if (e.key === "0") zoomAt(W / 2, H / 2, START_ZOOM / S.cam.z); else zoomAt(W / 2, H / 2, e.key === "-" ? 0.8 : 1.25);
+  }
+}, true);
+
+// ---- the frame: animation and layout -------------------------------------------------------------
+
+let animating = false;
+function animate() {
+  if (animating) return;
+  animating = true;
+  const step = () => {
+    const d = G2.introTo - G2.intro;
+    G2.intro = Math.abs(d) < 0.01 ? G2.introTo : G2.intro + d * 0.14;
+    assemble();
+    if (G2.intro !== G2.introTo) requestAnimationFrame(step); else animating = false;
+  };
+  requestAnimationFrame(step);
+}
+{
+  // The pinned parts follow the view: re-laid whenever the camera or the window changes.
+  const base = cameraMoved;
+  cameraMoved = function () { base(); if (G2.deck) assemble(); };
+  // A camera flight moves the view without cameraMoved: keep the pinned parts with it.
+  const baseStep = stepAnim;
+  stepAnim = function () { baseStep(); if (G2.deck) { index = null; layoutHUD(); const keep = S.objects.filter((o) => !G2.hudSet?.has(o)); S.objects = keep; assemble(); } };
+  addEventListener("resize", () => { if (G2.deck) assemble(); });
+}
+
+// ---- the overlay: cursors and halos in each player's ink -----------------------------------------
+
+{
+  const base = drawOverlay;
+  drawOverlay = function () {
+    base();
+    if (PRESET !== "play" || !G2.deck) return;
+    const c = octx, z = S.cam.z;
+    c.save();
+    // Halos and cursors stay off the pile and the help button, and fade with the instructions.
+    c.globalAlpha = 1 - ease(G2.intro);
+    if (c.globalAlpha < 0.02) { c.restore(); return; }
+    const p = pileGeom(), h = helpGeom();
+    c.beginPath(); c.rect(0, 0, W, H);
+    c.save(); c.translate(p.cx, p.cy); c.rotate(p.rot * D2R);
+    const ps = p.s / 2 + 6, corner = new DOMMatrix().translate(p.cx, p.cy).rotate(p.rot);
+    c.restore();
+    const pts = [[-ps, -ps], [ps, -ps], [ps, ps], [-ps, ps]].map(([x, y]) => corner.transformPoint({ x, y }));
+    c.moveTo(pts[0].x, pts[0].y); for (const q of pts.slice(1)) c.lineTo(q.x, q.y); c.closePath();
+    c.moveTo(h.cx + h.r + 4, h.cy); c.arc(h.cx, h.cy, h.r + 4, 0, Math.PI * 2);
+    if (G2.finish) { const u = screenUnit(); c.rect(40 * u, 40 * u, 520 * u, reflectH() * u); }
+    c.clip("evenodd");
+    const halo = (box, color, wide) => {
+      // Sized to the card on screen: full width on a card of 150 px and up, thinner as it shrinks.
+      const [x, y] = toScreen(box.cx, box.cy), s = box.s * z, f = Math.max(0.2, Math.min(1, s / 150)), pad = (wide ? 7 : 4) * f;
+      c.save(); c.translate(x, y); c.rotate((box.rot || 0) * D2R);
+      c.strokeStyle = color; c.lineWidth = Math.max(0.75, (wide ? 6 : 2.5) * f);
+      c.beginPath(); c.roundRect(-s / 2 - pad, -s / 2 - pad, s + 2 * pad, s + 2 * pad, 8 * z + pad); c.stroke();
+      c.restore();
+    };
+    // Others' cards wear their ink; a card someone marked (step 3) wears it wide.
+    for (const [peer, o] of G2.others) {
+      for (const [i, , , , hl] of o.cards || []) { const k = G2.inst.get(peer + ":" + i); if (k?.box) halo(k.box, o.color, hl); }
+      if (o.drag) { const k = G2.inst.get(peer + ":" + o.drag[0]); if (k?.box) halo(k.box, o.color, false); }
+    }
+    for (const [i, pl] of Object.entries(G2.me.placed)) if (pl.hl) { const k = G2.inst.get("me:" + i); if (k?.box) halo(k.box, G2.me.color, true); }
+    // Everyone else's cursor, with their name.
+    c.font = `600 11px "IBM Plex Mono", monospace`;
+    for (const [, o] of G2.others) {
+      if (!o.cur) continue;
+      const [x, y] = toScreen(o.cur[0], o.cur[1]);
+      c.fillStyle = o.color;
+      c.beginPath(); c.moveTo(x, y); c.lineTo(x + 3, y + 17); c.lineTo(x + 7.5, y + 12); c.lineTo(x + 14, y + 13); c.closePath(); c.fill();
+      const name = G2.names[o.by] || "";
+      if (name) { const w = c.measureText(name).width; c.fillRect(x + 12, y + 16, w + 10, 17); c.fillStyle = "#f5f0e4"; c.fillText(name, x + 17, y + 28); }
+    }
+    c.restore();
+  };
+}
+
+// ---- state: yours saved, everyone's shared -------------------------------------------------------
+
+function save() {
+  G2.me.savedAt = Date.now();
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(G2.me)); } catch {}
+  clearTimeout(G2.saveTimer);
+  G2.saveTimer = setTimeout(async () => {
+    if (!G2.db || !G2.uid) return;
+    try { await G2.db.doc(`data/users/${G2.uid}/sort`).set(JSON.parse(JSON.stringify(G2.me))); } catch (e) { console.warn("save", e); }
+  }, 600);
+}
+/** Tells the room where your cards are (and the one you're dragging): everyone draws them from this. */
+function share() {
+  if (!G2.room) return;
+  const cards = Object.entries(G2.me.placed).filter(([i]) => G2.drag?.i !== Number(i) || G2.drag.kind !== "move").map(([i, p]) => [Number(i), p.x, p.y, p.rot || 0, p.hl ? 1 : 0]);
+  const d = G2.drag && G2.drag.kind !== "pan" && G2.drag.moved ? [G2.drag.i, Math.round(G2.drag.x), Math.round(G2.drag.y), Math.round((G2.drag.k || 1) * 1000) / 1000, Math.round((G2.drag.rot || (G2.me.placed[G2.drag.i]?.rot ?? 0)) * 10) / 10] : null;
+  G2.room.presence({ c: G2.me.color, cards, drag: d, cur: G2.cursor || null }).catch(() => {});
+}
+function fresh() {
+  const order = shuffle(G2.deck.map((_, i) => i));
+  return { color: PALETTE[Math.floor(Math.random() * PALETTE.length)][1], order, placed: {}, savedAt: 0 };
+}
+function adopt(st) {
+  if (!st || !Array.isArray(st.order) || st.order.length !== G2.deck.length) return false;
+  G2.me = { color: st.color || fresh().color, order: st.order.slice(), placed: JSON.parse(JSON.stringify(st.placed || {})), savedAt: st.savedAt || 0 };
+  return true;
+}
+
+// ---- start --------------------------------------------------------------------------------------
+
+async function startPlay() {
+  const [deck, scene] = await Promise.all([fetch("cards.json").then((r) => r.json()), fetch("scenes.json").then((r) => r.json())]);
+  G2.deck = deck.cards; G2.scene = scene;
+  // Black on paper, four passes, as the cards were drawn.
+  S.swatches = deck.swatches; S.fonts = deck.fonts || [];
+  if (deck.press) S.press = deck.press;
+  S.press.view = "print";
+  buildPress(); afterInkChange(); loadFonts();
+  let st = null;
+  try { st = JSON.parse(localStorage.getItem(STORE_KEY) || "null"); } catch {}
+  if (!adopt(st)) G2.me = fresh();
+  S.cam = { z: START_ZOOM, x: -W / 2 / START_ZOOM, y: -H / 2 / START_ZOOM };
+  G2.intro = G2.introTo = 1;
+  assemble(); cameraMoved();
+}
+
+async function playConnect() {
+  const use = (n) => window.claude?.use ? window.claude.use(n).catch(() => null) : Promise.resolve(null);
+  const [db, user, room] = await Promise.all([use("db"), use("user"), use("room")]);
+  while (!G2.deck) await new Promise((r) => setTimeout(r, 50));
+  G2.user = user;
+  if (user) { try { G2.uid = await user.id(); } catch {} }
+  // Your deck follows you between devices when the page can save it for you.
+  if (db && G2.uid) {
+    G2.db = db;
+    try {
+      const snap = await db.doc(`data/users/${G2.uid}/sort`).get(), d = snap.data();
+      if (d && (d.savedAt || 0) > (G2.me.savedAt || 0) && adopt(d)) assemble();
+      else if (!d) save();
+    } catch (e) { console.warn("load", e); }
+  }
+  if (!room) return;
+  G2.room = room;
+  room.onPeers(async (ch) => {
+    const seen = new Set();
+    for (const p of ch.peers) {
+      if (p.isMe) continue; // you, here or in another tab, are drawn from your own state
+      seen.add(p.peer);
+      const pr = p.presence || {};
+      const color = typeof pr.c === "string" && /^#[0-9a-f]{6}$/i.test(pr.c) ? pr.c : "#88898a";
+      const cards = Array.isArray(pr.cards) ? pr.cards.filter((a) => Array.isArray(a) && Number.isInteger(a[0]) && a[0] >= 0 && a[0] < G2.deck.length && a.slice(1, 4).every(Number.isFinite)).slice(0, G2.deck.length) : [];
+      const drag = Array.isArray(pr.drag) && Number.isInteger(pr.drag[0]) && pr.drag[0] >= 0 && pr.drag[0] < G2.deck.length && pr.drag.slice(1, 5).every(Number.isFinite) ? pr.drag : null;
+      const cur = Array.isArray(pr.cur) && pr.cur.length === 2 && pr.cur.every(Number.isFinite) ? pr.cur : null;
+      G2.others.set(p.peer, { by: p.by, color, cards, drag, cur });
+    }
+    for (const k of [...G2.others.keys()]) if (!seen.has(k)) G2.others.delete(k);
+    // Names for the cursors, as this viewer sees them.
+    const ids = [...new Set([...G2.others.values()].map((o) => o.by).filter(Boolean))];
+    if (ids.length && G2.user) { try { const ps = await G2.user.profiles(ids); for (const id of ids) G2.names[id] = ps[id]?.name || ""; } catch {} }
+    if (G2.deck) assemble();
+  });
+  share();
+}
+
+// The room calls these two; G2 and pileGeom are there for tests.
+Object.assign(window, { startPlay, playConnect, G2, pileGeom, endLinkAt });
+})();
