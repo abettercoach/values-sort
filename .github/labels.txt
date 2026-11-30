@@ -6,5 +6,10 @@ type:spike|fbca04|Time-boxed probe; output is findings
 type:chore|cfd3d7|Maintenance, setup, docs
 type:adr|5319e7|Produces a decision record
 area:process|0e8a16|Docs and how we work
+area:game|0e8a16|The game in play.js: pile, dragging, halos, finish
+area:press|0e8a16|riso-strands and rendering
+area:realtime|0e8a16|The shared room: presence and the realtime service
+area:content|0e8a16|Cards, copy, fonts
+area:deploy|0e8a16|Vercel and hosting
 ready|2ea44f|Clear enough to start
 needs-owner|b60205|Waiting on an owner decision or check

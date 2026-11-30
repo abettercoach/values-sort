@@ -1,6 +1,6 @@
 # Working agreement (v0)
 
-How the owner and AI agents work together on {{PROJECT}}. Changes go through a commit/PR like
+How the owner and AI agents work together on values-sort. Changes go through a commit/PR like
 code, and the reason goes in `retros.md`.
 
 ## Goals
@@ -14,7 +14,13 @@ code, and the reason goes in `retros.md`.
 - New dependencies, languages, or tools
 - UI flows and anything user-facing
 - Changes to this agreement or to process (here or in project-seed)
-<!-- seed: add project-specific items -->
+- Card designs and all player-facing copy: landing page, popups, reflection prompt (agents may
+  draft copy, marked as a draft)
+- The landing page's notice that the room is public
+- The realtime service, and anything stored server-side or shared (needs a privacy discussion)
+- Names on cursors: typed nicknames or none
+- Room rules (e.g. whether players can move each other's cards, one board or room codes)
+- Making the repo or the site public
 
 **The agent decides** (and explains in the PR):
 - Internals within an agreed interface, refactors, tests, naming within a module

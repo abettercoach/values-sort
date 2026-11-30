@@ -11,7 +11,7 @@ setup:
 
 # Run the app in dev mode
 dev:
-    @echo "dev: nothing to run yet"
+    cd public && python3 -m http.server 8000
 
 # Lint, typecheck, and test: run before every PR
 check: lint typecheck test

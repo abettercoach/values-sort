@@ -4,21 +4,33 @@ This is the onboarding doc for **any** AI coding agent (Claude, Codex, Cursor, l
 and for humans. Keep it short. If a fact is load-bearing, it belongs here or in a doc linked
 from here, not in one tool's private memory.
 
-## What {{PROJECT}} is
-{{PROJECT_SUMMARY}}
+## What values-sort is
+A free values card sort that several people play at once on one shared riso board. Coaches use it
+with their clients, and anyone can use it on their own. The look is risograph printing done live
+on the GPU by riso.strands.
 
+Start with `HANDOFF.md` (how the prototype works, and the multiplayer seam to replace).
 Current design: `docs/architecture.md` · Decisions: `docs/decisions/` ·
 How we work: `docs/process/working-agreement.md`
 
 ## Hard rules
-<!-- seed: project-specific rules go first (private data, network, what never leaves the machine).
-     Delete this comment when done. -->
-1. **Never read the Keychain or print tokens.** `GH_TOKEN` comes from the owner's shell.
+1. **The shared room is public by design.** Everyone on the site sees everyone's cards and
+   cursors. The landing page must say so before anyone plays. Don't weaken or hide that notice.
+2. **No identity.** No accounts, analytics, tracking, or third-party scripts that profile people.
+   Nothing a player sorts is tied to who they are. A player's deck lives in their own browser.
+3. **The server stores nothing about players.** Presence lives in memory and clears when a player
+   leaves; no IP addresses or sort data in logs. Any server-side storage, saving, or new way to
+   share results needs a privacy discussion with the owner first.
+4. **No real client data** in the repo, issues, commits, or PRs. Test data is made up.
+5. **Licenses before public.** The repo stays private until the Exploriso spectra are out of
+   `riso-strands.js` and the font licenses are confirmed for a public repo (M0). Never add
+   third-party data, fonts, or assets without a stated license that allows it.
+6. **Never read the Keychain or print tokens.** `GH_TOKEN` comes from the owner's shell.
    No secrets in the repo, issues, commits, or PRs.
-2. **Ask before deciding** anything in the working agreement's "Owner decides" list
-   (interfaces, schemas, new dependencies, UX flows, process changes).
-3. Don't push, open or close issues, or change GitHub settings unless the task says to.
-4. **project-seed changes only as a PR**, and never merge one. The owner reviews and merges.
+7. **Ask before deciding** anything in the working agreement's "Owner decides" list
+   (interfaces, schemas, new dependencies, UX flows, player-facing copy, process changes).
+8. Don't push, open or close issues, or change GitHub settings unless the task says to.
+9. **project-seed changes only as a PR**, and never merge one. The owner reviews and merges.
 
 ## Workflow
 - Work is tracked in **GitHub Issues** (milestones = roadmap phases). One issue → one branch
@@ -34,23 +46,32 @@ How we work: `docs/process/working-agreement.md`
 Tool versions are pinned in `mise.toml` (ADR-0002). First-time setup: `docs/process/dev-setup.md`.
 GitHub access and tokens: `docs/process/github-setup.md`.
 
+The site is static, with no build step. On Vercel (set up in M0), `public/` is the output
+directory: every push to `main` redeploys and every PR gets a preview link.
+
 ## Commands
 Every command is a `just` recipe (`justfile`). Tools come from mise (`mise.toml`).
 
 | Command | What |
 |---|---|
-| `just setup` | Install dependencies from the lockfiles |
-| `just dev` | Run the app in dev mode |
-| `just check` | Lint + typecheck + all tests. **Run before calling anything done.** |
+| `just dev` | Serve `public/` at http://localhost:8000 |
+| `just check` | Lint + typecheck + all tests. **Run before calling anything done.** (Placeholder until M0 decides what it checks.) |
 | `just test` / `just lint` / `just typecheck` | The parts of `check` |
-| `just fmt` | Fix formatting |
+| `just labels` | Create or update the GitHub labels |
 
 New dependencies: pin exact versions, and only versions published at least 7 days ago.
 
 ## Repo map
 | Path | What |
 |---|---|
-| <!-- seed: code folders --> | |
+| `public/` | The site, as deployed: static files, no build |
+| `public/index.html` | Riso Room (canvas + press) in "play" mode |
+| `public/play.js` | The game: pile, dragging, halos, cursors, popups, finish, saving, `playConnect()` |
+| `public/riso-strands.js` | The riso press (vendored build; to be replaced by the riso.strands beta) |
+| `public/cards.json` / `public/scenes.json` | Card designs, swatches, press settings / landing, pile, help, end card |
+| `public/fonts/` | Zorzal and Sato (commercial web licenses) |
+| `reference/` | The full Riso Room editor, UI sketches, and the 117-card deck board (not deployed) |
+| `HANDOFF.md` | How the prototype works and what comes next |
 | `docs/architecture.md` | Current design (living; updated with each accepted ADR) |
 | `docs/decisions/` | ADRs (numbered, short; accepted ADRs are not edited, only superseded) |
 | `docs/process/` | Working agreement, retros, setup guides |
