@@ -32,6 +32,7 @@ const G2 = {
   me: { color: null, order: [], placed: {}, savedAt: 0 },
   ws: null, sentCards: "", moveAt: 0, moveTimer: null, // the shared room (server/room.js)
   others: new Map(), // peer id -> { color, cards: [[i,x,y,rot,hl]], drag, cur }
+  stack: [], // card instances on the board, bottom to top
   inst: new Map(), // key -> card instance on the board
   hud: [], // landing page, pile, help button and end card, rebuilt as the view changes
   intro: 1, introTo: 1, introOnce: true,
@@ -264,15 +265,15 @@ G2.hudObjs = new Map();
 /** Puts the board's objects in drawing order: the others' cards, yours, the one being dragged,
  *  then everything pinned to the screen. */
 function assemble() {
-  const list = [];
+  const list = [], stack = []; // stack: the board's cards, bottom to top (outlines are hidden under higher cards)
   for (const [peer, o] of G2.others) {
-    for (const [i, x, y, rot] of o.cards || []) if (!(o.drag && o.drag[0] === i)) { const c = instance(peer + ":" + i, i); placeCard(c, x, y, 1, rot); list.push(...c.all); }
-    if (o.drag) { const [i, x, y, k, rot] = o.drag; const c = instance(peer + ":" + i, i); placeCard(c, x, y, k, rot); list.push(...c.all); }
+    for (const [i, x, y, rot] of o.cards || []) if (!(o.drag && o.drag[0] === i)) { const c = instance(peer + ":" + i, i); placeCard(c, x, y, 1, rot); list.push(...c.all); stack.push(c); }
+    if (o.drag) { const [i, x, y, k, rot] = o.drag; const c = instance(peer + ":" + i, i); placeCard(c, x, y, k, rot); list.push(...c.all); stack.push(c); }
   }
   const mine = Object.entries(G2.me.placed).sort((a, b) => (a[1].z || 0) - (b[1].z || 0));
   for (const [i, pl] of mine) {
     if (G2.drag?.i === Number(i)) continue;
-    const c = instance("me:" + i, Number(i)); placeCard(c, pl.x, pl.y, 1, pl.rot || 0); list.push(...c.all);
+    const c = instance("me:" + i, Number(i)); placeCard(c, pl.x, pl.y, 1, pl.rot || 0); list.push(...c.all); stack.push(c);
   }
   // Cards no longer shown leave the board.
   const live = new Set(list);
@@ -289,6 +290,7 @@ function assemble() {
   }
   // The card in your hand goes over everything, the pile included.
   S.objects = [...list, ...hud, ...(G2.drag?.c ? G2.drag.c.all : [])];
+  G2.stack = G2.drag?.c ? [...stack, G2.drag.c] : stack;
   changedLive();
 }
 
@@ -466,20 +468,32 @@ function animate() {
     c.moveTo(h.cx + h.r + 4, h.cy); c.arc(h.cx, h.cy, h.r + 4, 0, Math.PI * 2);
     if (G2.finish) { const u = screenUnit(); c.rect(40 * u, 40 * u, 520 * u, reflectH() * u); }
     c.clip("evenodd");
-    const halo = (box, color, wide) => {
+    // A card's paper (printed card plus bleed), as a screen path.
+    const paper = (box) => {
+      const [x, y] = toScreen(box.cx, box.cy), h = (box.s / 2 + BLEED * (box.s / CARD)) * z, a = (box.rot || 0) * D2R;
+      const cs = Math.cos(a), sn = Math.sin(a), pts = [[-h, -h], [h, -h], [h, h], [-h, h]].map(([u, v]) => [x + u * cs - v * sn, y + u * sn + v * cs]);
+      c.moveTo(pts[0][0], pts[0][1]); for (const q of pts.slice(1)) c.lineTo(q[0], q[1]); c.closePath();
+    };
+    const near = (a, b) => Math.hypot(a.cx - b.cx, a.cy - b.cy) < (a.s + b.s) * 0.8;
+    const halo = (card, color, wide) => {
+      const box = card.box, at = G2.stack.indexOf(card), above = at < 0 ? [] : G2.stack.slice(at + 1).filter((o) => o.box && near(o.box, box));
+      c.save();
+      // Hidden wherever a higher card lies on it: one clip per card, so overlapping cards stay hidden too.
+      for (const o of above) { c.beginPath(); c.rect(0, 0, W, H); paper(o.box); c.clip("evenodd"); }
       // Sized to the card on screen: full width on a card of 150 px and up, thinner as it shrinks.
       const [x, y] = toScreen(box.cx, box.cy), s = box.s * z, f = Math.max(0.2, Math.min(1, s / 150)), pad = BLEED * (box.s / CARD) * z + (wide ? 5 : 3) * f; // outside the paper's bleed, at any zoom
       c.save(); c.translate(x, y); c.rotate((box.rot || 0) * D2R);
       c.strokeStyle = color; c.lineWidth = Math.max(0.75, (wide ? 6 : 2.5) * f);
       c.beginPath(); c.roundRect(-s / 2 - pad, -s / 2 - pad, s + 2 * pad, s + 2 * pad, 8 * z + pad); c.stroke();
       c.restore();
+      c.restore();
     };
     // Others' cards wear their ink; a card someone marked (step 3) wears it wide.
     for (const [peer, o] of G2.others) {
-      for (const [i, , , , hl] of o.cards || []) { const k = G2.inst.get(peer + ":" + i); if (k?.box) halo(k.box, o.color, hl); }
-      if (o.drag) { const k = G2.inst.get(peer + ":" + o.drag[0]); if (k?.box) halo(k.box, o.color, false); }
+      for (const [i, , , , hl] of o.cards || []) { const k = G2.inst.get(peer + ":" + i); if (k?.box) halo(k, o.color, hl); }
+      if (o.drag) { const k = G2.inst.get(peer + ":" + o.drag[0]); if (k?.box) halo(k, o.color, false); }
     }
-    for (const [i, pl] of Object.entries(G2.me.placed)) if (pl.hl) { const k = G2.inst.get("me:" + i); if (k?.box) halo(k.box, G2.me.color, true); }
+    for (const [i, pl] of Object.entries(G2.me.placed)) if (pl.hl) { const k = G2.inst.get("me:" + i); if (k?.box) halo(k, G2.me.color, true); }
     // Everyone else's cursor, in their ink. No names: the room has no identities.
     for (const [, o] of G2.others) {
       if (!o.cur) continue;
