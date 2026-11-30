@@ -393,7 +393,7 @@ ov.addEventListener("pointerup", (e) => {
   } else if (d.kind === "move" && d.moved) {
     const pl = G2.me.placed[d.i]; pl.x = Math.round(d.x); pl.y = Math.round(d.y);
     save();
-  }
+  } else if (d.kind === "move") save(); // a click brings the card forward: keep that too
   assemble(); share();
 }, true);
 // The instructions are a page, not the board: no zooming or panning under them.
@@ -487,32 +487,39 @@ function animate() {
     c.moveTo(h.cx + h.r + 4, h.cy); c.arc(h.cx, h.cy, h.r + 4, 0, Math.PI * 2);
     if (G2.finish) { const u = screenUnit(); c.rect(40 * u, 40 * u, 520 * u, reflectH() * u); }
     c.clip("evenodd");
-    // A card's paper (printed card plus bleed), as a screen path.
-    const paper = (box) => {
-      const [x, y] = toScreen(box.cx, box.cy), h = (box.s / 2 + BLEED * (box.s / CARD)) * z, a = (box.rot || 0) * D2R;
-      const cs = Math.cos(a), sn = Math.sin(a), pts = [[-h, -h], [h, -h], [h, h], [-h, h]].map(([u, v]) => [x + u * cs - v * sn, y + u * sn + v * cs]);
-      c.moveTo(pts[0][0], pts[0][1]); for (const q of pts.slice(1)) c.lineTo(q[0], q[1]); c.closePath();
-    };
-    const near = (a, b) => Math.hypot(a.cx - b.cx, a.cy - b.cy) < (a.s + b.s) * 0.8;
-    const halo = (card, color, wide) => {
-      const box = card.box, at = G2.stack.indexOf(card), above = at < 0 ? [] : G2.stack.slice(at + 1).filter((o) => o.box && near(o.box, box));
-      c.save();
-      // Hidden wherever a higher card lies on it: one clip per card, so overlapping cards stay hidden too.
-      for (const o of above) { c.beginPath(); c.rect(0, 0, W, H); paper(o.box); c.clip("evenodd"); }
-      // Sized to the card on screen: full width on a card of 150 px and up, thinner as it shrinks.
-      const [x, y] = toScreen(box.cx, box.cy), s = box.s * z, f = Math.max(0.2, Math.min(1, s / 150)), pad = BLEED * (box.s / CARD) * z + (wide ? 5 : 3) * f; // outside the paper's bleed, at any zoom
-      c.save(); c.translate(x, y); c.rotate((box.rot || 0) * D2R);
-      c.strokeStyle = color; c.lineWidth = Math.max(0.75, (wide ? 6 : 2.5) * f);
-      c.beginPath(); c.roundRect(-s / 2 - pad, -s / 2 - pad, s + 2 * pad, s + 2 * pad, 8 * z + pad); c.stroke();
-      c.restore();
-      c.restore();
-    };
-    // Others' cards wear their ink; a card someone marked (step 3) wears it wide.
+    // Outlines, by painting: on a layer of their own, go through the board's cards bottom to top.
+    // Each card first erases its paper from the layer (hiding the outlines of cards under it),
+    // then draws its own outline. What's on top always wins, whatever the order or overlap (#19).
+    const ink = new Map(); // card instance -> [color, wide]
     for (const [peer, o] of G2.others) {
-      for (const [i, , , , hl] of o.cards || []) { const k = G2.inst.get(peer + ":" + i); if (k?.box) halo(k, o.color, hl); }
-      if (o.drag) { const k = G2.inst.get(peer + ":" + o.drag[0]); if (k?.box) halo(k, o.color, false); }
+      for (const [i, , , , hl] of o.cards || []) { const k = G2.inst.get(peer + ":" + i); if (k) ink.set(k, [o.color, !!hl]); }
+      if (o.drag) { const k = G2.inst.get(peer + ":" + o.drag[0]); if (k) ink.set(k, [o.color, false]); }
     }
-    for (const [i, pl] of Object.entries(G2.me.placed)) if (pl.hl) { const k = G2.inst.get("me:" + i); if (k?.box) halo(k, G2.me.color, true); }
+    for (const [i, pl] of Object.entries(G2.me.placed)) if (pl.hl) { const k = G2.inst.get("me:" + i); if (k) ink.set(k, [G2.me.color, true]); }
+    if (ink.size) {
+      const L = G2.haloLayer || (G2.haloLayer = document.createElement("canvas")), h = L.getContext("2d");
+      if (L.width !== Math.round(W * DPR) || L.height !== Math.round(H * DPR)) { L.width = Math.round(W * DPR); L.height = Math.round(H * DPR); }
+      h.setTransform(DPR, 0, 0, DPR, 0, 0); h.clearRect(0, 0, W, H);
+      for (const card of G2.stack) {
+        const box = card.box;
+        if (!box) continue;
+        const [x, y] = toScreen(box.cx, box.cy), s = box.s * z, bleed = BLEED * (box.s / CARD) * z;
+        h.save(); h.translate(x, y); h.rotate((box.rot || 0) * D2R);
+        // Its paper (printed card plus bleed) hides whatever is under it.
+        h.globalCompositeOperation = "destination-out";
+        h.beginPath(); h.roundRect(-s / 2 - bleed, -s / 2 - bleed, s + 2 * bleed, s + 2 * bleed, 8 * z + bleed); h.fill();
+        h.globalCompositeOperation = "source-over";
+        const mark = ink.get(card);
+        if (mark) {
+          // Just outside the paper; full width on a card of 150 px and up, thinner as it shrinks.
+          const [color, wide] = mark, f = Math.max(0.2, Math.min(1, s / 150)), pad = bleed + (wide ? 5 : 3) * f;
+          h.strokeStyle = color; h.lineWidth = Math.max(0.75, (wide ? 6 : 2.5) * f);
+          h.beginPath(); h.roundRect(-s / 2 - pad, -s / 2 - pad, s + 2 * pad, s + 2 * pad, 8 * z + pad); h.stroke();
+        }
+        h.restore();
+      }
+      c.drawImage(L, 0, 0, W, H);
+    }
     // Everyone else's cursor, in their ink. No names: the room has no identities.
     for (const [, o] of G2.others) {
       if (!o.cur) continue;
@@ -538,7 +545,8 @@ const r1 = (v) => Math.round(v * 10) / 10;
  */
 function share() {
   if (!G2.ws) return;
-  const cards = Object.entries(G2.me.placed).filter(([i]) => G2.drag?.i !== Number(i) || G2.drag.kind !== "move").map(([i, p]) => [Number(i), r1(p.x), r1(p.y), r1(p.rot || 0), p.hl ? 1 : 0]);
+  // Bottom to top: others draw your cards in this order, so a card you bring forward is on top for them too.
+  const cards = Object.entries(G2.me.placed).sort((a, b) => (a[1].z || 0) - (b[1].z || 0)).filter(([i]) => G2.drag?.i !== Number(i) || G2.drag.kind !== "move").map(([i, p]) => [Number(i), r1(p.x), r1(p.y), r1(p.rot || 0), p.hl ? 1 : 0]);
   const key = G2.me.color + JSON.stringify(cards);
   if (key !== G2.sentCards) { G2.sentCards = key; send({ t: "cards", c: G2.me.color, cards }); }
   sendMove();
