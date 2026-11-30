@@ -37,6 +37,17 @@ test("serves JS, JSON and fonts with the right types", async () => {
   assert.equal((await get("/fonts/Zorzal-Regular.otf", "HEAD")).headers["content-type"], "font/otf");
 });
 
+test("every file revalidates, and unchanged files answer 304", async () => {
+  const r = await get("/play.js");
+  assert.equal(r.headers["cache-control"], "no-cache");
+  assert.ok(r.headers["last-modified"]);
+  const again = await new Promise((ok, fail) => {
+    const req = request(base + "/play.js", { headers: { "If-Modified-Since": r.headers["last-modified"] } }, (res) => { res.resume(); res.on("end", () => ok(res)); });
+    req.on("error", fail); req.end();
+  });
+  assert.equal(again.statusCode, 304);
+});
+
 test("health check", async () => {
   const r = await get("/healthz");
   assert.equal(r.status, 200);
