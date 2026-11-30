@@ -7,7 +7,7 @@ default:
 
 # Install all dependencies from the lockfiles (run once, and after pulling)
 setup:
-    @echo "setup: no dependencies yet"
+    npm ci --no-fund --no-audit
 
 # Run the app in dev mode
 dev:

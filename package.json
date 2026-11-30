@@ -8,5 +8,8 @@
   },
   "engines": {
     "node": "26.13.1"
+  },
+  "dependencies": {
+    "ws": "8.23.0"
   }
 }

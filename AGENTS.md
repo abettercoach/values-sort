@@ -54,6 +54,7 @@ Every command is a `just` recipe (`justfile`). Tools come from mise (`mise.toml`
 
 | Command | What |
 |---|---|
+| `just setup` | Install dependencies from `package-lock.json` |
 | `just dev` | Run the server (`server/index.js`) at http://localhost:8000 |
 | `just check` | Lint + typecheck + all tests. **Run before calling anything done.** (Lint is minimal until #6.) |
 | `just test` / `just lint` / `just typecheck` | The parts of `check` |
@@ -64,7 +65,8 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 ## Repo map
 | Path | What |
 |---|---|
-| `server/` | The Node server (no npm packages yet): serves `public/`, `/healthz`; the relay from M1. Logs no requests. |
+| `server/index.js` | The Node server: serves `public/` and `/healthz`. Logs no requests. |
+| `server/room.js` | The shared room: WebSocket relay at `/room`, protocol at the top of the file. Memory only, logs nothing. |
 | `public/` | The site: static files, no build |
 | `public/index.html` | Riso Room (canvas + press) in "play" mode |
 | `public/play.js` | The game: pile, dragging, halos, cursors, popups, finish, saving, `playConnect()` |
