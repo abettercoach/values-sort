@@ -16,8 +16,11 @@ Open http://localhost:8000. No build step: `public/` is served as is.
 
 ## Deploy
 
-One Railway service serves the site and, from M1, the shared room's WebSocket relay
-(`docs/decisions/0003-hosting-and-realtime.md`). Setup steps: issue #3.
+One Railway service serves the site and the shared room's WebSocket relay
+(`docs/decisions/0003-hosting-and-realtime.md`). Every push to `main` deploys to
+https://values-sort-production.up.railway.app. Every pull request gets its own preview
+environment and link (Railway PR environments), deleted when the PR closes. A preview has its own
+room, separate from production.
 
 ## Working on it
 
