@@ -46,8 +46,8 @@ How we work: `docs/process/working-agreement.md`
 Tool versions are pinned in `mise.toml` (ADR-0002). First-time setup: `docs/process/dev-setup.md`.
 GitHub access and tokens: `docs/process/github-setup.md`.
 
-The site is static, with no build step. On Vercel (set up in M0), `public/` is the output
-directory: every push to `main` redeploys and every PR gets a preview link.
+Hosting is one Railway service (ADR-0003): it serves `public/` (static, no build) and, from M1,
+runs our own WebSocket relay. Deploying is set up in M0 (#3).
 
 ## Commands
 Every command is a `just` recipe (`justfile`). Tools come from mise (`mise.toml`).
