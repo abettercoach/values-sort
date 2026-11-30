@@ -20,15 +20,9 @@ check: lint typecheck test
 test:
     node --test
 
-# Lint and format check (no changes)
+# Lint: JSON parses, JS and index.html scripts compile, Node pins match (tools/check.mjs)
 lint:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    # Railway reads the Node version from package.json, mise from mise.toml: they must match.
-    pkg=$(node -p 'require("./package.json").engines.node')
-    mse=$(sed -n 's/^node = "\(.*\)"/\1/p' mise.toml)
-    [[ "$pkg" == "$mse" ]] || { echo "Node pins differ: package.json $pkg, mise.toml $mse"; exit 1; }
-    echo "lint: Node pins match ($pkg); more checks in #6"
+    node tools/check.mjs
 
 # Typecheck
 typecheck:
