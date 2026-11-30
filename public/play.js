@@ -339,8 +339,9 @@ ov.addEventListener("pointerdown", (e) => {
     G2.inst.set("me:" + i, c);
     assemble(); return;
   }
+  // Scrolling pans with a mouse or trackpad. Touch still pans by dragging: phones have no other way yet.
+  if (e.pointerType !== "touch") return;
   G2.drag = { kind: "pan", sx, sy, cam: { ...S.cam } };
-  ov.style.cursor = "grabbing";
 }, true);
 
 function dragTo(sx, sy) {
@@ -467,7 +468,7 @@ function animate() {
     c.clip("evenodd");
     const halo = (box, color, wide) => {
       // Sized to the card on screen: full width on a card of 150 px and up, thinner as it shrinks.
-      const [x, y] = toScreen(box.cx, box.cy), s = box.s * z, f = Math.max(0.2, Math.min(1, s / 150)), pad = (wide ? 7 : 4) * f;
+      const [x, y] = toScreen(box.cx, box.cy), s = box.s * z, f = Math.max(0.2, Math.min(1, s / 150)), pad = BLEED * (box.s / CARD) * z + (wide ? 5 : 3) * f; // outside the paper's bleed, at any zoom
       c.save(); c.translate(x, y); c.rotate((box.rot || 0) * D2R);
       c.strokeStyle = color; c.lineWidth = Math.max(0.75, (wide ? 6 : 2.5) * f);
       c.beginPath(); c.roundRect(-s / 2 - pad, -s / 2 - pad, s + 2 * pad, s + 2 * pad, 8 * z + pad); c.stroke();
@@ -552,11 +553,25 @@ const okCards = (a) => (Array.isArray(a) ? a.filter((x) => Array.isArray(x) && N
 const okDrag = (d) => (Array.isArray(d) && Number.isInteger(d[0]) && d[0] >= 0 && d[0] < G2.deck.length && d.slice(1, 5).every(Number.isFinite) ? d : null);
 const okCur = (c) => (Array.isArray(c) && c.length === 2 && c.every(Number.isFinite) ? c : null);
 
+/**
+ * No two players share an ink: if someone already in the room has yours, take an unused one.
+ * Only the newcomer changes (this runs on joining), so players already there keep theirs.
+ */
+function freeInk() {
+  const used = new Set([...G2.others.values()].map((o) => o.color.toLowerCase()));
+  if (!used.has(G2.me.color.toLowerCase())) return;
+  const free = PALETTE.map((p) => p[1]).filter((c) => !used.has(c));
+  if (!free.length) return; // more players than inks
+  G2.me.color = free[Math.floor(Math.random() * free.length)];
+  save(); share(); // the card list carries the ink, so this resends it
+}
+
 function onRoom(m) {
   if (!m || typeof m !== "object") return;
   if (m.t === "hello" && m.peers && typeof m.peers === "object") {
     G2.others.clear();
     for (const [id, p] of Object.entries(m.peers)) if (p) G2.others.set(id, { color: okColor(p.c), cards: okCards(p.cards), drag: okDrag(p.drag), cur: okCur(p.cur) });
+    freeInk();
   } else if (typeof m.id !== "string") return;
   else if (m.t === "cards") {
     const o = G2.others.get(m.id) || { drag: null, cur: null };
