@@ -446,6 +446,25 @@ function animate() {
   addEventListener("resize", () => { if (G2.deck) assemble(); });
 }
 
+// ---- the camera stays on the board ---------------------------------------------------------------
+
+// The press only prints within ±ORIGIN board units, and the pinned layers (pile, help button,
+// instructions) sit at the window's edges. So the whole window must stay inside the board: zoom out
+// only until it fits, and pan only to the board's edge (#22).
+{
+  const base = cameraMoved;
+  cameraMoved = function () {
+    if (PRESET === "play") {
+      const lim = ORIGIN * 0.95, c = S.cam;
+      const zMin = Math.max(W, H) / (2 * lim);
+      if (c.z < zMin) { const mx = c.x + W / 2 / c.z, my = c.y + H / 2 / c.z; c.z = zMin; c.x = mx - W / 2 / c.z; c.y = my - H / 2 / c.z; }
+      c.x = Math.min(lim - W / c.z, Math.max(-lim, c.x));
+      c.y = Math.min(lim - H / c.z, Math.max(-lim, c.y));
+    }
+    base();
+  };
+}
+
 // ---- the overlay: cursors and halos in each player's ink -----------------------------------------
 
 {
