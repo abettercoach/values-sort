@@ -33,6 +33,7 @@ const G2 = {
   ws: null, sentCards: "", moveAt: 0, moveTimer: null, // the shared room (server/room.js)
   others: new Map(), // peer id -> { color, cards: [[i,x,y,rot,hl]], drag, cur }
   stack: [], // card instances on the board, bottom to top
+  boil: "off", // "off" | "subtle" | "full" (see BOIL)
   inst: new Map(), // key -> card instance on the board
   hud: [], // landing page, pile, help button and end card, rebuilt as the view changes
   intro: 1, introTo: 1, introOnce: true,
@@ -465,6 +466,34 @@ function animate() {
   };
 }
 
+// ---- boil: the print shimmers, a new pull several times a second --------------------------------
+
+// The room's boil is on/off at full strength. The game has levels, set by cards.json's
+// press.boil ("off", "subtle", "full", or true = "full") and, for trying them, by ?boil= in the URL.
+const BOIL = {
+  off: null,
+  // A new pull 8 times a second: half the misregistration, texture moving at about a third.
+  subtle: (press) => ({ rate: 8, registration: press.registrationDefault * 0.5, pinholes: 0.35, streaks: 0.3, drift: 0.3, mottle: 0 }),
+  full: (press) => ({ rate: 12, registration: press.registrationDefault }),
+};
+function boilLevel(fromDeck) {
+  let q = null;
+  try { q = new URLSearchParams(location.search).get("boil"); } catch {}
+  const v = q ?? (fromDeck === true ? "full" : fromDeck || "off");
+  return v in BOIL ? v : "off";
+}
+{
+  // Fields that boil are read in board coordinates, still ones are baked in screen space. As in
+  // the room, the static fields boil "by nothing at all", so the press reads them all the same way.
+  const tiny = 1e-6;
+  const base = applyCamera;
+  applyCamera = function () {
+    base();
+    if (PRESET !== "play" || !G2.boil || !BOIL[G2.boil]) return;
+    press.boil = { ...BOIL[G2.boil](press), edges: tiny, tooth: tiny, paperTexture: tiny };
+  };
+}
+
 // ---- the overlay: cursors and halos in each player's ink -----------------------------------------
 
 {
@@ -579,6 +608,8 @@ async function startPlay() {
   S.swatches = deck.swatches; S.fonts = deck.fonts || [];
   if (deck.press) S.press = deck.press;
   S.press.view = "print";
+  G2.boil = boilLevel(S.press.boil);
+  S.press.boil = G2.boil !== "off"; // the room keeps drawing frames while this is on
   buildPress(); afterInkChange(); loadFonts();
   let st = null;
   try { st = JSON.parse(localStorage.getItem(STORE_KEY) || "null"); } catch {}
