@@ -33,6 +33,7 @@ const G2 = {
   ws: null, sentCards: "", moveAt: 0, moveTimer: null, // the shared room (server/room.js)
   others: new Map(), // peer id -> { color, cards: [[i,x,y,rot,hl]], drag, cur }
   stack: [], // card instances on the board, bottom to top
+  boil: "off", // "off" | "subtle" | "full" (see BOIL)
   touches: new Map(), // touch pointer id -> [x, y] on screen, for pinch-zoom
   primary: null, // the touch that started the gesture: only it drags a card or pans
   inst: new Map(), // key -> card instance on the board
@@ -503,6 +504,57 @@ function animate() {
   };
 }
 
+// ---- boil: the print shimmers, a new pull several times a second --------------------------------
+
+// The room's boil is on/off at full strength. The game has levels, set by cards.json's
+// press.boil ("off", "subtle", "full", or true = "full") and, for trying them, by ?boil= in the URL.
+const BOIL = {
+  off: null,
+  // A new pull 8 times a second: the passes barely wobble (a fifth of full), and the texture
+  // (pinholes, streaks, drift) moves at about a tenth.
+  subtle: (press) => ({ rate: 8, registration: press.registrationDefault * 0.2, pinholes: 0.12, streaks: 0.1, drift: 0.1, mottle: 0 }),
+  full: (press) => ({ rate: 12, registration: press.registrationDefault }),
+};
+function boilLevel(fromDeck) {
+  let q = null;
+  try { q = new URLSearchParams(location.search).get("boil"); } catch {}
+  const v = q ?? (fromDeck === true ? "full" : fromDeck || "off");
+  return v in BOIL ? v : "off";
+}
+{
+  // Fields that boil are read in board coordinates, still ones are baked in screen space. As in
+  // the room, the static fields boil "by nothing at all", so the press reads them all the same way.
+  const tiny = 1e-6;
+  const base = applyCamera;
+  applyCamera = function () {
+    base();
+    if (PRESET !== "play" || !S.press.boil || !BOIL[G2.boil]) return;
+    press.boil = { ...BOIL[G2.boil](press), edges: tiny, tooth: tiny, paperTexture: tiny };
+  };
+}
+
+/**
+ * Boiling redraws every frame, which competes with loading (fonts, and drawing every card the
+ * first time). So the boil waits until the fonts are in and everything on screen is drawn, and
+ * stays drawn for a moment; then it starts. Gives up waiting after 6 s.
+ */
+function boilWhenSettled() {
+  if (G2.boil === "off") return;
+  const t0 = performance.now();
+  let calm = 0;
+  const tick = () => {
+    const ready = document.fonts?.status !== "loading" && atlas.settled;
+    calm = ready ? calm + 1 : 0;
+    if ((calm >= 4 && performance.now() - t0 > 800) || performance.now() - t0 > 6000) {
+      S.press.boil = true; // the room keeps drawing frames while this is on
+      requestRender();
+      return;
+    }
+    setTimeout(tick, 100);
+  };
+  tick();
+}
+
 // ---- the overlay: cursors and halos in each player's ink -----------------------------------------
 
 {
@@ -617,6 +669,8 @@ async function startPlay() {
   S.swatches = deck.swatches; S.fonts = deck.fonts || [];
   if (deck.press) S.press = deck.press;
   S.press.view = "print";
+  G2.boil = boilLevel(S.press.boil);
+  S.press.boil = false; // still while loading: boilWhenSettled() turns it on
   buildPress(); afterInkChange(); loadFonts();
   let st = null;
   try { st = JSON.parse(localStorage.getItem(STORE_KEY) || "null"); } catch {}
@@ -624,6 +678,7 @@ async function startPlay() {
   S.cam = { z: START_ZOOM, x: -W / 2 / START_ZOOM, y: -H / 2 / START_ZOOM };
   G2.intro = G2.introTo = 1;
   assemble(); cameraMoved();
+  boilWhenSettled();
 }
 
 // What others send is checked before it's drawn: the server checks it too, but trust neither.
