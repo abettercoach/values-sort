@@ -14,13 +14,10 @@ just dev
 
 Open http://localhost:8000. No build step: `public/` is served as is.
 
-## Deploy on Vercel
+## Deploy
 
-1. In Vercel: Add New › Project › import `abettercoach/values-sort`.
-2. Framework preset: **Other**. Build command: none. Output directory: `public`.
-3. Deploy. Every push to `main` redeploys; every pull request gets a preview link.
-
-Multiplayer needs a realtime service next to Vercel; see "The one seam to replace" in `HANDOFF.md`.
+One Railway service serves the site and, from M1, the shared room's WebSocket relay
+(`docs/decisions/0003-hosting-and-realtime.md`). Setup steps: issue #3.
 
 ## Working on it
 

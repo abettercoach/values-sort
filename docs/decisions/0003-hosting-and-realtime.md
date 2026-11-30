@@ -1,6 +1,6 @@
 # ADR-0003: Hosting and realtime for the shared room
 
-- **Status:** Proposed (number is provisional: renumber if another ADR lands first)
+- **Status:** Accepted, 2026-11-30
 - **Deciders:** Owner
 - **Issue:** #2
 
@@ -36,7 +36,7 @@ before signing up.
 The mixed option (static site on Vercel, relay only on Railway) has the costs of both and saves
 nothing over Railway alone, so it's left out.
 
-## Decision (proposed)
+## Decision
 **Railway alone**, on the Hobby plan: one Railway service serves `public/` and runs our own
 WebSocket relay in Node. Postgres on Railway comes later, for M2.
 
