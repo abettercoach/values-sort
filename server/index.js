@@ -1,5 +1,5 @@
-// values-sort server: serves the static site in public/ (ADR-0003).
-// From M1 it also runs the shared room's WebSocket relay.
+// values-sort server: serves the static site in public/ and runs the shared room's
+// WebSocket relay at /room (ADR-0003, server/room.js).
 //
 // Privacy (AGENTS.md hard rule 3): this server logs no requests and stores nothing about
 // players. The only log line is the startup message.
@@ -9,6 +9,7 @@ import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { attachRoom } from "./room.js";
 
 const ROOT = resolve(fileURLToPath(new URL("../public", import.meta.url)));
 // Licensed fonts can live outside the repo: set FONTS_DIR to serve /fonts/ from there.
@@ -80,6 +81,8 @@ export const server = createServer(async (req, res) => {
   if (req.method === "HEAD") return res.end();
   createReadStream(file).pipe(res);
 });
+
+attachRoom(server);
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   server.listen(PORT, () => console.log(`values-sort listening on port ${PORT}`));

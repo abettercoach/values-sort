@@ -18,9 +18,11 @@ How we work: `docs/process/working-agreement.md`
    cursors. The landing page must say so before anyone plays. Don't weaken or hide that notice.
 2. **No identity.** No accounts, analytics, tracking, or third-party scripts that profile people.
    Nothing a player sorts is tied to who they are. A player's deck lives in their own browser.
-3. **The server stores nothing about players.** Presence lives in memory and clears when a player
-   leaves; no IP addresses or sort data in logs. Any server-side storage, saving, or new way to
-   share results needs a privacy discussion with the owner first.
+3. **Our server stores and logs nothing about players.** Presence lives in memory and clears when
+   a player leaves; no messages, ids, IP addresses or sort data in our logs. The host's request
+   logs (IP, browser; Railway keeps them up to 90 days, see #3) are disclosed on the landing page
+   (#11). Any server-side storage, saving, or new way to share results needs a privacy discussion
+   with the owner first.
 4. **No real client data** in the repo, issues, commits, or PRs. Test data is made up.
 5. **Licenses before public.** The repo stays private until the Exploriso spectra are out of
    `riso-strands.js` and the font licenses are confirmed for a public repo (M0). Never add
@@ -54,6 +56,7 @@ Every command is a `just` recipe (`justfile`). Tools come from mise (`mise.toml`
 
 | Command | What |
 |---|---|
+| `just setup` | Install dependencies from `package-lock.json` |
 | `just dev` | Run the server (`server/index.js`) at http://localhost:8000 |
 | `just check` | Lint + typecheck + all tests. **Run before calling anything done.** (Lint is minimal until #6.) |
 | `just test` / `just lint` / `just typecheck` | The parts of `check` |
@@ -64,7 +67,8 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 ## Repo map
 | Path | What |
 |---|---|
-| `server/` | The Node server (no npm packages yet): serves `public/`, `/healthz`; the relay from M1. Logs no requests. |
+| `server/index.js` | The Node server: serves `public/` and `/healthz`. Logs no requests. |
+| `server/room.js` | The shared room: WebSocket relay at `/room`, protocol at the top of the file. Memory only, logs nothing. |
 | `public/` | The site: static files, no build |
 | `public/index.html` | Riso Room (canvas + press) in "play" mode |
 | `public/play.js` | The game: pile, dragging, halos, cursors, popups, finish, saving, `playConnect()` |

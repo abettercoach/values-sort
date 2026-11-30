@@ -30,9 +30,8 @@ const G2 = {
   deck: null, // the cards: { name, objects } in card units
   scene: null, // landing page, pile, help button, end card, from the sketches
   me: { color: null, order: [], placed: {}, savedAt: 0 },
-  uid: null, db: null, room: null, user: null,
-  others: new Map(), // peer -> { by, color, cards: [[i,x,y,rot,hl]], drag, cur }
-  names: {},
+  ws: null, sentCards: "", moveAt: 0, moveTimer: null, // the shared room (server/room.js)
+  others: new Map(), // peer id -> { color, cards: [[i,x,y,rot,hl]], drag, cur }
   inst: new Map(), // key -> card instance on the board
   hud: [], // landing page, pile, help button and end card, rebuilt as the view changes
   intro: 1, introTo: 1, introOnce: true,
@@ -374,7 +373,7 @@ ov.addEventListener("pointermove", (e) => {
     if (tip || G2.tip) { G2.tip = tip ? { tip, px: sx, py: sy } : null; assemble(); }
     ov.style.cursor = tip ? "default" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : G2.intro < 0.5 && myCardAt(wx, wy) !== null ? "grab" : "default";
   }
-  G2.room?.presence({ cur: G2.cursor }).catch(() => {});
+  sendMove();
 }, true);
 ov.addEventListener("pointerup", (e) => {
   if (PRESET !== "play") return;
@@ -480,15 +479,12 @@ function animate() {
       if (o.drag) { const k = G2.inst.get(peer + ":" + o.drag[0]); if (k?.box) halo(k.box, o.color, false); }
     }
     for (const [i, pl] of Object.entries(G2.me.placed)) if (pl.hl) { const k = G2.inst.get("me:" + i); if (k?.box) halo(k.box, G2.me.color, true); }
-    // Everyone else's cursor, with their name.
-    c.font = `600 11px "IBM Plex Mono", monospace`;
+    // Everyone else's cursor, in their ink. No names: the room has no identities.
     for (const [, o] of G2.others) {
       if (!o.cur) continue;
       const [x, y] = toScreen(o.cur[0], o.cur[1]);
       c.fillStyle = o.color;
       c.beginPath(); c.moveTo(x, y); c.lineTo(x + 3, y + 17); c.lineTo(x + 7.5, y + 12); c.lineTo(x + 14, y + 13); c.closePath(); c.fill();
-      const name = G2.names[o.by] || "";
-      if (name) { const w = c.measureText(name).width; c.fillRect(x + 12, y + 16, w + 10, 17); c.fillStyle = "#f5f0e4"; c.fillText(name, x + 17, y + 28); }
     }
     c.restore();
   };
@@ -499,18 +495,28 @@ function animate() {
 function save() {
   G2.me.savedAt = Date.now();
   try { localStorage.setItem(STORE_KEY, JSON.stringify(G2.me)); } catch {}
-  clearTimeout(G2.saveTimer);
-  G2.saveTimer = setTimeout(async () => {
-    if (!G2.db || !G2.uid) return;
-    try { await G2.db.doc(`data/users/${G2.uid}/sort`).set(JSON.parse(JSON.stringify(G2.me))); } catch (e) { console.warn("save", e); }
-  }, 600);
 }
-/** Tells the room where your cards are (and the one you're dragging): everyone draws them from this. */
+function send(m) { if (G2.ws?.readyState === WebSocket.OPEN) G2.ws.send(JSON.stringify(m)); }
+const r1 = (v) => Math.round(v * 10) / 10;
+/**
+ * Tells the room where your cards are (and the one you're dragging): everyone draws them from this.
+ * Kept tight (#10): the card list goes only when it changes; drag and cursor go at most 30 times a second.
+ */
 function share() {
-  if (!G2.room) return;
-  const cards = Object.entries(G2.me.placed).filter(([i]) => G2.drag?.i !== Number(i) || G2.drag.kind !== "move").map(([i, p]) => [Number(i), p.x, p.y, p.rot || 0, p.hl ? 1 : 0]);
-  const d = G2.drag && G2.drag.kind !== "pan" && G2.drag.moved ? [G2.drag.i, Math.round(G2.drag.x), Math.round(G2.drag.y), Math.round((G2.drag.k || 1) * 1000) / 1000, Math.round((G2.drag.rot || (G2.me.placed[G2.drag.i]?.rot ?? 0)) * 10) / 10] : null;
-  G2.room.presence({ c: G2.me.color, cards, drag: d, cur: G2.cursor || null }).catch(() => {});
+  if (!G2.ws) return;
+  const cards = Object.entries(G2.me.placed).filter(([i]) => G2.drag?.i !== Number(i) || G2.drag.kind !== "move").map(([i, p]) => [Number(i), r1(p.x), r1(p.y), r1(p.rot || 0), p.hl ? 1 : 0]);
+  const key = G2.me.color + JSON.stringify(cards);
+  if (key !== G2.sentCards) { G2.sentCards = key; send({ t: "cards", c: G2.me.color, cards }); }
+  sendMove();
+}
+function sendMove() {
+  if (!G2.ws) return;
+  clearTimeout(G2.moveTimer);
+  const wait = G2.moveAt + 34 - Date.now();
+  if (wait > 0) { G2.moveTimer = setTimeout(sendMove, wait); return; }
+  G2.moveAt = Date.now();
+  const d = G2.drag && G2.drag.kind !== "pan" && G2.drag.moved ? [G2.drag.i, Math.round(G2.drag.x), Math.round(G2.drag.y), Math.round((G2.drag.k || 1) * 1000) / 1000, r1(G2.drag.rot || (G2.me.placed[G2.drag.i]?.rot ?? 0))] : null;
+  send({ t: "move", drag: d, cur: G2.cursor ? [r1(G2.cursor[0]), r1(G2.cursor[1])] : null });
 }
 function fresh() {
   const order = shuffle(G2.deck.map((_, i) => i));
@@ -540,42 +546,47 @@ async function startPlay() {
   assemble(); cameraMoved();
 }
 
+// What others send is checked before it's drawn: the server checks it too, but trust neither.
+const okColor = (c) => (typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? c : "#88898a");
+const okCards = (a) => (Array.isArray(a) ? a.filter((x) => Array.isArray(x) && Number.isInteger(x[0]) && x[0] >= 0 && x[0] < G2.deck.length && x.slice(1, 4).every(Number.isFinite)).slice(0, G2.deck.length) : []);
+const okDrag = (d) => (Array.isArray(d) && Number.isInteger(d[0]) && d[0] >= 0 && d[0] < G2.deck.length && d.slice(1, 5).every(Number.isFinite) ? d : null);
+const okCur = (c) => (Array.isArray(c) && c.length === 2 && c.every(Number.isFinite) ? c : null);
+
+function onRoom(m) {
+  if (!m || typeof m !== "object") return;
+  if (m.t === "hello" && m.peers && typeof m.peers === "object") {
+    G2.others.clear();
+    for (const [id, p] of Object.entries(m.peers)) if (p) G2.others.set(id, { color: okColor(p.c), cards: okCards(p.cards), drag: okDrag(p.drag), cur: okCur(p.cur) });
+  } else if (typeof m.id !== "string") return;
+  else if (m.t === "cards") {
+    const o = G2.others.get(m.id) || { drag: null, cur: null };
+    G2.others.set(m.id, { ...o, color: okColor(m.c), cards: okCards(m.cards) });
+  } else if (m.t === "move") {
+    const o = G2.others.get(m.id);
+    if (!o) return;
+    o.drag = okDrag(m.drag); o.cur = okCur(m.cur);
+  } else if (m.t === "leave") G2.others.delete(m.id);
+  else return;
+  assemble();
+}
+
+/** Joins the shared room (one for everyone). Without it the game is single-player, as before. */
 async function playConnect() {
-  const use = (n) => window.claude?.use ? window.claude.use(n).catch(() => null) : Promise.resolve(null);
-  const [db, user, room] = await Promise.all([use("db"), use("user"), use("room")]);
   while (!G2.deck) await new Promise((r) => setTimeout(r, 50));
-  G2.user = user;
-  if (user) { try { G2.uid = await user.id(); } catch {} }
-  // Your deck follows you between devices when the page can save it for you.
-  if (db && G2.uid) {
-    G2.db = db;
-    try {
-      const snap = await db.doc(`data/users/${G2.uid}/sort`).get(), d = snap.data();
-      if (d && (d.savedAt || 0) > (G2.me.savedAt || 0) && adopt(d)) assemble();
-      else if (!d) save();
-    } catch (e) { console.warn("load", e); }
-  }
-  if (!room) return;
-  G2.room = room;
-  room.onPeers(async (ch) => {
-    const seen = new Set();
-    for (const p of ch.peers) {
-      if (p.isMe) continue; // you, here or in another tab, are drawn from your own state
-      seen.add(p.peer);
-      const pr = p.presence || {};
-      const color = typeof pr.c === "string" && /^#[0-9a-f]{6}$/i.test(pr.c) ? pr.c : "#88898a";
-      const cards = Array.isArray(pr.cards) ? pr.cards.filter((a) => Array.isArray(a) && Number.isInteger(a[0]) && a[0] >= 0 && a[0] < G2.deck.length && a.slice(1, 4).every(Number.isFinite)).slice(0, G2.deck.length) : [];
-      const drag = Array.isArray(pr.drag) && Number.isInteger(pr.drag[0]) && pr.drag[0] >= 0 && pr.drag[0] < G2.deck.length && pr.drag.slice(1, 5).every(Number.isFinite) ? pr.drag : null;
-      const cur = Array.isArray(pr.cur) && pr.cur.length === 2 && pr.cur.every(Number.isFinite) ? pr.cur : null;
-      G2.others.set(p.peer, { by: p.by, color, cards, drag, cur });
-    }
-    for (const k of [...G2.others.keys()]) if (!seen.has(k)) G2.others.delete(k);
-    // Names for the cursors, as this viewer sees them.
-    const ids = [...new Set([...G2.others.values()].map((o) => o.by).filter(Boolean))];
-    if (ids.length && G2.user) { try { const ps = await G2.user.profiles(ids); for (const id of ids) G2.names[id] = ps[id]?.name || ""; } catch {} }
-    if (G2.deck) assemble();
-  });
-  share();
+  if (!/^https?:$/.test(location.protocol)) return; // opened as a file
+  let wait = 1000;
+  const open = () => {
+    const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/room");
+    ws.onopen = () => { wait = 1000; G2.ws = ws; G2.sentCards = ""; share(); };
+    ws.onmessage = (e) => { try { onRoom(JSON.parse(e.data)); } catch {} };
+    ws.onclose = () => {
+      if (G2.ws === ws) G2.ws = null;
+      if (G2.others.size) { G2.others.clear(); assemble(); }
+      setTimeout(open, wait);
+      wait = Math.min(wait * 2, 30000);
+    };
+  };
+  open();
 }
 
 // The room calls these two; G2 and pileGeom are there for tests.

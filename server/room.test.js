@@ -1,0 +1,90 @@
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import WebSocket from "ws";
+import { server } from "./index.js";
+import { clean, LIMITS } from "./room.js";
+
+let port;
+before(() => new Promise((ok) => server.listen(0, () => ((port = server.address().port), ok()))));
+after(() => new Promise((ok) => { server.closeAllConnections?.(); server.close(ok); }));
+
+// A test client that queues what it receives.
+function client(origin = `http://127.0.0.1:${port}`) {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/room`, { origin });
+  const inbox = [], waiting = [];
+  ws.on("message", (d) => {
+    const m = JSON.parse(d);
+    const w = waiting.findIndex((x) => x.match(m));
+    if (w >= 0) waiting.splice(w, 1)[0].ok(m); else inbox.push(m);
+  });
+  const next = (t, ms = 1000) => new Promise((ok, fail) => {
+    const i = inbox.findIndex((m) => m.t === t);
+    if (i >= 0) return ok(inbox.splice(i, 1)[0]);
+    const timer = setTimeout(() => fail(new Error(`no ${t} message`)), ms);
+    waiting.push({ match: (m) => m.t === t, ok: (m) => (clearTimeout(timer), ok(m)) });
+  });
+  const none = (t, ms = 150) => new Promise((ok, fail) => setTimeout(() =>
+    inbox.some((m) => m.t === t) ? fail(new Error(`unexpected ${t}`)) : ok(), ms));
+  const send = (m) => ws.send(typeof m === "string" ? m : JSON.stringify(m));
+  const opened = new Promise((ok, fail) => { ws.on("open", ok); ws.on("error", fail); });
+  return { ws, next, none, send, opened };
+}
+
+const CARDS = { t: "cards", c: "#FF48B0", cards: [[3, 10, 20, 5, 1], [7, -40.5, 60, 0, 0]] };
+
+test("two players see each other's cards, moves and leaving", async () => {
+  const a = client(); await a.opened;
+  assert.deepEqual((await a.next("hello")).peers, {});
+  a.send(CARDS);
+
+  const b = client(); await b.opened;
+  const hello = await b.next("hello");
+  const [id] = Object.keys(hello.peers);
+  assert.deepEqual(hello.peers[id], { c: "#ff48b0", cards: CARDS.cards, drag: null, cur: null });
+
+  b.send({ t: "cards", c: "#00aa88", cards: [] });
+  const bc = await a.next("cards");
+  assert.equal(bc.c, "#00aa88");
+
+  a.send({ t: "move", drag: [3, 1, 2, 0.5, 10], cur: [5, 6] });
+  assert.deepEqual(await b.next("move"), { t: "move", id, drag: [3, 1, 2, 0.5, 10], cur: [5, 6] });
+
+  a.ws.close();
+  assert.deepEqual(await b.next("leave"), { t: "leave", id });
+  b.ws.close();
+});
+
+test("malformed messages are dropped, not relayed", async () => {
+  const a = client(); await a.opened; await a.next("hello");
+  const b = client(); await b.opened; await b.next("hello");
+  for (const bad of ["not json", { t: "cards", c: "red", cards: [] }, { t: "cards", c: "#ffffff", cards: [[999, 0, 0, 0]] },
+    { t: "move", drag: [1, "x", 0, 1, 0], cur: null }, { t: "shout", text: "hi" }]) a.send(bad);
+  await b.none("cards"); await b.none("move");
+  a.ws.close(); b.ws.close();
+});
+
+test("moves before any cards are ignored (no ink yet)", async () => {
+  const a = client(); await a.opened; await a.next("hello");
+  const b = client(); await b.opened; await b.next("hello");
+  a.send({ t: "move", drag: null, cur: [1, 1] });
+  await b.none("move");
+  a.ws.close(); b.ws.close();
+});
+
+test("oversized messages close the sender's connection", async () => {
+  const a = client(); await a.opened; await a.next("hello");
+  const closed = new Promise((ok) => a.ws.on("close", ok));
+  a.send("x".repeat(LIMITS.maxPayload + 1));
+  await closed;
+});
+
+test("other sites can't open the room", async () => {
+  const a = client("https://evil.example");
+  await assert.rejects(a.opened);
+});
+
+test("clean() rounds out the protocol", () => {
+  assert.equal(clean({ t: "cards", c: "#abcdef", cards: new Array(LIMITS.maxCards + 1).fill([0, 0, 0, 0, 0]) }), null);
+  assert.deepEqual(clean({ t: "move", drag: null, cur: null }), { t: "move", drag: null, cur: null });
+  assert.deepEqual(clean({ t: "cards", c: "#ABCDEF", cards: [[0, 1, 2, 3, "yes"]] }), { t: "cards", c: "#abcdef", cards: [[0, 1, 2, 3, 1]] });
+});
