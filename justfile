@@ -1,4 +1,4 @@
-# Every command for this project. Run `just` to list them. Tools come from mise (mise.toml).
+# Every command for this project. Run `just` to list them. Tools come from mise (mise.toml, mise.development.toml).
 # Seed skeleton: each recipe says so until the project's stack fills it in.
 
 # List recipes

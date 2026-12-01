@@ -1,7 +1,7 @@
 # Dev setup (a new Mac, or a new Mac account)
 
-Everything the dev environment needs is pinned in the repo: tool versions (`mise.toml`) and
-packages (the lockfiles). So a fresh machine is these steps, in order.
+Everything the dev environment needs is pinned in the repo: tool versions (`mise.toml` for the app,
+`mise.development.toml` for working on it, turned on by `.miserc.toml`) and packages (the lockfiles). So a fresh machine is these steps, in order.
 
 **If a Mac was lost or stolen:** first revoke its GitHub token (`github-setup.md`).
 
@@ -21,10 +21,10 @@ packages (the lockfiles). So a fresh machine is these steps, in order.
    # direnv: per-folder env vars (e.g. this repo's GH_TOKEN)
    eval "$(~/.local/bin/mise x direnv@2.38.2 -- direnv hook zsh)"
    ```
-   If the direnv version in `mise.toml` changes, update the second line to match. These lines
+   If the direnv version in `mise.development.toml` changes, update the second line to match. These lines
    are shared by every project, so a Mac that already has them can skip this step.
    Check, in a new window: `type _direnv_hook` prints *is a shell function*. (A plain
-   `direnv version` fails outside a repo; that's expected, each repo's `mise.toml` provides it.)
+   `direnv version` fails outside a repo; that's expected, each repo's mise config provides it.)
 4. **GitHub token:** follow `github-setup.md` (making the token, then storing it in the
    Keychain). On a machine without the repo yet, read that file on github.com.
 5. **Clone the repo** with that token (nothing is saved to git's config):

@@ -1,0 +1,2 @@
+# Turns on mise.development.toml (dev tools) for anyone working on the repo, and for CI.
+env = ["development"]

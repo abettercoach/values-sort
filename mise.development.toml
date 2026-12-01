@@ -1,0 +1,6 @@
+# Tools for working on the repo, not for running the app (see mise.toml).
+# Loaded because .miserc.toml sets env = ["development"]; left out of Railway builds by .dockerignore.
+[tools]
+gh = "2.103.3"
+direnv = "2.38.2"
+just = "1.59.0"
