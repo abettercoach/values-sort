@@ -28,6 +28,8 @@ const STORE_KEY = "values-sort-1";
 
 const G2 = {
   deck: null, // the cards: { name, objects } in card units
+  versions: {}, // your own versions, by deck number ("001"): kept in this browser (card-model.js)
+  mode: null, // another view over the board (the card maker): see setMode()
   scene: null, // landing page, pile, help button, end card, from the sketches
   me: { color: null, order: [], placed: {}, savedAt: 0 },
   ws: null, sentCards: "", moveAt: 0, moveTimer: null, // the shared room (server/room.js)
@@ -79,10 +81,18 @@ const recipeOf = (o) => (o.ink ? o.ink.slice() : swatchAmounts(o.sw || "a").slic
 
 // ---- cards on the board ---------------------------------------------------------------------------
 
+/** The design to draw for deck card i: your version where you made one, or the deck's. Other
+ *  players' cards always use the deck's (their versions stay in their browsers). */
+function design(i, mine) { return (mine && G2.versions[G2.deck[i].n]) || G2.deck[i]; }
+
+// ---- the one render function ---------------------------------------------------------------------
+// cardInstance + placeCard turn a card design into board objects for the press. When the
+// riso-strands-artwork package lands, this is the only place that changes how cards are drawn.
+
 /** One card on the board: a clipping frame (its corners rounded, turned with the card), the design,
  *  and its printed edge. Placed by its top-left corner (x, y) in board units, k times its size. */
-function cardInstance(key, i) {
-  const tpl = G2.deck[i], gmap = new Map();
+function cardInstance(key, i, tpl = design(i, !key.includes(":") || key.startsWith("me:"))) {
+  const gmap = new Map();
   const frame = make({ t: "frame", x: 0, y: 0, w: CARD, h: CARD, clip: true, noBorder: true, noLabel: true, text: "" });
   const objs = tpl.objects.map((src) => {
     const o = make(JSON.parse(JSON.stringify(src)));
@@ -93,13 +103,13 @@ function cardInstance(key, i) {
   const edge = make({ t: "rect", x: 0, y: 0, w: CARD, h: CARD, st: 2.5, r: 8, sw: "a", in: frame.id });
   // The card's stock: solid paper a little wider than its printed edge, so cards under it don't show through.
   const back = make({ t: "rect", x: 0, y: 0, w: CARD, h: CARD, r: 8, sw: "paper", noClip: true });
-  return { key, i, frame, back, objs, edge, all: [back, frame, ...objs, edge], at: null };
+  return { key, i, tpl, frame, back, objs, edge, all: [back, frame, ...objs, edge], at: null };
 }
 function placeCard(c, x, y, k = 1, rot = 0) {
   const at = `${x.toFixed(2)},${y.toFixed(2)},${k.toFixed(4)},${rot.toFixed(2)}`;
   if (c.at === at) return;
   c.at = at;
-  const s = CARD * k, cx = x + s / 2, cy = y + s / 2, tpl = G2.deck[c.i];
+  const s = CARD * k, cx = x + s / 2, cy = y + s / 2, tpl = c.tpl;
   refresh(c.frame, { t: "frame", x, y, w: s, h: s, clip: true, noBorder: true, noLabel: true, text: "", r: 8 * k, rot: rot || undefined });
   const m = BLEED * k;
   refresh(c.back, { t: "rect", x: x - m, y: y - m, w: s + 2 * m, h: s + 2 * m, r: (8 + BLEED) * k, rot: rot || undefined, sw: "paper", noClip: true });
@@ -109,7 +119,7 @@ function placeCard(c, x, y, k = 1, rot = 0) {
 }
 function instance(key, i) {
   let c = G2.inst.get(key);
-  if (!c || c.i !== i) { c = cardInstance(key, i); G2.inst.set(key, c); }
+  if (!c || c.i !== i || c.tpl !== design(i, key.startsWith("me:"))) { c = cardInstance(key, i); G2.inst.set(key, c); }
   return c;
 }
 
@@ -268,6 +278,7 @@ G2.hudObjs = new Map();
 /** Puts the board's objects in drawing order: the others' cards, yours, the one being dragged,
  *  then everything pinned to the screen. */
 function assemble() {
+  if (G2.mode) { S.objects = G2.mode.objects(); G2.stack = []; changedLive(); return; }
   const list = [], stack = []; // stack: the board's cards, bottom to top (outlines are hidden under higher cards)
   for (const [peer, o] of G2.others) {
     for (const [i, x, y, rot] of o.cards || []) if (!(o.drag && o.drag[0] === i)) { const c = instance(peer + ":" + i, i); placeCard(c, x, y, 1, rot); list.push(...c.all); stack.push(c); }
@@ -285,7 +296,7 @@ function assemble() {
   // The pile's top card goes over the pile's cut, under the help button.
   const hud = G2.hud.slice();
   if (G2.top) {
-    if (!G2.pileCard || G2.pileCard.i !== G2.top.i) G2.pileCard = cardInstance("pile", G2.top.i);
+    if (!G2.pileCard || G2.pileCard.i !== G2.top.i || G2.pileCard.tpl !== design(G2.top.i, true)) G2.pileCard = cardInstance("pile", G2.top.i);
     const t = G2.top, s = CARD * t.k;
     placeCard(G2.pileCard, t.cx - s / 2, t.cy - s / 2, t.k, t.rot);
     const at = hud.findIndex((o) => o === G2.hudObjs.get("cut")) + 1;
@@ -333,6 +344,7 @@ function pinchTo() {
 
 ov.addEventListener("pointerdown", (e) => {
   if (PRESET !== "play") return;
+  if (G2.mode) { e.stopImmediatePropagation(); G2.mode.on?.(e); return; }
   e.stopImmediatePropagation(); e.preventDefault();
   if (e.pointerType === "touch") {
     G2.touches.set(e.pointerId, [e.clientX, e.clientY]);
@@ -392,6 +404,7 @@ function dragTo(sx, sy) {
 }
 ov.addEventListener("pointermove", (e) => {
   if (PRESET !== "play") return;
+  if (G2.mode) { e.stopImmediatePropagation(); G2.mode.on?.(e); return; }
   e.stopImmediatePropagation();
   if (G2.touches.has(e.pointerId)) G2.touches.set(e.pointerId, [e.clientX, e.clientY]);
   if (G2.drag?.kind === "pinch") { if (G2.touches.size >= 2) pinchTo(); return; }
@@ -409,6 +422,7 @@ ov.addEventListener("pointermove", (e) => {
 }, true);
 ov.addEventListener("pointerup", (e) => {
   if (PRESET !== "play") return;
+  if (G2.mode) { e.stopImmediatePropagation(); G2.mode.on?.(e); return; }
   e.stopImmediatePropagation();
   G2.touches.delete(e.pointerId);
   if (G2.drag?.kind === "pinch") {
@@ -436,11 +450,12 @@ ov.addEventListener("pointerup", (e) => {
   assemble(); share();
 }, true);
 // The instructions are a page, not the board: no zooming or panning under them.
-ov.addEventListener("wheel", (e) => { if (PRESET === "play" && G2.introTo > 0.5) { e.preventDefault(); e.stopImmediatePropagation(); } }, { capture: true, passive: false });
+ov.addEventListener("wheel", (e) => { if (PRESET === "play" && G2.mode) { e.preventDefault(); e.stopImmediatePropagation(); G2.mode.on?.(e); return; } if (PRESET === "play" && G2.introTo > 0.5) { e.preventDefault(); e.stopImmediatePropagation(); } }, { capture: true, passive: false });
 for (const t of ["gesturestart", "gesturechange"]) addEventListener(t, (e) => { if (PRESET === "play" && G2.introTo > 0.5) e.preventDefault(); }, { passive: false });
-ov.addEventListener("pointercancel", (e) => { if (PRESET === "play") { G2.touches.delete(e.pointerId); G2.drag = null; assemble(); } }, true);
+ov.addEventListener("pointercancel", (e) => { if (PRESET === "play" && G2.mode) { e.stopImmediatePropagation(); G2.mode.on?.(e); return; } if (PRESET === "play") { G2.touches.delete(e.pointerId); G2.drag = null; assemble(); } }, true);
 ov.addEventListener("dblclick", (e) => {
   if (PRESET !== "play") return;
+  if (G2.mode) { e.stopImmediatePropagation(); G2.mode.on?.(e); return; }
   e.stopImmediatePropagation(); e.preventDefault();
   if (G2.intro > 0.5) return;
   const [wx, wy] = toWorld(e.clientX, e.clientY), i = myCardAt(wx, wy);
@@ -452,6 +467,7 @@ ov.addEventListener("dblclick", (e) => {
 addEventListener("keydown", (e) => {
   if (PRESET !== "play") return;
   e.stopImmediatePropagation();
+  if (G2.mode) { G2.mode.on?.(e); return; }
   if (e.key === "Escape") { if (G2.finish) finish(false); else showIntro(false); }
   else if (e.key === "?") showIntro(true);
   else if ((e.metaKey || e.ctrlKey) && ["=", "+", "-", "0"].includes(e.key)) {
@@ -482,7 +498,7 @@ function animate() {
   // A camera flight moves the view without cameraMoved: keep the pinned parts with it.
   const baseStep = stepAnim;
   stepAnim = function () { baseStep(); if (G2.deck) { index = null; layoutHUD(); const keep = S.objects.filter((o) => !G2.hudSet?.has(o)); S.objects = keep; assemble(); } };
-  addEventListener("resize", () => { if (G2.deck) assemble(); });
+  addEventListener("resize", () => { if (G2.deck) { G2.mode?.resize?.(); assemble(); } });
 }
 
 // ---- the camera stays on the board ---------------------------------------------------------------
@@ -562,6 +578,7 @@ function boilWhenSettled() {
   drawOverlay = function () {
     base();
     if (PRESET !== "play" || !G2.deck) return;
+    if (G2.mode) { G2.mode.overlay?.(octx); return; }
     const c = octx, z = S.cam.z;
     c.save();
     // Halos and cursors stay off the pile and the help button, and fade with the instructions.
@@ -660,6 +677,65 @@ function adopt(st) {
   return true;
 }
 
+// ---- your versions of cards (#29) ----------------------------------------------------------------
+// Kept in this browser only, apart from your sort, in the prototype card format (card-model.js).
+
+function readVersions() {
+  let raw = null;
+  try { raw = localStorage.getItem(CardModel.STORE_KEY); } catch {}
+  const all = CardModel.readVersions(raw), known = new Set(G2.deck.map((c) => c.n));
+  G2.versions = Object.fromEntries(Object.entries(all).filter(([n]) => known.has(n)));
+}
+/** Writes your versions; false if the browser won't keep them (full, or storage blocked). */
+function writeVersions() {
+  try { localStorage.setItem(CardModel.STORE_KEY, CardModel.writeVersions(G2.versions)); return true; } catch { return false; }
+}
+const deckIndex = (n) => G2.deck.findIndex((c) => c.n === n);
+/** Keeps card as your version of deck card n. The same as the deck's means no version. */
+function keepVersion(n, card) {
+  const i = deckIndex(n);
+  if (i < 0 || !CardModel.okCard(card)) return false;
+  const before = G2.versions[n];
+  if (CardModel.same(card, G2.deck[i])) delete G2.versions[n]; else G2.versions[n] = CardModel.clone(card);
+  if (!writeVersions()) { if (before) G2.versions[n] = before; else delete G2.versions[n]; return false; }
+  assemble();
+  return true;
+}
+function dropVersion(n) {
+  if (!(n in G2.versions)) return true;
+  const before = G2.versions[n];
+  delete G2.versions[n];
+  if (!writeVersions()) { G2.versions[n] = before; return false; }
+  assemble();
+  return true;
+}
+
+/**
+ * Another view over the board, such as the card maker: it supplies the objects to print
+ * (objects()), and gets the pointer, wheel and keys (on(e)), the overlay (overlay(ctx)) and window
+ * resizes (resize()). The board keeps its camera for when the view closes.
+ */
+function setMode(m) {
+  if (G2.mode === m) return;
+  if (G2.mode) { G2.mode.leave?.(); S.cam = G2.boardCam; cameraMoved(); }
+  G2.mode = m || null; G2.drag = null; G2.tip = null;
+  if (m) { G2.boardCam = { ...S.cam }; m.enter?.(); }
+  ov.style.cursor = "default";
+  assemble(); requestRender();
+}
+
+// What the card maker (and the console, for trying things) can use. Card designs are copies:
+// changing one changes nothing until it's kept.
+window.valuesSort = {
+  deck: () => G2.deck.map((c) => ({ n: c.n, name: c.name })),
+  card: (n, mine = true) => { const i = deckIndex(n); return i < 0 ? null : CardModel.clone(design(i, mine)); },
+  hasVersion: (n) => n in G2.versions,
+  keepVersion, dropVersion, setMode,
+  cardInstance: (key, card) => cardInstance(key, -1, card), placeCard,
+  get placed() { return JSON.parse(JSON.stringify(G2.me.placed)); },
+  CARD,
+};
+
 // ---- start --------------------------------------------------------------------------------------
 
 async function startPlay() {
@@ -672,6 +748,7 @@ async function startPlay() {
   G2.boil = boilLevel(S.press.boil);
   S.press.boil = false; // still while loading: boilWhenSettled() turns it on
   buildPress(); afterInkChange(); loadFonts();
+  readVersions();
   let st = null;
   try { st = JSON.parse(localStorage.getItem(STORE_KEY) || "null"); } catch {}
   if (!adopt(st)) G2.me = fresh();
