@@ -10,7 +10,7 @@ with their clients, and anyone can use it on their own. The look is risograph pr
 on the GPU by riso.strands.
 
 Start with `HANDOFF.md` (how the prototype works, and the multiplayer seam to replace).
-Current design: `docs/architecture.md` · Decisions: `docs/decisions/` ·
+Current design: `docs/architecture.md` · Privacy: `docs/privacy.md` · Decisions: `docs/decisions/` ·
 How we work: `docs/process/working-agreement.md`
 
 ## Hard rules
@@ -22,7 +22,7 @@ How we work: `docs/process/working-agreement.md`
    a player leaves; no messages, ids, IP addresses or sort data in our logs. The host's request
    logs (IP, browser; Railway keeps them up to 90 days, see #3) are disclosed on the landing page
    (#11). Any server-side storage, saving, or new way to share results needs a privacy discussion
-   with the owner first.
+   with the owner first, checked against `docs/privacy.md`.
 4. **No real client data** in the repo, issues, commits, or PRs. Test data is made up.
 5. **Licenses before public.** The repo stays private until the Exploriso spectra are out of
    `riso-strands.js` and the font licenses are confirmed for a public repo (M0). Never add
@@ -80,6 +80,7 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 | `tools/` | Dev scripts (`check.mjs` for `just lint`) |
 | `HANDOFF.md` | How the prototype works and what comes next |
 | `docs/architecture.md` | Current design (living; updated with each accepted ADR) |
+| `docs/privacy.md` | Privacy principles, what can see what, and a checklist for new features |
 | `docs/decisions/` | ADRs (numbered, short; accepted ADRs are not edited, only superseded) |
 | `docs/process/` | Working agreement, retros, setup guides |
 | `.github/` | Issue and PR templates, CI |
