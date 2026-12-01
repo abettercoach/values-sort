@@ -19,7 +19,8 @@ shares player data is checked against them.
    promise is possible, say so (principle 7).
 2. **The player holds their story.** Decks, history, and the cards someone made live in their
    browser. Services are guests: they get what a feature needs, not a copy of everything. Players
-   can get their things back with a key that only they hold, never through an account.
+   can get their things back with a key that only they hold, never through an account. Loading
+   a saved key or file happens in the browser and sends nothing to the server.
 3. **Unlinkable by default.** Nothing ties two things a player does together across contexts.
    There are no player IDs, no session IDs that last, and nothing that makes two shared cards
    look like they came from the same person.

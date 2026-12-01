@@ -69,6 +69,25 @@ Stronger versions of the anonymous library, for later:
    - **Later:** a passkey with the PRF extension can hold the key and sync it through the
      player's own password manager.
 
+## Continuity and sharing with a coach
+A player's key and data travel as files the player saves. The server never learns who anyone is.
+
+- **Loading a saved file happens only in the browser.** Nothing from it is sent to the server,
+  so there's no pseudonymous account linking a player's visits or IPs.
+- **Each export has its own purpose**, chosen by the player:
+
+  | Export | Contains | The holder can |
+  |---|---|---|
+  | My file | The key and everything | Restore everything; find and remove the player's shared cards |
+  | Sealed backup (for a coach to keep) | The same, locked with a passphrase only the player knows | Store it and hand it back, not read it |
+  | Share with my coach | A snapshot the player picks (a sort, some cards, notes), with no key | Read it; not find other cards or act as the player |
+
+- **The site doesn't send exports anywhere.** Players send them through a channel they trust.
+  Tying a snapshot to a client happens only in the coach's own records, never on the server and
+  never in this repo (hard rule 4).
+- **Later, maybe:** a coach view that opens several snapshots in the coach's browser to compare
+  them. It would be local only, with nothing uploaded. Its interface and flow are owner decisions.
+
 ## Consequences
 - **Server storage arrives** (Postgres on Railway, ADR-0003). It has no timestamp columns, IDs are
   random, and the pending pile is read back unordered. Postgres must not log statements or
