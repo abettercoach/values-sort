@@ -239,6 +239,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.min.js"></script>
 <script src="riso-strands.js"></script>
+<script src="riso-strands-artwork.js"></script>
 <script>
 "use strict";
 // ---------------------------------------------------------------------------------------------
@@ -924,6 +925,8 @@ let items = [], nInst = 0, cur = null, pinNow = false;
 // pinScreen: the whole print is pinned, paper included, so nothing's screen or texture moves on the
 // screen as you pan, zoom or drag (the game sets it).
 let pinScreen = false;
+// artDraw: set by the game to draw the board through riso.artwork instead of this renderer.
+let artDraw = null;
 const NO_CLIP = [-1e9, -1e9, 1e9, 1e9];
 let clipR = NO_CLIP, clipBox = NO_CLIP, clipList = [];
 const NO_MASK = [0, 0, 0, 0, 0, 0, 0, 0];
@@ -1215,7 +1218,10 @@ function render() {
   if (atlas.resetNext) { restartAtlas(); dirty = true; }
   rasterBudget = 14; pendingRaster = false; stats.greeked = 0;
   applyCamera();
-  if (dirty) {
+  if (artDraw) {
+    // The game draws through riso.artwork (?art): it fills the drums, the press prints them.
+    if (dirty) { dirty = false; artDraw(); }
+  } else if (dirty) {
     dirty = false;
     const z = S.cam.z, m = 40 / z, hidden = S.present?.hidden;
     const vis = query(S.cam.x - m, S.cam.y - m - 40 / z, W / z + 2 * m, H / z + 2 * m + 40 / z).filter((o) => !hidden || !hidden.has(key(o)));

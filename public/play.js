@@ -93,7 +93,9 @@ function cardInstance(key, i) {
   const edge = make({ t: "rect", x: 0, y: 0, w: CARD, h: CARD, st: 2.5, r: 8, sw: "a", in: frame.id });
   // The card's stock: solid paper a little wider than its printed edge, so cards under it don't show through.
   const back = make({ t: "rect", x: 0, y: 0, w: CARD, h: CARD, r: 8, sw: "paper", noClip: true });
-  return { key, i, frame, back, objs, edge, all: [back, frame, ...objs, edge], at: null };
+  const c = { key, i, frame, back, objs, edge, all: [back, frame, ...objs, edge], at: null };
+  if (ART) for (const o of c.all) AB.owner.set(o, c);
+  return c;
 }
 function placeCard(c, x, y, k = 1, rot = 0) {
   const at = `${x.toFixed(2)},${y.toFixed(2)},${k.toFixed(4)},${rot.toFixed(2)}`;
@@ -665,6 +667,103 @@ function adopt(st) {
 
 // ---- start --------------------------------------------------------------------------------------
 
+// ---- drawing through riso.artwork (?art=1, while it's compared with the room's renderer) ---------
+
+// The room still lays out the board (S.objects, in board units); this prints it through
+// riso.artwork instead. Each card is one placement of its artwork from deck.json, moved as it
+// moves; the parts fixed to the screen (landing page, pile, help, end card, popups) are converted
+// from the room's objects into screen-pixel artwork, one placement per run between cards. Every
+// placement is pinned, so the print's screen and texture stay still on the screen.
+const ART = new URLSearchParams(location.search).get("art") === "1";
+const AB = { art: null, cards: null, ready: false, owner: new WeakMap(), placed: new Map(), src: new Map() };
+const ARTWORK = { schema: "riso-artwork", version: 1, units: "px" };
+
+/** A card's artwork on its stock: paper a little wider than the printed edge, turned with it. */
+function cardArt(a) {
+  const s = CARD + 2 * BLEED;
+  return { ...a, items: [{ type: "frame", x: -BLEED, y: -BLEED, w: s, h: s, clip: false, items: [
+    { type: "rect", x: 0, y: 0, w: s, h: s, corner: 8 + BLEED, swatch: "paper", knockout: true },
+    { ...a.items[0], x: BLEED, y: BLEED },
+  ] }] };
+}
+/** A room object (board units) in screen pixels, its swatch resolved to amounts. */
+function toScreen(src) {
+  const o = JSON.parse(JSON.stringify(src)), z = S.cam.z;
+  o.ink = recipeOf(src); delete o.sw;
+  o.x = (o.x - S.cam.x) * z; o.y = (o.y - S.cam.y) * z; o.w *= z; o.h *= z;
+  for (const f of ["size", "st", "r", "tracking", "outline", "trap", "hold"]) if (typeof o[f] === "number") o[f] *= z;
+  if ((o.t === "line" || o.t === "pen") && typeof o.wt === "number") o.wt *= z;
+  if (o.fill && typeof o.fill.sp === "number") o.fill.sp *= z;
+  if (o.pts) o.pts = o.pts.map((v, i) => (i % 2 ? (v - S.cam.y) : (v - S.cam.x)) * z);
+  return o;
+}
+/** Paper clears every drum under it, as in the room. */
+function paperKnocksOut(items) {
+  for (const o of items) { if (o.swatch === "paper" && !o.inks) o.knockout = true; if (o.items) paperKnocksOut(o.items); }
+}
+/** Screen-pixel artwork for a run of the room's objects. */
+function screenArt(objs) {
+  const { artwork } = riso.artwork.fromPrototype({ frame: { w: W, h: H, clip: false, noBorder: true }, objects: objs.map(toScreen) },
+    { holdback: 0, inset: PAD * S.cam.z, darkest: darkestDrum() });
+  paperKnocksOut(artwork.items);
+  return artwork;
+}
+/** Places (or moves, or replaces) the placement under key; returns it. */
+function placeArt(key, artwork, at, srcKey) {
+  let pl = AB.placed.get(key);
+  if (pl && srcKey !== undefined && AB.src.get(key) !== srcKey) { pl.set(riso.artwork.parse(artwork).artwork); AB.src.set(key, srcKey); }
+  if (pl) { pl.move(at); return pl; }
+  pl = AB.art.place(artwork, { ...at, pinned: true });
+  AB.placed.set(key, pl); AB.src.set(key, srcKey);
+  return pl;
+}
+function drawArt() {
+  if (!AB.ready) return;
+  if (AB.art?.press !== press) { AB.art?.remove(); AB.art = riso.artwork(press, { defaultFont: UI_FONT }); AB.placed.clear(); AB.src.clear(); }
+  const z = S.cam.z, order = [], used = new Set(), seen = new Set();
+  // Bare paper first, pinned too, so the paper's texture stays still between the cards.
+  used.add("paper");
+  order.push(placeArt("paper", { ...ARTWORK, items: [{ type: "rect", x: 0, y: 0, w: W, h: H, swatch: "paper", knockout: true }] }, { x: 0, y: 0 }, `${W}x${H}`));
+  let run = [], runs = 0;
+  const flush = () => {
+    if (!run.length) return;
+    const key = "screen" + runs++, artwork = screenArt(run), src = JSON.stringify(artwork);
+    used.add(key); order.push(placeArt(key, artwork, { x: 0, y: 0 }, src)); run = [];
+  };
+  for (const o of S.objects) {
+    const c = AB.owner.get(o);
+    if (!c) { run.push(o); continue; }
+    if (seen.has(c) || !c.box) continue;
+    seen.add(c); flush();
+    const b = c.box, s = (b.s / CARD) * z, key = "card:" + c.key + ":" + c.i;
+    used.add(key);
+    // The artwork turns about its root frame's center, at (CARD / 2, CARD / 2) in card units.
+    order.push(placeArt(key, AB.cards[c.i], { x: (b.cx - S.cam.x) * z - (CARD / 2) * s, y: (b.cy - S.cam.y) * z - (CARD / 2) * s, scale: s, rotate: b.rot || 0 }));
+  }
+  flush();
+  for (const [k, pl] of AB.placed) if (!used.has(k)) { pl.remove(); AB.placed.delete(k); AB.src.delete(k); }
+  AB.art.order(order);
+  AB.art.draw();
+  // Type still being drawn into the atlas: keep drawing until it's all there.
+  if (AB.art.stats.pending) { dirty = true; requestRender(); }
+}
+/** Loads deck.json's artwork and the fonts, then takes over drawing. */
+async function startArt() {
+  const link = document.createElement("link"); link.rel = "stylesheet"; link.href = "fonts-ofl/fonts.css"; document.head.append(link);
+  await new Promise((r) => { link.onload = r; link.onerror = r; });
+  const deck = await fetch("deck.json").then((r) => r.json());
+  AB.cards = deck.cards.map((c) => riso.artwork.parse(cardArt(c.artwork)).artwork);
+  // Every face the cards and screens name, loaded before any type is laid out.
+  const faces = new Set();
+  const walk = (o) => { if (Array.isArray(o)) o.forEach(walk); else if (o && typeof o === "object") { if (o.type === "text" || o.t === "text") faces.add(`${o.italic ? "italic " : ""}${o.weight ?? 500} 16px "${o.font || UI_FONT}"`); Object.values(o).forEach(walk); } };
+  walk(deck.cards); walk(G2.scene); faces.add(`400 16px "${UI_FONT}"`); faces.add(`italic 900 16px "Fraunces"`);
+  await Promise.all([...faces].map((f) => document.fonts.load(f).catch(() => {})));
+  await document.fonts.ready;
+  AB.ready = true;
+  artDraw = drawArt;
+  invalidate();
+}
+
 async function startPlay() {
   const [deck, scene] = await Promise.all([fetch("cards.json").then((r) => r.json()), fetch("scenes.json").then((r) => r.json())]);
   G2.deck = deck.cards; G2.scene = scene;
@@ -681,6 +780,7 @@ async function startPlay() {
   S.cam = { z: START_ZOOM, x: -W / 2 / START_ZOOM, y: -H / 2 / START_ZOOM };
   G2.intro = G2.introTo = 1;
   assemble(); cameraMoved();
+  if (ART) await startArt();
   boilWhenSettled();
 }
 
