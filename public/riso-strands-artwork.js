@@ -759,7 +759,7 @@ var __risoArtwork = (() => {
       const z = pinned ? 1 : view.zoom;
       const vx = pinned ? -W / 2 : -W / 2 + view.x * k;
       const vy = pinned ? -H / 2 : -H / 2 + view.y * k;
-      const q = Math.max(W, H) / z / 4;
+      const q = 2 ** Math.ceil(Math.log2(Math.max(W, H) / z / 4));
       const ax0 = Math.floor(vx / q) * q;
       const ay0 = Math.floor(vy / q) * q;
       const ax1 = Math.ceil((vx + W / z) / q) * q;
@@ -823,7 +823,9 @@ var __risoArtwork = (() => {
             inkOf: (obj) => inkOf(obj, env.swatches, t),
             swatchInk: (id) => inkOf({ ...o, inks: void 0, swatch: id }, env.swatches, t),
             devicePx: (pinned ? 1 : ctx.view.zoom) * ctx.drumDensity,
-            visible
+            visible,
+            // A part's fill (pattern or gradient) across the text box, as for shapes.
+            styleOf: (part, box, angle) => styleFor(o, part, box, angle, t.s)
           });
         } else if (o.type in { rect: 1, ellipse: 1, triangle: 1, line: 1 }) {
           shape(o, t, env);
@@ -1255,7 +1257,7 @@ var __risoArtwork = (() => {
       pat = cutPattern(fs, wp - sc, s0, s1, sh, d, grow, px);
       m = m * p.mix(s0.z, s0.y, pat);
     }
-    p.finalColor.set(p.vec4(amount2 * ramp, pin, amount2 * ramp, m));
+    p.finalColor.set(p.vec4(amount2 * ramp, pin, 0, m));
     p.finalColor.end();
     function cutPattern(code, qq, f0, f1, half, dist, gr, pxs) {
       const sp = p.max(f1.x, 0.5);
@@ -1665,10 +1667,27 @@ var __risoArtwork = (() => {
     actx.fillStyle = "#000";
     actx.fillRect(0, 0, A, A);
     img.setModified(true);
-    const atlas = { map: /* @__PURE__ */ new Map(), x: 0, y: 0, row: 0, full: false, budget: BUDGET, pending: false };
+    const atlas = {
+      map: /* @__PURE__ */ new Map(),
+      x: 0,
+      y: 0,
+      row: 0,
+      full: false,
+      budget: BUDGET,
+      pending: false,
+      fullKey: "",
+      saturated: false,
+      // Starting over bumps the generation; the last piece of each text is kept while it's current.
+      gen: 0,
+      /** Texts drawn as gray bars this frame because their type wasn't set yet. */
+      bars: 0,
+      /** @type {Map<string, {e: any, q: number[], gen: number}>} */
+      last: /* @__PURE__ */ new Map()
+    };
     function piece(key, w, h, drawFn) {
       const hit = atlas.map.get(key);
       if (hit) return hit;
+      if (atlas.saturated) return null;
       if (atlas.budget <= 0) {
         atlas.pending = true;
         return null;
@@ -1706,11 +1725,20 @@ var __risoArtwork = (() => {
       atlas.map.set(key, e);
       return e;
     }
-    function frame() {
+    function frame(key = "") {
       atlas.budget = BUDGET;
       atlas.pending = false;
+      atlas.bars = 0;
+      if (key !== atlas.fullKey) atlas.saturated = false;
       if (atlas.full) {
+        if (key && key === atlas.fullKey) {
+          atlas.saturated = true;
+          return;
+        }
+        atlas.fullKey = key;
+        atlas.saturated = false;
         atlas.map.clear();
+        atlas.gen++;
         atlas.x = atlas.y = atlas.row = 0;
         atlas.full = false;
         actx.fillStyle = "#000";
@@ -1728,14 +1756,16 @@ var __risoArtwork = (() => {
       const x0 = cx - hw;
       const y0 = cy - hh;
       const box = [x0, y0, cx + hw, cy + hh];
+      if (!env.visible(cx, cy, hw, hh, angle)) return;
       const dev = env.devicePx * s;
       const outline = o.outline && o.outline.width > 0 ? o.outline : null;
       const fillParts = outline?.only ? [] : env.inkOf(o);
       const outlineParts = outline ? outline.swatch ? env.swatchInk(outline.swatch) : env.inkOf(o) : [];
       if (outline?.swatch) for (const part of outlineParts) part.ink = { ...part.ink, holdback: 0 };
-      emit.style = solidStyle([cx, cy, hw, hh], angle);
+      const styleOf2 = (part) => env.styleOf?.(part, [cx, cy, hw, hh], angle) ?? solidStyle([cx, cy, hw, hh], angle);
       if (st2.size * dev < 6) {
         for (const part of fillParts.length ? fillParts : outlineParts) {
+          emit.style = styleOf2(part);
           emit.item(part.ink, box, () => {
             for (const l of lines) {
               if (l.width > 0)
@@ -1754,12 +1784,28 @@ var __risoArtwork = (() => {
         }
         return;
       }
-      const res = 2 ** Math.ceil(Math.log2(Math.max(dev, 1 / 64)));
+      const res = 2 ** (Math.ceil(2 * Math.log2(Math.max(dev, 1 / 64))) / 2);
+      const m = st2.size * 0.3 + (outline ? outline.width : 0);
       let crop = [0, 0, o.w, o.h];
-      if (Math.max(o.w, o.h) * res > A / 2) {
+      if (lines.length) {
+        const lx0 = Math.min(...lines.map((l) => l.x)) - m;
+        const lx1 = Math.max(...lines.map((l) => l.x + l.width)) + m;
+        const ly0 = Math.min(...lines.map((l) => l.y)) - st2.size * st2.sy - m;
+        const ly1 = Math.max(...lines.map((l) => l.y)) + st2.size * 0.35 * st2.sy + m;
+        crop = [Math.max(0, lx0), Math.max(0, ly0), Math.min(o.w, lx1), Math.min(o.h, ly1)];
+        if (crop[2] <= crop[0] || crop[3] <= crop[1]) return;
+      }
+      if (Math.max(crop[2] - crop[0], crop[3] - crop[1]) * res > A / 2) {
         const vis = env.visible(cx, cy, hw, hh, angle);
         if (!vis) return;
-        crop = vis.map((v) => v / s);
+        const v = vis.map((x) => x / s);
+        crop = [
+          Math.max(crop[0], v[0]),
+          Math.max(crop[1], v[1]),
+          Math.min(crop[2], v[2]),
+          Math.min(crop[3], v[3])
+        ];
+        if (crop[2] <= crop[0] || crop[3] <= crop[1]) return;
       }
       const [qx0, qy0, qx1, qy1] = crop;
       const scale = Math.min(res, (A - 2) / Math.max(qx1 - qx0, qy1 - qy0, 1e-6));
@@ -1789,10 +1835,22 @@ var __risoArtwork = (() => {
           }
         }
       );
+      const idFor = (stroke) => `${fontCSS(st2, st2.size)}|${st2.tracking}|${st2.sx}|${st2.sy}|${stroke ? outline?.width : 0}|${o.w}|${o.h}|${o.align}|${o.verticalAlign}|${o.inset}|${linesKey}`;
       const emitParts = (parts, stroke) => {
         if (!parts.length) return;
-        const e = pieceFor(stroke);
+        const id = idFor(stroke);
+        let e = pieceFor(stroke);
+        let q = [qx0, qy0, qx1, qy1];
+        if (e) {
+          if (atlas.last.size > 5e3) atlas.last.clear();
+          atlas.last.set(id, { e, q, gen: atlas.gen });
+        } else {
+          const last = atlas.last.get(id);
+          if (last && last.gen === atlas.gen) ({ e, q } = last);
+          else atlas.bars++;
+        }
         for (const part of parts) {
+          emit.style = styleOf2(part);
           emit.item(part.ink, box, () => {
             if (!e) {
               for (const l of lines) {
@@ -1812,10 +1870,10 @@ var __risoArtwork = (() => {
             }
             emit.push(
               KIND.glyph,
-              x0 + qx0 * s,
-              y0 + qy0 * s,
-              (qx1 - qx0) * s,
-              (qy1 - qy0) * s,
+              x0 + q[0] * s,
+              y0 + q[1] * s,
+              (q[2] - q[0]) * s,
+              (q[3] - q[1]) * s,
               0,
               0,
               1,
@@ -1840,6 +1898,10 @@ var __risoArtwork = (() => {
       },
       get pending() {
         return atlas.pending;
+      },
+      /** Texts drawn as gray bars in the last frame, waiting for their type. */
+      get bars() {
+        return atlas.bars;
       },
       atlas: img
     };
@@ -2054,7 +2116,18 @@ var __risoArtwork = (() => {
         return;
       }
       const k = press.pxPerUnit() / press.density();
-      this.type.frame();
+      this.type.frame(
+        JSON.stringify([
+          this.version,
+          this.type.version,
+          v.x,
+          v.y,
+          v.zoom,
+          p2.width,
+          p2.height,
+          press.drumDensity()
+        ])
+      );
       const scene = buildScene(this.placed, {
         W: p2.width,
         H: p2.height,
