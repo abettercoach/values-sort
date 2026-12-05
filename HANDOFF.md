@@ -34,7 +34,7 @@ It is being moved off claude.ai because there only members of the owner's organi
 public/                 the site, as deployed: static files, no build step
   index.html            Riso Room (the canvas + press) in "play" mode, editor hidden
   play.js               the game: pile, dragging, halos, cursors, popups, finish, saving, sharing
-  riso-strands.js       the riso press: riso.strands 0.2.0-beta.1, vendored from its release zip
+  riso-strands.js       the riso press: riso.strands 0.2.0-beta.2, vendored from its release zip
   riso-strands-NOTICE.md  credits for its ink data (Exploriso, riso-colors)
   cards.json            the 11 card designs, the swatches and the press settings
   scenes.json           the landing page, pile, help button and end card, from the sketches

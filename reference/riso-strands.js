@@ -360,7 +360,7 @@ var riso = (() => {
       }
     });
     s += "  p.filterColor.begin();\n  const uv = p.filterColor.texCoord;\n";
-    s += fresh ? "  let d = 0.0;\n  let f = 0.0;\n" : "  const pv = p.getTexture(prev, uv);\n  let d = pv.r;\n  let f = pv.g;\n";
+    s += fresh ? "  let d = 0.0;\n  let f = 0.0;\n" : "  const pv = p.getTexture(prev, uv);\n  let d = pv.r;\n  let f = p.clamp(pv.g - pv.b, 0.0, 1.0);\n";
     writes.forEach((w, j) => {
       s += `  const t${j} = p.getTexture(sheet${j}, uv);
   let m${j} = p.dot(t${j}, ch${j});
@@ -400,7 +400,7 @@ var riso = (() => {
   f = ${over("f", `pin${j}`, `m${j}`)};
 `;
     });
-    s += "  p.filterColor.set([d, f, d, 1.0]);\n  p.filterColor.end();\n}";
+    s += "  p.filterColor.set([d, f, 0.0, 1.0]);\n  p.filterColor.end();\n}";
     return s;
   }
 
@@ -842,7 +842,8 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       s += "  let pin = 0.0;\n";
       for (let i = 0; i < drums; i++) {
         s += `  const pd${i} = p.uniformTexture(() => state.drums[${i}].framebuffer);
-  pin = p.max(pin, p.getTexture(pd${i}, px / size).g);
+  const pv${i} = p.getTexture(pd${i}, px / size);
+  pin = p.max(pin, pv${i}.g - pv${i}.b);
 `;
       }
       s += "  pin = p.step(0.5, pin);\n";
@@ -1805,8 +1806,10 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       };
     }
     /**
-     * The drum's coverage as a p5.Framebuffer (red channel, white = full ink), with every waiting
-     * write applied. Get it right before drawing into it directly, then call touch().
+     * The drum's coverage as a p5.Framebuffer, with every waiting write applied. Get it right before
+     * drawing into it directly, then call touch(). Red is the ink (white = full). Green above blue
+     * marks pinned drawing (ADR-0009): drawing gray (red = green = blue) is on the sheet; to draw
+     * pinned, write green 1 and blue 0.
      */
     get framebuffer() {
       this.press.composer.flush();
@@ -1922,6 +1925,6 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
   var DOT = "dot";
   var LINE = "line";
   var SOLID = "solid";
-  var VERSION = "0.2.0-beta.1";
+  var VERSION = "0.2.0-beta.2";
   return __toCommonJS(index_exports);
 })();

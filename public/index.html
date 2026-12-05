@@ -1268,8 +1268,9 @@ function render() {
         gl.uniform1i(G.loc.tex, 0); gl.uniform1i(G.loc.masks, 1);
         gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, G.maskTex); gl.activeTexture(gl.TEXTURE0);
         gl.bindBuffer(gl.ARRAY_BUFFER, G.inst);
-        // Ink in red; green is left for the pin pass below.
-        gl.uniform1f(G.loc.pin, -1); gl.colorMask(true, false, true, true);
+        // Ink in red only: green is the pin pass's (below), and blue stays 0, as riso.strands reads
+        // green 1 with blue 0 as pinned (gray, with green and blue alike, prints on the sheet).
+        gl.uniform1f(G.loc.pin, -1); gl.colorMask(true, false, false, true);
         let mode = "";
         const drawOps = (bi) => {
           for (const op of ops[bi]) {
