@@ -629,6 +629,7 @@ function boilWhenSettled() {
 // ---- state: yours saved, everyone's shared -------------------------------------------------------
 
 function save() {
+  if (COMPARE) { parent.postMessage({ compare: "placed", placed: G2.me.placed }, location.origin); return; }
   G2.me.savedAt = Date.now();
   try { localStorage.setItem(STORE_KEY, JSON.stringify(G2.me)); } catch {}
 }
@@ -764,6 +765,30 @@ async function startArt() {
   invalidate();
 }
 
+// ---- compare.html: the same board through both renderers, side by side ---------------------------
+
+// ?compare: every card laid out on the board, no landing page, nothing saved, not in the shared
+// room. The camera and the cards' places go to the page around it, which passes them to the other side.
+const COMPARE = new URLSearchParams(location.search).has("compare");
+function startCompare() {
+  const cols = 4, gap = 60, step = CARD + gap, n = G2.deck.length, rows = Math.ceil(n / cols);
+  G2.me = { color: "#0078bf", order: G2.deck.map((_, i) => i), placed: {}, savedAt: 0 };
+  G2.deck.forEach((_, i) => { G2.me.placed[i] = { x: (i % cols) * step, y: Math.floor(i / cols) * step, rot: 0, z: i + 1 }; });
+  G2.intro = G2.introTo = 0;
+  const w = cols * step - gap, h = rows * step - gap, z = Math.min(W / (w + 160), H / (h + 160));
+  S.cam = { z, x: w / 2 - W / 2 / z, y: h / 2 - H / 2 / z };
+  let applying = false;
+  const base = cameraMoved;
+  cameraMoved = function () { base(); if (!applying) parent.postMessage({ compare: "cam", cam: S.cam }, location.origin); };
+  addEventListener("message", (e) => {
+    if (e.origin !== location.origin || !e.data?.compare) return;
+    applying = true;
+    if (e.data.compare === "cam") { S.cam = { ...e.data.cam }; cameraMoved(); }
+    if (e.data.compare === "placed") { G2.me.placed = e.data.placed; assemble(); invalidate(); }
+    applying = false;
+  });
+}
+
 async function startPlay() {
   const [deck, scene] = await Promise.all([fetch("cards.json").then((r) => r.json()), fetch("scenes.json").then((r) => r.json())]);
   G2.deck = deck.cards; G2.scene = scene;
@@ -779,6 +804,7 @@ async function startPlay() {
   if (!adopt(st)) G2.me = fresh();
   S.cam = { z: START_ZOOM, x: -W / 2 / START_ZOOM, y: -H / 2 / START_ZOOM };
   G2.intro = G2.introTo = 1;
+  if (COMPARE) startCompare();
   assemble(); cameraMoved();
   if (ART) await startArt();
   boilWhenSettled();
@@ -824,6 +850,7 @@ function onRoom(m) {
 
 /** Joins the shared room (one for everyone). Without it the game is single-player, as before. */
 async function playConnect() {
+  if (COMPARE) return; // compare.html: on its own, not in the shared room
   while (!G2.deck) await new Promise((r) => setTimeout(r, 50));
   if (!/^https?:$/.test(location.protocol)) return; // opened as a file
   let wait = 1000;
