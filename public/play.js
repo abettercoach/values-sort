@@ -692,7 +692,8 @@ function toScreen(src) {
   const o = JSON.parse(JSON.stringify(src)), z = S.cam.z;
   o.ink = recipeOf(src); delete o.sw;
   o.x = (o.x - S.cam.x) * z; o.y = (o.y - S.cam.y) * z; o.w *= z; o.h *= z;
-  for (const f of ["size", "st", "r", "tracking", "outline", "trap", "hold"]) if (typeof o[f] === "number") o[f] *= z;
+  // trap and hold are millimeters on the board: the converter scales them (unitsPerMm, below).
+  for (const f of ["size", "st", "r", "tracking", "outline"]) if (typeof o[f] === "number") o[f] *= z;
   if ((o.t === "line" || o.t === "pen") && typeof o.wt === "number") o.wt *= z;
   if (o.fill && typeof o.fill.sp === "number") o.fill.sp *= z;
   if (o.pts) o.pts = o.pts.map((v, i) => (i % 2 ? (v - S.cam.y) : (v - S.cam.x)) * z);
@@ -705,7 +706,7 @@ function paperKnocksOut(items) {
 /** Screen-pixel artwork for a run of the room's objects. */
 function screenArt(objs) {
   const { artwork } = riso.artwork.fromPrototype({ frame: { w: W, h: H, clip: false, noBorder: true }, objects: objs.map(toScreen) },
-    { holdback: 0, inset: PAD * S.cam.z, darkest: darkestDrum() });
+    { inset: PAD * S.cam.z, darkest: darkestDrum(), unitsPerMm: MM * S.cam.z });
   paperKnocksOut(artwork.items);
   return artwork;
 }

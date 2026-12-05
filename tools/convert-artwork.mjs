@@ -3,8 +3,8 @@
 //
 // Every card gets the frame the game gives it (360 × 360, corners 8, clipped, a 2.5 border in the
 // darkest drum), whatever its stored frame says, because the game has always drawn cards that way.
-// Paper knocks out every drum, as the room's Paper swatch did. Holdback is only where a card asked
-// for it (the room had no default).
+// Paper knocks out every drum, as the room's Paper swatch did. Rich blacks get the room's default
+// holdback (0.6 mm) unless a card set its own: card 010's phrase relies on it.
 import { readFileSync, writeFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 
@@ -27,7 +27,7 @@ function paperKnocksOut(items) {
 }
 
 const cards = src.cards.map((c) => {
-  const { artwork, notes } = A.fromPrototype({ name: c.name, frame: FRAME, objects: c.objects }, { swatches: src.swatches, holdback: 0 });
+  const { artwork, notes } = A.fromPrototype({ name: c.name, frame: FRAME, objects: c.objects }, { swatches: src.swatches });
   paperKnocksOut(artwork.items);
   for (const n of notes) console.log(`${c.n} ${c.name}: ${n.path}: ${n.message}`);
   const { errors } = A.parse(JSON.parse(JSON.stringify(artwork)), { untrusted: true });
