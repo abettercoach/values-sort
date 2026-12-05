@@ -258,7 +258,6 @@ const PRESET = window.ROOM_PRESET || "";
 const STORE = PRESET ? "riso-room-canvas-" + PRESET : "riso-room-canvas-1";
 const PAD = 16, LH = 1.25;
 const UI_FONT = "Space Grotesk";
-const MIN_CELL = 3.5; // device px: finer screens alias, so zoomed out the screen coarsens
 const GRID = 1024; // world units per index cell
 const ORIGIN = 10000; // keeps shader positions positive; the board is meant to stay within ±10,000
 const MM = 96 / 25.4; // board units per millimeter
@@ -581,7 +580,7 @@ void main() {
 const FS = `#version 300 es
 precision highp float;
 in vec2 wp; in vec2 wq; in vec2 uv; flat in vec4 v0; flat in vec4 v2; flat in vec4 v1; flat in vec4 v3; flat in vec4 v4; flat in vec4 v5; flat in vec4 v6; flat in vec4 v7; flat in vec4 v8;
-uniform sampler2D tex; uniform sampler2D masks; uniform float px; uniform float amount; uniform float grow;
+uniform sampler2D tex; uniform sampler2D masks; uniform float px; uniform float amount; uniform float grow; uniform float pin;
 out vec4 color;
 float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
@@ -737,6 +736,8 @@ void main() {
   }
   // Premultiplied: with the blend set per mode, the drum gets the swatch's cover, add or invert.
   color = vec4(vec3(amount * m), m);
+  // The pin pass: green 1 where the drawing is pinned to the screen, 0 where board drawing covers it.
+  if (pin >= 0.0) color = vec4(0.0, pin * m, 0.0, m);
 }`;
 
 const STRIDE = 36; // floats per instance
@@ -749,7 +750,7 @@ function initGPU() {
   gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
   G.prog = prog;
-  for (const n of ["cam", "view", "px", "flip", "tex", "masks", "amount", "grow"]) G.loc[n] = gl.getUniformLocation(prog, n);
+  for (const n of ["cam", "view", "px", "flip", "tex", "masks", "amount", "grow", "pin"]) G.loc[n] = gl.getUniformLocation(prog, n);
   const prevBuf = gl.getParameter(gl.ARRAY_BUFFER_BINDING);
   G.vao = gl.createVertexArray();
   gl.bindVertexArray(G.vao);
@@ -877,12 +878,12 @@ function buildPress() {
   press?.remove();
   const c = S.press;
   // The press works in mm on a sheet. A board has no page, so the sheet spans the whole board
-  // (±ORIGIN), centered on the board's origin, which is where drum rotation turns about. The room
-  // coarsens the screens and fades the texture itself (applyCamera), so the press keeps them exact.
+  // (±ORIGIN), centered on the board's origin, which is where drum rotation turns about. Zoomed
+  // out, the press fades the screens into their tone and the fine texture away (its defaults).
   press = riso.createPress(p, {
     inks: c.inks, paper: c.paper, screens: c.screens, seed: c.seed,
     sheet: [2 * ORIGIN / MM, 2 * ORIGIN / MM],
-    display: { quality: c.quality, ppi: 96, zoomedOut: "exact" },
+    display: { quality: c.quality, ppi: 96 },
   });
   // The ink colors now, so "dark" finds the darkest drum on the first frame.
   applyCamera(); press.updateColors();
@@ -893,22 +894,19 @@ function applyCamera() {
   const z = S.cam.z, c = S.press;
   // The view: the sheet position (mm) at the canvas's top-left, and the zoom.
   press.view.x = (S.cam.x + ORIGIN) / MM; press.view.y = (S.cam.y + ORIGIN) / MM; press.view.zoom = z;
-  const pd = press.density();
-  const coarsest = (96 * z * pd) / MIN_CELL;
   stats.lpi = Infinity;
   press.drums.forEach((d, i) => {
     const s = c.drums[i];
-    d.screen.lpi = Math.min(s.lpi, coarsest); stats.lpi = Math.min(stats.lpi, d.screen.lpi);
+    d.screen.lpi = s.lpi; stats.lpi = Math.min(stats.lpi, d.screen.lpi);
     d.screen.angle = s.angle; d.density = s.density; d.visible = s.visible; d.invert = s.invert;
     d.offset = s.off.map((v) => v * c.slop); d.rotation = s.rot * c.slop;
   });
   press.paper = c.paper; press.order = c.order.slice(); press.seed = c.seed;
   press.display.show = c.view === "print" ? "print" : Number(c.view);
   showViewBadge();
-  // Texture finer than a pixel only adds noise, so it fades out as you zoom out.
-  const f = Math.min(1, Math.max(0, (z - 0.2) / 0.4));
+  // The press fades texture finer than a pixel as you zoom out.
   const fx = {};
-  for (const [k] of FX) fx[k] = k === "mottle" ? (c.fx.mottle > 0 ? c.fx.mottle * f : false) : c.fx[k] * f;
+  for (const [k] of FX) fx[k] = k === "mottle" ? (c.fx.mottle > 0 ? c.fx.mottle : false) : c.fx[k];
   press.effects = fx;
   // Fields that boil are read in board coordinates; still ones are baked in screen space. So
   // everything "boils", by nothing at all when the boil is off.
@@ -920,7 +918,9 @@ function applyCamera() {
 // ---- building a frame's instances ------------------------------------------------------------
 
 // Items carry their ink, their box (for batching) and a range of instances in G.scratch.
-let items = [], nInst = 0, cur = null;
+// pinNow: whether the object being emitted is pinned to the screen (o.pin: the game's pile, help
+// button and other fixed parts). Its screen and texture then stay put as the board pans and zooms.
+let items = [], nInst = 0, cur = null, pinNow = false;
 const NO_CLIP = [-1e9, -1e9, 1e9, 1e9];
 let clipR = NO_CLIP, clipBox = NO_CLIP, clipList = [];
 const NO_MASK = [0, 0, 0, 0, 0, 0, 0, 0];
@@ -984,7 +984,7 @@ function item(ink, box, fn, image, style = PLAIN) {
   const start = nInst;
   cur = style;
   fn();
-  items.push({ ink, x0: box.x, y0: box.y, x1: box.x + box.w, y1: box.y + box.h, start, count: nInst - start, image });
+  items.push({ ink, x0: box.x, y0: box.y, x1: box.x + box.w, y1: box.y + box.h, start, count: nInst - start, image, pin: pinNow });
 }
 // Fill styles. Patterns are artwork, as in a woodcut or a hand-cut screen: drawn into the drum at
 // full ink, so they print solid rather than through the drum's screen.
@@ -1185,14 +1185,14 @@ function batch() {
   const cells = Array.from({ length: GN * GN }, () => []);
   const batches = [], last = new Map();
   for (const it of items) {
-    const k = it.ink.a.join() + it.ink.mode + (it.ink.ko ? "k" : "") + (it.ink.trap ? "t" + it.ink.trap : "") + (it.ink.hold ? "h" + it.ink.hold : "");
+    const k = it.ink.a.join() + it.ink.mode + (it.ink.ko ? "k" : "") + (it.ink.trap ? "t" + it.ink.trap : "") + (it.ink.hold ? "h" + it.ink.hold : "") + (it.pin ? "p" : "");
     let b = last.get(k);
     const x0 = (it.x0 - cx) * z, x1 = (it.x1 - cx) * z, y0 = (it.y0 - cy) * z, y1 = (it.y1 - cy) * z;
     const i0 = Math.max(0, Math.floor(x0 * gx)), i1 = Math.min(GN - 1, Math.floor(x1 * gx)), j0 = Math.max(0, Math.floor(y0 * gy)), j1 = Math.min(GN - 1, Math.floor(y1 * gy));
     let blocked = b === undefined;
     for (let j = j0; j <= j1 && !blocked; j++) for (let i = i0; i <= i1 && !blocked; i++)
       for (const r of cells[j * GN + i]) if (r.b > b && r.x0 < x1 && r.x1 > x0 && r.y0 < y1 && r.y1 > y0) { blocked = true; break; }
-    if (blocked) { b = batches.length; batches.push({ ink: it.ink, items: [] }); last.set(k, b); }
+    if (blocked) { b = batches.length; batches.push({ ink: it.ink, pin: it.pin, items: [] }); last.set(k, b); }
     batches[b].items.push(it);
     const r = { b, x0, y0, x1, y1 };
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) cells[j * GN + i].push(r);
@@ -1219,9 +1219,10 @@ function render() {
     items = []; nInst = 0;
     clipList = S.objects.filter((o) => o.t === "frame" && o.clip);
     maskInfo = findMasks(); uploadMasks(maskInfo);
-    for (const o of vis) emit(o);
+    for (const o of vis) { pinNow = !!o.pin; emit(o); }
     clipR = clipBox = NO_CLIP; maskR = NO_MASK; maskL = null;
-    for (const o of vis) if (o.t === "frame") frameBorder(o);
+    for (const o of vis) if (o.t === "frame") { pinNow = !!o.pin; frameBorder(o); }
+    pinNow = false;
     const batches = batch();
     // Lay the instances out in batch order and upload them once.
     if (G.data.length < nInst * STRIDE) G.data = new Float32Array(G.scratch.length);
@@ -1242,6 +1243,10 @@ function render() {
     // Straight into each drum: one framebuffer pass per drum, every batch that inks it in order.
     // (swatch.draw() would give each new mix of writes its own compositor shader to compile.)
     const pxw = 1 / (z * press.drumDensity()), darkest = darkestDrum();
+    // Pinned drawing: the press anchors its screen and texture to the canvas (riso.strands has no
+    // public switch for drums drawn by our own renderer, so this sets the flag drum.begin() sets).
+    const pinned = batches.some((b) => b.pin);
+    if (pinned) press.pinnedUsed = true;
     press.drums.forEach((drum, di) => {
       drum.fit();
       const fb = drum.current;
@@ -1260,7 +1265,16 @@ function render() {
         gl.uniform1i(G.loc.tex, 0); gl.uniform1i(G.loc.masks, 1);
         gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, G.maskTex); gl.activeTexture(gl.TEXTURE0);
         gl.bindBuffer(gl.ARRAY_BUFFER, G.inst);
+        // Ink in red; green is left for the pin pass below.
+        gl.uniform1f(G.loc.pin, -1); gl.colorMask(true, false, true, true);
         let mode = "";
+        const drawOps = (bi) => {
+          for (const op of ops[bi]) {
+            gl.bindTexture(gl.TEXTURE_2D, op.tex);
+            for (let q = 0; q < 9; q++) gl.vertexAttribPointer(q + 1, 4, gl.FLOAT, false, STRIDE * 4, op.start * STRIDE * 4 + q * 16);
+            gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, op.count);
+          }
+        };
         batches.forEach((b, bi) => {
           const a = amountFor(b.ink, di);
           if (a === undefined) return;
@@ -1277,12 +1291,17 @@ function render() {
           // A rich black's other inks are held back from its edge.
           const held = b.ink.hold && a > 0 && di !== darkest ? b.ink.hold : 0;
           gl.uniform1f(G.loc.grow, a === 0 && b.ink.trap ? -b.ink.trap * MM : -held * MM);
-          for (const op of ops[bi]) {
-            gl.bindTexture(gl.TEXTURE_2D, op.tex);
-            for (let q = 0; q < 9; q++) gl.vertexAttribPointer(q + 1, 4, gl.FLOAT, false, STRIDE * 4, op.start * STRIDE * 4 + q * 16);
-            gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, op.count);
-          }
+          drawOps(bi);
         });
+        // The pin pass, into the first drum's green (the press reads the most of all drums): every
+        // batch in order, pinned ones marking their shapes, board ones covering what's under them.
+        if (di === 0 && pinned) {
+          gl.colorMask(false, true, false, false);
+          gl.blendEquationSeparate(gl.FUNC_ADD, gl.FUNC_ADD); gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+          gl.uniform1f(G.loc.grow, 0);
+          batches.forEach((b, bi) => { gl.uniform1f(G.loc.pin, b.pin ? 1 : 0); drawOps(bi); });
+        }
+        gl.colorMask(true, true, true, true);
         gl.blendEquationSeparate(...eq); gl.blendFuncSeparate(...blend); if (!on) gl.disable(gl.BLEND);
       });
       fb.end();

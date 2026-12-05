@@ -292,6 +292,11 @@ function assemble() {
     hud.splice(at, 0, ...G2.pileCard.all);
   }
   // The card in your hand goes over everything, the pile included.
+  // The pinned parts keep their screen and texture fixed to the screen; the board's cards (and the
+  // one in your hand) print on the board, so theirs pan and zoom with it.
+  for (const o of list) o.pin = false;
+  for (const o of hud) o.pin = true;
+  if (G2.drag?.c) for (const o of G2.drag.c.all) o.pin = false;
   S.objects = [...list, ...hud, ...(G2.drag?.c ? G2.drag.c.all : [])];
   G2.stack = G2.drag?.c ? [...stack, G2.drag.c] : stack;
   changedLive();
