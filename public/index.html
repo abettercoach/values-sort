@@ -250,7 +250,7 @@
 // and mode that don't need to stack in between form a batch. Each frame draws straight into the
 // three drums: one framebuffer pass per drum, one instanced draw per batch that inks it. Shapes
 // are signed distance fields, so edges stay crisp at any zoom. The halftone and paper are tied to
-// the board (press.dpi follows the zoom, the print's origin the pan).
+// the board (press.view follows the pan and zoom).
 // ---------------------------------------------------------------------------------------------
 
 // A page can start from another board (window.ROOM_PRESET), kept under its own name.
@@ -876,11 +876,14 @@ function loadImageObject(o) {
 function buildPress() {
   press?.remove();
   const c = S.press;
-  press = riso.createPress(p, { inks: c.inks, paper: c.paper, screens: c.screens, quality: c.quality, seed: c.seed });
-  // The print clips to a page from its origin. A board has no page, so this one spans the whole
-  // board (±ORIGIN), centered on the board's origin, which is where drum rotation turns about.
-  const st = press.state;
-  Object.defineProperty(st, "page", { get: () => [2 * ORIGIN * st.k, 2 * ORIGIN * st.k], set() {}, configurable: true });
+  // The press works in mm on a sheet. A board has no page, so the sheet spans the whole board
+  // (±ORIGIN), centered on the board's origin, which is where drum rotation turns about. The room
+  // coarsens the screens and fades the texture itself (applyCamera), so the press keeps them exact.
+  press = riso.createPress(p, {
+    inks: c.inks, paper: c.paper, screens: c.screens, seed: c.seed,
+    sheet: [2 * ORIGIN / MM, 2 * ORIGIN / MM],
+    display: { quality: c.quality, ppi: 96, zoomedOut: "exact" },
+  });
   // The ink colors now, so "dark" finds the darkest drum on the first frame.
   applyCamera(); press.updateColors();
   resetAtlas();
@@ -888,10 +891,9 @@ function buildPress() {
 }
 function applyCamera() {
   const z = S.cam.z, c = S.press;
-  press.dpi = 96 * z;
+  // The view: the sheet position (mm) at the canvas's top-left, and the zoom.
+  press.view.x = (S.cam.x + ORIGIN) / MM; press.view.y = (S.cam.y + ORIGIN) / MM; press.view.zoom = z;
   const pd = press.density();
-  press.state.k = z * pd;
-  press.state.origin = [(S.cam.x + ORIGIN) * z * pd, (S.cam.y + ORIGIN) * z * pd];
   const coarsest = (96 * z * pd) / MIN_CELL;
   stats.lpi = Infinity;
   press.drums.forEach((d, i) => {
@@ -901,7 +903,7 @@ function applyCamera() {
     d.offset = s.off.map((v) => v * c.slop); d.rotation = s.rot * c.slop;
   });
   press.paper = c.paper; press.order = c.order.slice(); press.seed = c.seed;
-  press.view.show = c.view === "print" ? "print" : Number(c.view);
+  press.display.show = c.view === "print" ? "print" : Number(c.view);
   showViewBadge();
   // Texture finer than a pixel only adds noise, so it fades out as you zoom out.
   const f = Math.min(1, Math.max(0, (z - 0.2) / 0.4));

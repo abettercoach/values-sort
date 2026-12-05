@@ -34,7 +34,8 @@ It is being moved off claude.ai because there only members of the owner's organi
 public/                 the site, as deployed: static files, no build step
   index.html            Riso Room (the canvas + press) in "play" mode, editor hidden
   play.js               the game: pile, dragging, halos, cursors, popups, finish, saving, sharing
-  riso-strands.js       the riso press (built from this repo's library, Nov 2026)
+  riso-strands.js       the riso press: riso.strands 0.2.0-beta.1, vendored from its release zip
+  riso-strands-NOTICE.md  credits for its ink data (Exploriso, riso-colors)
   cards.json            the 11 card designs, the swatches and the press settings
   scenes.json           the landing page, pile, help button and end card, from the sketches
   fonts/                Zorzal and Sato (the owner's own font files)
@@ -131,10 +132,9 @@ top-left; drop the "Label" group. The swatches and press settings come from the 
 
 ## Licenses: check before the site is public
 
-- `riso-strands.js` includes measured ink spectra (Exploriso, via hafacc/color-separation) that have
-  no stated license, and ink data from riso-colors (MIT, needs attribution). The riso.strands repo
-  treats this as unresolved (its AGENTS.md rule 2). Keep the new repo private, or this site
-  unlisted, until that's settled; the game itself only uses black.
+- `riso-strands.js` includes measured ink spectra from the Exploriso colour profiles, redistributed
+  under MIT by permission of Studio Tillack Knöll (2026), and ink data from riso-colors (MIT). Both
+  credits are in `riso-strands-NOTICE.md`, which stays next to every copy of the press.
 - Zorzal and Sato are the owner's font files. Check their licenses allow web embedding before the
   site is public.
 - p5.js loads from jsDelivr (LGPL); Google Fonts faces are OFL.

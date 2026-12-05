@@ -26,6 +26,7 @@ var riso = (() => {
     SOLID: () => SOLID,
     VERSION: () => VERSION,
     createPress: () => createPress,
+    gradient: () => gradient,
     inks: () => INKS,
     papers: () => PAPERS
   });
@@ -115,6 +116,10 @@ var riso = (() => {
     const c = v / 255;
     return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
   }
+  function linearToSrgb8(v) {
+    const c = Math.min(1, Math.max(0, v));
+    return Math.round(255 * (c <= 31308e-7 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055));
+  }
   var referencePaperRGB = (
     /** @type {[number, number, number] | null} */
     null
@@ -142,6 +147,26 @@ var riso = (() => {
       for (let c = 0; c < 3; c++) out[mask * 3 + c] = Math.min(1, rgb[c] * gain[c]);
     }
     return out;
+  }
+
+  // src/color/lab.js
+  var whiteXYZ = (
+    /** @type {[number, number, number] | null} */
+    null
+  );
+  function white() {
+    if (!whiteXYZ) {
+      const [X, Y, Z] = spectrumToXYZ(CIE.W.map(() => 1));
+      whiteXYZ = [X / Y, 1, Z / Y];
+    }
+    return whiteXYZ;
+  }
+  function xyzToLab(xyz, wp = white()) {
+    const f = (t) => t > (6 / 29) ** 3 ? Math.cbrt(t) : t / (3 * (6 / 29) ** 2) + 4 / 29;
+    const fx = f(xyz[0] / wp[0]);
+    const fy = f(xyz[1] / wp[1]);
+    const fz = f(xyz[2] / wp[2]);
+    return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
   }
 
   // src/print/draw.js
@@ -191,7 +216,7 @@ var riso = (() => {
     };
     function sheet(i) {
       if (!sheets[i]) {
-        sheets[i] = p.createFramebuffer({ antialias: press.antialias, depth: false });
+        sheets[i] = p.createFramebuffer({ antialias: press.display.antialias, depth: false });
         use[i] = "free";
       }
       fit(p, sheets[i], press.drumDensity());
@@ -218,7 +243,7 @@ var riso = (() => {
       }
       throw new Error("riso: no free sheet after flushing");
     }
-    function begin(slot) {
+    function begin(slot, pinned = false) {
       const fb = sheets[slot.sheet];
       const gl = p._renderer.GL;
       fb.begin();
@@ -230,6 +255,7 @@ var riso = (() => {
         gl.clear(gl.COLOR_BUFFER_BIT);
       }
       p.push();
+      if (!pinned) press.applyView();
       if (c < 3) {
         p.noStroke();
         p.fill(255);
@@ -241,10 +267,10 @@ var riso = (() => {
       p._renderer.activeFramebuffer().end();
     }
     function shaderFor(fresh, writes) {
-      const key = `${fresh}|${writes.map((w) => `${w.sheet}${w.channel}${w.mode}${w.reach > 0 ? "e" : ""}`)}`;
+      const key = `${fresh}|${writes.map((w) => w.reach !== 0 ? "e" : "-").join("")}`;
       let sh = shaders.get(key);
       if (!sh) {
-        sh = p.buildFilterShader(source(fresh, writes), { p, st });
+        sh = p.buildFilterShader(source(fresh, writes), { p, st, CHANNEL, MODE, amountUniforms });
         shaders.set(key, sh);
       }
       return sh;
@@ -267,39 +293,82 @@ var riso = (() => {
       }
       for (let i = 0; i < use.length; i++) use[i] = "free";
     }
+    function drawnBox(slot) {
+      const fb = sheets[slot.sheet];
+      fb.loadPixels();
+      const px = fb.pixels;
+      const w = fb.width * fb.density;
+      const h = fb.height * fb.density;
+      const c = slot.channel === 3 ? 3 : slot.channel;
+      let x0 = w;
+      let y0 = h;
+      let x1 = -1;
+      let y1 = -1;
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          if (px[(y * w + x) * 4 + c] > 0) {
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+          }
+        }
+      }
+      if (x1 < 0) return null;
+      const k = 1 / fb.density;
+      return [x0 * k, y0 * k, (x1 + 1) * k, (y1 + 1) * k];
+    }
     function remove() {
       for (const s of sheets) s.remove();
     }
-    return { take, begin, end, flush, remove };
+    return { take, begin, end, flush, drawnBox, remove, shaders };
   }
-  var CH = ["r", "g", "b"];
+  var CHANNEL = [
+    [1, 0, 0, 0],
+    [0, 1, 0, 0],
+    [0, 0, 1, 0],
+    [0, 0, 0, 1]
+  ];
+  var MODE = [
+    [1, 0, 0, 0],
+    [0, 1, 0, 0],
+    [0, 0, 1, 0]
+  ];
+  function amountUniforms(w) {
+    const g = w.gradient;
+    if (!g) return { a: [w.amount, w.amount, 0, 0], c: [0, 0, 0, 0] };
+    return { a: [g.from, g.to, g.kind === "linear" ? 1 : 0, g.kind === "radial" ? 1 : 0], c: g.c };
+  }
+  var over = (b, a, t) => `(${b}) * (1.0 - (${t})) + (${a}) * (${t})`;
   function source(fresh, writes) {
-    const used = [...new Set(writes.map((w) => w.sheet))];
     let s = "function () {\n";
     if (!fresh) s += "  const prev = p.uniformTexture(() => st.prev);\n";
-    for (const i of used) s += `  const sheet${i} = p.uniformTexture(() => st.sheets[${i}]);
-`;
     writes.forEach((w, j) => {
-      s += `  const amount${j} = p.uniformFloat(() => st.writes[${j}].amount);
+      const W = `st.writes[${j}]`;
+      s += `  const sheet${j} = p.uniformTexture(() => st.sheets[${W}.sheet]);
+  const ch${j} = p.uniformVector4(() => CHANNEL[${W}.channel]);
+  const mode${j} = p.uniformVector4(() => MODE[${W}.mode]);
+  const amt${j} = p.uniformVector4(() => amountUniforms(${W}).a);
+  const grad${j} = p.uniformVector4(() => amountUniforms(${W}).c);
+  const pin${j} = p.uniformFloat(() => (${W}.pinned ? 1 : 0));
+  const layer${j} = p.uniformFloat(() => (${W}.channel === 3 ? 1 : 0));
 `;
-      if (w.reach > 0) s += `  const reach${j} = p.uniformFloat(() => st.writes[${j}].reach);
+      if (w.reach !== 0) {
+        s += `  const reach${j} = p.uniformFloat(() => Math.abs(${W}.reach));
+  const grow${j} = p.uniformFloat(() => (${W}.reach < 0 ? 1 : 0));
 `;
+      }
     });
     s += "  p.filterColor.begin();\n  const uv = p.filterColor.texCoord;\n";
-    s += fresh ? "  let d = 0.0;\n" : "  let d = p.getTexture(prev, uv).r;\n";
-    for (const i of used) s += `  const t${i} = p.getTexture(sheet${i}, uv);
-`;
+    s += fresh ? "  let d = 0.0;\n  let f = 0.0;\n" : "  const pv = p.getTexture(prev, uv);\n  let d = pv.r;\n  let f = pv.g;\n";
     writes.forEach((w, j) => {
-      if (w.channel === 3) {
-        s += `  d = p.mix(d, t${w.sheet}.r, t${w.sheet}.a);
+      s += `  const t${j} = p.getTexture(sheet${j}, uv);
+  let m${j} = p.dot(t${j}, ch${j});
 `;
-        return;
-      }
-      const c = CH[w.channel];
-      s += `  let m${j} = t${w.sheet}.${c};
-`;
-      if (w.reach > 0) {
+      if (w.reach !== 0) {
         s += `  const o${j} = p.filterColor.texelSize * reach${j};
+  let lo${j} = m${j};
+  let hi${j} = m${j};
 `;
         const taps = [
           "[o.x, 0.0]",
@@ -312,19 +381,26 @@ var riso = (() => {
           "[0.0 - o.x, o.y] * 0.7071"
         ];
         for (const t of taps) {
-          s += `  m${j} = p.min(m${j}, p.getTexture(sheet${w.sheet}, uv + ${t.replaceAll("o", `o${j}`)}).${c});
+          s += `  const v${j}_${taps.indexOf(t)} = p.dot(p.getTexture(sheet${j}, uv + ${t.replaceAll("o", `o${j}`)}), ch${j});
+  lo${j} = p.min(lo${j}, v${j}_${taps.indexOf(t)});
+  hi${j} = p.max(hi${j}, v${j}_${taps.indexOf(t)});
 `;
         }
+        s += `  m${j} = ${over(`lo${j}`, `hi${j}`, `grow${j}`)};
+`;
       }
-      const a = `amount${j}`;
-      if (w.mode === 0) s += `  d = p.mix(d, ${a}, m${j});
-`;
-      else if (w.mode === 1) s += `  d = p.max(d, ${a} * m${j});
-`;
-      else s += `  d = p.mix(d, 1.0 - d, ${a} * m${j});
+      s += `  const lin${j} = p.clamp(p.dot(uv, [grad${j}.x, grad${j}.y]) + grad${j}.z, 0.0, 1.0);
+  const rad${j} = p.clamp(p.length(uv * [grad${j}.x, grad${j}.y] + [grad${j}.z, grad${j}.w]), 0.0, 1.0);
+  const gt${j} = lin${j} * amt${j}.z + rad${j} * amt${j}.w;
+  const a${j} = ${over(over(`amt${j}.x`, `amt${j}.y`, `gt${j}`), `t${j}.r`, `layer${j}`)};
+  const cover${j} = ${over("d", `a${j}`, `m${j}`)};
+  const add${j} = p.max(d, a${j} * m${j});
+  const inv${j} = ${over("d", "(1.0 - d)", `a${j} * m${j}`)};
+  d = cover${j} * mode${j}.x + add${j} * mode${j}.y + inv${j} * mode${j}.z;
+  f = ${over("f", `pin${j}`, `m${j}`)};
 `;
     });
-    s += "  p.filterColor.set([d, d, d, 1.0]);\n  p.filterColor.end();\n}";
+    s += "  p.filterColor.set([d, f, d, 1.0]);\n  p.filterColor.end();\n}";
     return s;
   }
 
@@ -538,39 +614,49 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
       const ch = fields.slice(k, k + 3).map((f) => f.bake);
       while (ch.length < 3) ch.push("0.0");
       out.push(`function () {
-  const tu = p.uniformFloat(() => state.tu);
-  const origin = p.uniformVector2(() => state.origin);
-  const shift = p.uniformVector2(() => state.bakeShift);
+  const tu = p.uniformFloat(() => state.bakeAt.tu);
+  const puo = p.uniformVector2(() => state.bakeAt.pu);
   p.filterColor.begin();
-  const px = p.floor(p.filterColor.texCoord * p.filterColor.canvasSize) + 0.5 + origin;
-  const pu = px / tu + shift;
+  const pu = (p.floor(p.filterColor.texCoord * p.filterColor.canvasSize) + 0.5) / tu + puo;
   p.filterColor.set([${ch.join(", ")}, 1.0]);
   p.filterColor.end();
 }`);
     }
     return out;
   }
-  function drumSource(i, screen, fx, baked) {
+  function anchored(pinned, name, kind, sheet, canvas) {
+    if (!pinned) return `  const ${name} = p.uniform${kind}(() => ${sheet});
+`;
+    return `  const ${name}S = p.uniform${kind}(() => ${sheet});
+  const ${name}P = p.uniform${kind}(() => ${canvas});
+  const ${name} = ${name}S * (1.0 - pin) + ${name}P * pin;
+`;
+  }
+  var WOBBLE_AMP = 0.6;
+  var wobble = (i) => `  const wq${i} = sp${i} / tu * 0.15 + oWobble${i};
+  const wob${i} = [${nz(`wq${i}`, "g")} - 0.5, ${nz(`wq${i} + [17.3, 5.1]`, "b")} - 0.5] * fxWobble * ${lit2(WOBBLE_AMP * 2)} * tu;
+`;
+  function drumSource(i, screen, fx, baked, pinned = false) {
     const d = `state.drums[${i}]`;
     const tu = fx.size > 0 || screen === "grain";
     const solid = fx.has("mottle");
     let s = `
-  const off${i} = p.uniformVector2(() => ${d}.offset);
-  const rot${i} = p.uniformFloat(() => ${d}.rotation);
+  const mr${i} = p.uniformVector4(() => ${d}.misregister);
   const vis${i} = p.uniformFloat(() => ${d}.visible);
   const inv${i} = p.uniformFloat(() => ${d}.invert);
   const drum${i} = p.uniformTexture(() => ${d}.framebuffer);
 `;
+    if (screen !== "solid") s += anchored(pinned, `scr${i}`, "Float", `${d}.screenShown`, `${d}.screenPin`);
     if (screen !== "grain" && screen !== "solid") {
       if (screen !== "bayer") s += `  const ang${i} = p.uniformFloat(() => ${d}.angle);
 `;
-      s += `  const cell${i} = p.uniformFloat(() => ${d}.cell);
-`;
+      s += anchored(pinned, `cell${i}`, "Float", `${d}.cellShown`, `${d}.cellPin`);
+      s += anchored(pinned, `ph${i}`, "Vector4", `${d}.phase`, `${d}.phasePin`);
     }
-    s += `  const q${i} = px - page * 0.5;
-  const sp${i} = [p.cos(rot${i}) * q${i}.x - p.sin(rot${i}) * q${i}.y, p.sin(rot${i}) * q${i}.x + p.cos(rot${i}) * q${i}.y] + page * 0.5 - off${i};
-  const in${i} = p.step(0.0, sp${i}.x) * p.step(sp${i}.x, page.x) * p.step(0.0, sp${i}.y) * p.step(sp${i}.y, page.y);
-  const uv${i} = (sp${i} - origin) / size;
+    s += `  const mq${i} = p.clamp(sheetQ + px / zoom, sheetH * -1.0, sheetH);
+  const sp${i} = px + ([mr${i}.x * mq${i}.x - mr${i}.y * mq${i}.y, mr${i}.y * mq${i}.x + mr${i}.x * mq${i}.y] - [mr${i}.z, mr${i}.w]) * zoom;
+  const in${i} = p.step(0.0, sp${i}.x) * p.step(sp${i}.x, size.x) * p.step(0.0, sp${i}.y) * p.step(sp${i}.y, size.y);
+${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i} + wob${i})` : `sp${i}`} / size;
   const raw${i} = p.getTexture(drum${i}, uv${i}).r;
   // Invert flips the grayscale before screening, as in file prep, and only on the sheet.
   let v${i} = p.mix(raw${i}, 1.0 - raw${i}, inv${i}) * in${i} * vis${i};
@@ -592,12 +678,13 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
 `;
     const rag = (k) => fx.has("edges") ? ` + rag${i} * ${lit2(k)}` : "";
     if (fx.has("edges")) {
-      const n = baked.get(`rag${i}`) ?? nz(`su${i} * 0.45 + oEdges + ${vec(7 * i, 0)}`, "r");
+      const n = baked.get(`rag${i}`) ?? nz(`su${i} * 0.45 + oEdges${i}`, "r");
       s += `  const rag${i} = (${n} - 0.5) * fxEdges;
 `;
     }
+    const rot = (v) => `[p.cos(ang${i}) * ${v}.x - p.sin(ang${i}) * ${v}.y, p.sin(ang${i}) * ${v}.x + p.cos(ang${i}) * ${v}.y] / cell${i} + [ph${i}.x, ph${i}.y]`;
     if (screen === "dot") {
-      s += `  const r${i} = [p.cos(ang${i}) * sp${i}.x - p.sin(ang${i}) * sp${i}.y, p.sin(ang${i}) * sp${i}.x + p.cos(ang${i}) * sp${i}.y] / cell${i};
+      s += `  const r${i} = ${rot(`sp${i}`)};
   const f${i} = p.fract(r${i}) * 2.0 - 1.0;
   const fa${i} = p.abs(f${i}.x);
   const fb${i} = p.abs(f${i}.y);
@@ -613,7 +700,7 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
   let a${i} = p.max(p.smoothstep(0.0 - aa${i}, aa${i}, v${i} - rank${i}${fx.has("edges") ? ` + rag${i} * 0.2 * k${i}` : ""}) * p.step(0.004, v${i}), p.step(0.996, v${i}));
 `;
     } else if (screen === "square" || screen === "elliptical") {
-      s += `  const r${i} = [p.cos(ang${i}) * sp${i}.x - p.sin(ang${i}) * sp${i}.y, p.sin(ang${i}) * sp${i}.x + p.cos(ang${i}) * sp${i}.y] / cell${i};
+      s += `  const r${i} = ${rot(`sp${i}`)};
   const f${i} = p.fract(r${i}) * 2.0 - 1.0;
   const fa${i} = p.abs(f${i}.x);
   const fb${i} = p.abs(f${i}.y);
@@ -648,18 +735,18 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
   let a${i} = p.max(p.smoothstep(0.0 - w${i}, w${i}, th${i} - spot${i}${fx.has("edges") ? ` + rag${i} * 0.05 * cell${i} * slope${i}` : ""}) * p.step(0.004, v${i}), p.step(0.996, v${i}));
 `;
     } else if (screen === "bayer") {
-      s += `  const bc${i} = p.mod(p.floor(sp${i} / cell${i}) + ${vec(3 * i, 5 * i)}, 8.0);
+      s += `  const bc${i} = p.mod(p.floor(sp${i} / cell${i} + [ph${i}.x, ph${i}.y]) + [ph${i}.z, ph${i}.w] + ${vec(3 * i, 5 * i)}, 8.0);
   const th${i} = p.getTexture(bayer, (bc${i} + 0.5) / 8.0).r;
   let a${i} = p.step(th${i}, v${i}) * p.step(0.004, v${i});
 `;
     } else if (screen === "line") {
-      s += `  const r${i} = (p.sin(ang${i}) * sp${i}.x + p.cos(ang${i}) * sp${i}.y) / cell${i};
+      s += `  const r${i} = (p.sin(ang${i}) * sp${i}.x + p.cos(ang${i}) * sp${i}.y) / cell${i} + ph${i}.x;
   const f${i} = p.fract(r${i}) * 2.0 - 1.0;
   const aa${i} = 2.0 / cell${i};
   let a${i} = p.max(p.smoothstep(0.0 - aa${i}, aa${i}, v${i} - p.abs(f${i})${rag(0.12)}) * p.step(0.004, v${i}), p.step(0.996, v${i}));
 `;
     } else if (screen === "grain") {
-      s += `  const g${i} = p.mod(p.floor(su${i}) + ${vec(17 * i, 29 * i)}, 64.0);
+      s += `  const g${i} = p.mod(p.floor(su${i} + [grain.x, grain.y]) + [grain.z, grain.w] + ${vec(17 * i, 29 * i)}, 64.0);
   const th${i} = p.getTexture(blue, (g${i} + 0.5) / 64.0).r;
   let a${i} = p.step(th${i}, v${i} - 0.002${rag(0.03)}) * p.step(0.004, v${i});
 `;
@@ -667,16 +754,18 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
       s += `  let a${i} = v${i};
 `;
     }
+    if (screen !== "solid") s += `  a${i} = p.mix(v${i}, a${i}, scr${i});
+`;
     if (fx.has("streaks")) {
-      s += `  a${i} = a${i} * p.clamp(1.0 - fxStreaks * p.max(${nz(`su${i} * [0.04, 0.0015] + oStreaks + ${vec(13 * i, 0)}`, "b")} - 0.45, 0.0) * 0.9, 0.0, 1.0);
+      s += `  a${i} = a${i} * p.clamp(1.0 - fxStreaks * p.max(${nz(`su${i} * [0.04, 0.0015] + oStreaks${i}`, "b")} - 0.45, 0.0) * 0.9, 0.0, 1.0);
 `;
     }
     if (fx.has("drift")) {
-      s += `  a${i} = a${i} * p.clamp(1.0 - fxDrift * p.max(0.55 - ${nz(`su${i} * 0.003 + oDrift + ${vec(5 * i, 0)}`, "g")}, 0.0) * 0.9, 0.0, 1.0);
+      s += `  a${i} = a${i} * p.clamp(1.0 - fxDrift * p.max(0.55 - ${nz(`su${i} * 0.003 + oDrift${i}`, "g")}, 0.0) * 0.9, 0.0, 1.0);
 `;
     }
     if (fx.has("mottle")) {
-      s += `  a${i} = a${i} * (1.0 - fxMottle * solid${i} * p.smoothstep(0.3, 0.8, ${nz(`su${i} * 0.05 + oMottle + ${vec(3 * i, 0)}`, "r")}) * 0.6);
+      s += `  a${i} = a${i} * (1.0 - fxMottle * solid${i} * p.smoothstep(0.3, 0.8, ${nz(`su${i} * 0.05 + oMottle${i}`, "r")}) * 0.6);
 `;
     }
     if (fx.has("tooth")) {
@@ -684,11 +773,12 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
 `;
     }
     if (fx.has("pinholes")) {
-      s += `  const pc${i} = p.floor(su${i} * 0.8);
+      s += `  const pl${i} = p.floor(su${i} * 0.8 + [pinAt.x, pinAt.y]);
+  const pc${i} = pl${i} + [pinAt.z, pinAt.w];
   const ps${i} = pinBase + p.step(${hash(`pc${i} + [5.3, 2.1] + pinPull * 0.37`)}, pinMove) * pinPull;
   const pin${i} = ${hash(`pc${i} + ps${i} * 17.0 + ${lit2(101 * i)}`)};
   const pj${i} = [${hash(`pc${i} + [3.1, 7.7] + ps${i}`)}, ${hash(`pc${i} + [9.3, 1.9] + ps${i}`)}];
-  const pctr${i} = (pc${i} + 0.5 + (pj${i} - 0.5) * 0.5) / 0.8;
+  const pctr${i} = (pl${i} + 0.5 + (pj${i} - 0.5) * 0.5 - [pinAt.x, pinAt.y]) / 0.8;
   const speck${i} = p.clamp((0.45 - p.length(su${i} - pctr${i})) * tu + 0.5, 0.0, 1.0);
   a${i} = a${i} * (1.0 - fxPinholes * speck${i} * p.step(pin${i}, 0.03));
 `;
@@ -708,34 +798,33 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
     const bakes = Math.ceil(fields.length / 3);
     const boilsSheet = sheet && boiling.includes("sheet");
     const boilsEdges = fx.has("edges") && boiling.includes("edges");
-    const live = fx.has("streaks") || fx.has("drift") || fx.has("mottle") || boilsSheet || boilsEdges;
+    const pinned = !!config.pinned;
+    const live = fx.has("streaks") || fx.has("drift") || fx.has("mottle") || fx.has("edges") || boilsSheet || boilsEdges || pinned && fields.length > 0;
+    if (pinned) {
+      const alt = (name) => {
+        if (name === "fine")
+          return `${nz("pu * 0.6 + [oSheet.x, oSheet.y]", "g")} * 0.5 + ${nz("[pu.x * 0.9, pu.y * 0.09] + [oSheet.z, oSheet.w]", "b")} * 0.5`;
+        if (name === "ph") return `${nz("pu * 0.05 + oSheetPh", "r")} * 0.4 + fine * 0.6`;
+        const i = name.replace(/\D/g, "");
+        if (name.startsWith("rag")) return nz(`su${i} * 0.45 + oEdges${i}`, "r");
+        return nz(`su${i} * 0.02 + oReach${i}`, "g");
+      };
+      for (const [name, at] of baked) baked.set(name, `(${at} * (1.0 - pin) + (${alt(name)}) * pin)`);
+    }
+    const view = (name, kind, path) => anchored(pinned, name, kind, `state.at.${path}`, `state.atPin.${path}`);
     let s = `function () {
-  const page = p.uniformVector2(() => state.page);
-  const origin = p.uniformVector2(() => state.origin);
   const spread = p.uniformFloat(() => state.spread);
   const invN = p.uniformFloat(() => 1 / state.yn);
   const nYN = p.uniformFloat(() => state.yn);
 `;
-    if (fx.size > 0 || screens.includes("grain")) s += "  const tu = p.uniformFloat(() => state.tu);\n";
     if (live) s += "  const noise = p.uniformTexture(() => state.noise);\n";
     for (let k = 0; k < bakes; k++) s += `  const bake${k} = p.uniformTexture(() => state.bake[${k}]);
 `;
+    if (bakes > 0)
+      s += "  const bxf = p.uniformVector3(() => state.bakeAt.xf);\n  const bsz = p.uniformVector2(() => state.bakeAt.size);\n";
     if (screens.includes("grain")) s += "  const blue = p.uniformTexture(() => state.blue);\n";
     if (screens.includes("elliptical")) s += "  const lut = p.uniformTexture(() => state.elliptical);\n";
     if (screens.includes("bayer")) s += "  const bayer = p.uniformTexture(() => state.bayer);\n";
-    const cap = (n) => n[0].toUpperCase() + n.slice(1);
-    for (const e of EFFECTS) if (fx.has(e)) s += `  const fx${cap(e)} = p.uniformFloat(() => state.fx.${e});
-`;
-    for (const f of ["streaks", "drift", "mottle"]) {
-      if (fx.has(
-        /** @type {Effect} */
-        f
-      ))
-        s += `  const o${cap(f)} = p.uniformVector2(() => state.fields.${f});
-`;
-    }
-    if (boilsEdges) s += "  const oEdges = p.uniformVector2(() => state.fields.edges);\n";
-    if (boilsSheet) s += "  const oSheet = p.uniformVector2(() => state.fields.sheet);\n";
     if (fx.has("pinholes")) {
       s += `  const pinBase = p.uniformFloat(() => state.pins.base);
   const pinPull = p.uniformFloat(() => state.pins.pull);
@@ -746,20 +835,50 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
 `;
     s += `  p.filterColor.begin();
   const size = p.filterColor.canvasSize;
-  // Pixel centers in page space, so tiles of an export agree exactly.
-  const px = p.floor(p.filterColor.texCoord * size) + 0.5 + origin;
+  // Pixel centers, local to the canvas.
+  const px = p.floor(p.filterColor.texCoord * size) + 0.5;
 `;
-    for (let k = 0; k < bakes; k++) s += `  const bk${k} = p.getTexture(bake${k}, p.filterColor.texCoord);
+    if (pinned) {
+      s += "  let pin = 0.0;\n";
+      for (let i = 0; i < drums; i++) {
+        s += `  const pd${i} = p.uniformTexture(() => state.drums[${i}].framebuffer);
+  pin = p.max(pin, p.getTexture(pd${i}, px / size).g);
 `;
+      }
+      s += "  pin = p.step(0.5, pin);\n";
+    }
+    s += view("sheetQ", "Vector2", "sheetQ") + view("sheetH", "Vector2", "sheetH") + view("zoom", "Float", "zoom");
+    if (fx.size > 0 || screens.includes("grain")) s += view("tu", "Float", "tu");
+    if (screens.includes("grain")) s += view("grain", "Vector4", "grain");
+    const cap = (n) => n[0].toUpperCase() + n.slice(1);
+    for (const e of EFFECTS) if (fx.has(e)) s += view(`fx${cap(e)}`, "Float", `fx.${e}`);
+    if (fx.has("edges")) s += view("fxWobble", "Float", "fx.wobble");
+    for (const f of ["streaks", "drift", "mottle", "wobble"]) {
+      if (!fx.has(
+        /** @type {Effect} */
+        f === "wobble" ? "edges" : f
+      )) continue;
+      for (let i = 0; i < drums; i++) s += view(`o${cap(f)}${i}`, "Vector2", `${f}[${i}]`);
+    }
+    if (boilsEdges || pinned && fx.has("edges"))
+      for (let i = 0; i < drums; i++) s += view(`oEdges${i}`, "Vector2", `edges[${i}]`);
+    if (pinned && fx.has("mottle"))
+      for (let i = 0; i < drums; i++) s += view(`oReach${i}`, "Vector2", `reach[${i}]`);
+    if (boilsSheet || pinned && sheet)
+      s += view("oSheet", "Vector4", "sheet") + view("oSheetPh", "Vector2", "sheetPh");
+    if (fx.has("pinholes")) s += view("pinAt", "Vector4", "pins");
+    if (bakes > 0) s += "  const buv = (px * bxf.x + [bxf.y, bxf.z]) / bsz;\n";
+    for (let k = 0; k < bakes; k++) s += `  const bk${k} = p.getTexture(bake${k}, buv);
+`;
+    if (sheet && (boilsSheet || pinned)) s += "  const pu = px / tu;\n";
     if (boilsSheet) {
-      s += `  const pu = px / tu;
-  const fine = ${nz("pu * 0.6 + oSheet", "g")} * 0.5 + ${nz("[pu.x * 0.9, pu.y * 0.09] + oSheet + [31.7, 12.9]", "b")} * 0.5;
+      s += `  const fine = ${nz("pu * 0.6 + [oSheet.x, oSheet.y]", "g")} * 0.5 + ${nz("[pu.x * 0.9, pu.y * 0.09] + [oSheet.z, oSheet.w]", "b")} * 0.5;
 `;
     } else if (sheet) {
       s += `  const fine = ${baked.get("fine")};
 `;
     }
-    for (let i = 0; i < drums; i++) s += drumSource(i, screens[i], fx, baked);
+    for (let i = 0; i < drums; i++) s += drumSource(i, screens[i], fx, baked, pinned);
     for (let i = 0; i < drums; i++) s += `  const b${i} = 1.0 - a${i};
 `;
     s += "  const e = [invN, invN, invN];\n  let acc = [0.0, 0.0, 0.0];\n";
@@ -770,7 +889,7 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
     }
     s += "  let lin = p.pow(acc, [nYN, nYN, nYN]);\n";
     if (fx.has("paperTexture")) {
-      const ph = boilsSheet ? `${nz("pu * 0.05 + oSheet + [7.1, 43.3]", "r")} * 0.4 + fine * 0.6` : baked.get("ph");
+      const ph = boilsSheet ? `${nz("pu * 0.05 + oSheetPh", "r")} * 0.4 + fine * 0.6` : baked.get("ph");
       s += `  const ph = ${ph};
   lin = lin * (1.0 + fxPaperTexture * 0.07 * (ph - 0.5));
 `;
@@ -784,24 +903,179 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
   }
 
   // src/print/printer.js
+  var MIN_CELL = 3.5;
+  var FINE_FX = ["edges", "tooth", "pinholes"];
+  var PIN_WRAP = 4096;
+  var BAKE_WRAP = 65536;
+  var wrap = (x, m) => x - Math.floor(x / m) * m;
+  function screenPhase(screen, angle, cell, at) {
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    const [x, y] = at;
+    if (screen === "line") return [wrap((s * x + c * y) / cell, 1), 0, 0, 0];
+    if (screen === "bayer") {
+      const qx = x / cell;
+      const qy = y / cell;
+      return [wrap(qx, 1), wrap(qy, 1), wrap(Math.floor(qx), 8), wrap(Math.floor(qy), 8)];
+    }
+    return [wrap((c * x - s * y) / cell, 1), wrap((s * x + c * y) / cell, 1), 0, 0];
+  }
+  function place(state, config, size) {
+    for (const d of state.drums) {
+      d.misregister = [-2 * Math.sin(d.rotation / 2) ** 2, Math.sin(d.rotation), d.offset[0], d.offset[1]];
+    }
+    const sheet = anchor(state, config, size, state.view ?? { at: [0, 0], zoom: 1 }, state.sheet ?? size);
+    state.at = sheet.at;
+    state.drums.forEach((d, i) => {
+      d.cellShown = sheet.cells[i];
+      d.phase = sheet.phases[i];
+      d.screenShown = sheet.screens[i];
+    });
+    if (!config.pinned) return;
+    const zoom = state.view?.zoom ?? 1;
+    const pinView = {
+      at: [0, 0],
+      zoom: 1,
+      zoomedOut: state.view?.zoomedOut,
+      pxPerMm: (state.view?.pxPerMm ?? PX_PER_MM) / zoom
+    };
+    const pin = anchor(state, config, size, pinView, size);
+    state.atPin = pin.at;
+    state.drums.forEach((d, i) => {
+      d.cellPin = pin.cells[i];
+      d.phasePin = pin.phases[i];
+      d.screenPin = pin.screens[i];
+    });
+  }
+  function anchor(state, config, size, view, sheet) {
+    const z = view.zoom;
+    const V = view.at;
+    const C = [sheet[0] / 2, sheet[1] / 2];
+    const tuS = state.tu ?? 1;
+    const tuD = tuS * z;
+    const Vt = [V[0] / tuS, V[1] / tuS];
+    const cells = [];
+    const phases = [];
+    const screens = [];
+    const mode = view.zoomedOut ?? "fade";
+    const exact = mode === "exact";
+    state.drums.forEach((d, i) => {
+      let cell = d.cell;
+      if (mode === "coarsen" && cell * z < MIN_CELL) cell *= 2 ** Math.ceil(Math.log2(MIN_CELL / (cell * z)));
+      screens.push(
+        mode === "fade" && config.screens[i] !== "grain" ? smooth(MIN_CELL * 0.55, MIN_CELL * 1.1, cell * z) : 1
+      );
+      cells.push(cell * z);
+      phases.push(screenPhase(config.screens[i], d.angle, cell, V));
+    });
+    const fade = exact ? 1 : smooth(0.2, 0.6, tuD);
+    const fxIn = state.fx ?? {};
+    const wobble2 = (fxIn.edges ?? 0) * WOBBLE_FULL * (exact ? 1 : wobbleShown(view.pxPerMm ?? PX_PER_MM * z));
+    const fx = state.fx ?? {};
+    const f = state.fields ?? {};
+    const N = NOISE_TILE;
+    const at = (name, k, add) => {
+      const o = f[name] ?? [0, 0];
+      return [wrap(o[0] + add[0] + k[0] * Vt[0], N), wrap(o[1] + add[1] + k[1] * Vt[1], N)];
+    };
+    const perDrum = (name, k, step) => state.drums.map((_, i) => at(name, k, [step[0] * i + step[1], step[2]]));
+    const pq = [0.8 * Vt[0], 0.8 * Vt[1]];
+    return {
+      cells,
+      phases,
+      screens,
+      at: {
+        zoom: z,
+        // The canvas corner relative to the sheet's center, clamped near the sheet so it keeps its
+        // precision (the shader clamps again, per pixel).
+        sheetQ: [0, 1].map((k) => Math.min(Math.max(V[k] - C[k], -C[k] * 2 - size[k] / z), C[k] * 2)),
+        sheetH: C,
+        tu: tuD,
+        fx: {
+          ...Object.fromEntries(Object.entries(fx).map(([e, v]) => [e, FINE_FX.includes(e) ? v * fade : v])),
+          wobble: wobble2
+        },
+        streaks: perDrum("streaks", [0.04, 15e-4], [13, 0, 0]),
+        drift: perDrum("drift", [3e-3, 3e-3], [5, 0, 0]),
+        mottle: perDrum("mottle", [0.05, 0.05], [3, 0, 0]),
+        edges: perDrum("edges", [0.45, 0.45], [7, 0, 0]),
+        wobble: perDrum("wobble", [0.15, 0.15], [9, 0, 0]),
+        // Pinned pixels read mottle's reach from the noise texture (in the sheet it's baked).
+        reach: perDrum("mottle", [0.02, 0.02], [4, 20.5, 23.7]),
+        sheet: [...at("sheet", [0.6, 0.6], [0, 0]), ...at("sheet", [0.9, 0.09], [31.7, 12.9])],
+        sheetPh: at("sheet", [0.05, 0.05], [7.1, 43.3]),
+        pins: [
+          wrap(pq[0], 1),
+          wrap(pq[1], 1),
+          wrap(Math.floor(pq[0]), PIN_WRAP),
+          wrap(Math.floor(pq[1]), PIN_WRAP)
+        ],
+        grain: [wrap(Vt[0], 1), wrap(Vt[1], 1), wrap(Math.floor(Vt[0]), 64), wrap(Math.floor(Vt[1]), 64)]
+      }
+    };
+  }
+  var PX_PER_MM = 96 / 25.4;
+  var WOBBLE_FULL = 0.5;
+  var WOBBLE_SHOWN = [0.4 * PX_PER_MM, 2 * PX_PER_MM];
+  function wobbleShown(pxPerMm) {
+    const [a, b] = WOBBLE_SHOWN;
+    return Math.min(1, Math.max(0, Math.log(pxPerMm / a) / Math.log(b / a)));
+  }
+  function smooth(a, b, x) {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  }
   function createPrinter(p, config, state) {
     const source2 = printSource(config);
     const shader = p.buildFilterShader(source2, { p, state });
     const bakeShaders = bakeSources(config).map((src) => p.buildFilterShader(src, { p, state }));
-    const bakes = bakeShaders.map(() => p.createFramebuffer({ antialias: false, depth: false }));
-    let bakeKey = "";
+    const bakes = bakeShaders.map(
+      () => p.createFramebuffer({ width: 1, height: 1, density: 1, antialias: false, depth: false })
+    );
+    let baked = null;
     function draw(target) {
       if (state.noise) repeat(p, state.noise);
-      state.bake = bakes;
       const pd = target ? target.density : p.pixelDensity();
-      for (const b of bakes) fit(p, b, pd);
-      const key = JSON.stringify([p.width, p.height, pd, state.tu, state.origin, state.bakeShift]);
-      if (key !== bakeKey) {
-        bakeKey = key;
-        for (let k = 0; k < bakes.length; k++)
-          drawFilter(p, bakeShaders[k], bakes[k], state.drums[0].framebuffer);
-      }
+      const size = [(target ? target.width : p.width) * pd, (target ? target.height : p.height) * pd];
+      place(state, config, size);
+      if (bakes.length > 0) bake(size);
       drawFilter(p, shader, target, state.drums[0].framebuffer);
+    }
+    function bake(size) {
+      const view = state.view ?? { at: [0, 0], zoom: 1 };
+      const z = view.zoom;
+      const V = view.at;
+      const tuS = state.tu ?? 1;
+      const zb = 2 ** Math.floor(Math.log2(z) + 1e-9);
+      const span = [size[0] / z, size[1] / z];
+      const key = JSON.stringify([zb, tuS, state.bakeShift]);
+      const inside = baked && baked.key === key && V[0] >= baked.from[0] && V[1] >= baked.from[1] && (V[0] + span[0] - baked.from[0]) * zb <= baked.w && (V[1] + span[1] - baked.from[1]) * zb <= baked.h;
+      if (!inside) {
+        const from = [0, 1].map((k) => Math.floor((V[k] - span[k] * 0.125) * zb) / zb);
+        const w = Math.ceil(span[0] * 1.25 * zb) + 2;
+        const h = Math.ceil(span[1] * 1.25 * zb) + 2;
+        const shift = state.bakeShift ?? [0, 0];
+        state.bakeAt = {
+          tu: tuS * zb,
+          // Wrapped about 0, so a view near the origin bakes what it always did.
+          pu: [0, 1].map((k) => wrap(from[k] / tuS + BAKE_WRAP / 2, BAKE_WRAP) - BAKE_WRAP / 2 + shift[k])
+        };
+        for (let k = 0; k < bakes.length; k++) {
+          if (bakes[k].width !== w || bakes[k].height !== h) bakes[k].resize(w, h);
+          drawFilter(p, bakeShaders[k], bakes[k], state.drums[0].framebuffer);
+        }
+        baked = { key, zb, from, w, h };
+      }
+      const b = (
+        /** @type {NonNullable<typeof baked>} */
+        baked
+      );
+      state.bake = bakes;
+      state.bakeAt = {
+        ...state.bakeAt,
+        xf: [b.zb / z, (V[0] - b.from[0]) * b.zb, (V[1] - b.from[1]) * b.zb],
+        size: [b.w, b.h]
+      };
     }
     function remove() {
       for (const b of bakes) b.remove();
@@ -814,10 +1088,22 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
     /** @type {const} */
     ["cover", "add", "invert"]
   );
+  function gradient(from, to, options = {}) {
+    if (!Number.isFinite(from) || !Number.isFinite(to))
+      throw new Error("riso: gradient(from, to) takes two numbers");
+    return Object.freeze({
+      from: clamp01(from),
+      to: clamp01(to),
+      angle: options.angle ?? 0,
+      radial: !!options.radial
+    });
+  }
+  var clamp01 = (v) => Math.min(1, Math.max(0, v));
+  var isGradient = (v) => typeof v === "object" && v !== null && "from" in v && "to" in v;
   var Swatch = class {
     /**
      * @param {import("./press.js").Press} press
-     * @param {Record<string, number>} amounts Ink names or drum indices → 0–1.
+     * @param {Record<string, number | Gradient>} amounts Ink names or drum indices → 0–1, or gradients.
      * @param {SwatchOptions} [options]
      */
     constructor(press, amounts, options = {}) {
@@ -829,6 +1115,8 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
       this.mode = mode;
       this.knockout = options.knockout ?? false;
       this.overlap = options.overlap ?? 0;
+      this.over = options.over;
+      this.pinned = options.pinned ?? false;
     }
     /**
      * The amount for a drum, or undefined if the swatch doesn't name it.
@@ -848,24 +1136,100 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
     draw(fn) {
       const press = this.press;
       const c = press.composer;
+      const pinned = this.pinned;
+      if (pinned) press.pinnedUsed = true;
       const slot = c.take("channel");
-      c.begin(slot);
+      c.begin(slot, pinned);
       try {
         fn();
       } finally {
         c.end();
       }
-      const reach = this.overlap * press.pxPerUnit() * press.drumDensity() / press.density();
+      const zoom = pinned ? 1 : press.view.zoom;
+      const reach = this.overlap * zoom * press.pxPerUnit() * press.drumDensity() / press.density();
       const mode = MODES.indexOf(this.mode);
+      let toWrite = null;
       for (const drum of press.drums) {
         const amount = this.amountFor(drum);
         if (amount === void 0) {
-          if (this.knockout) drum.write({ ...slot, mode: 0, amount: 0, reach });
+          if (this.knockout) drum.write({ ...slot, mode: 0, amount: 0, reach, pinned });
           continue;
         }
-        const a = Math.min(1, Math.max(0, amount));
-        drum.write({ ...slot, mode, amount: a, reach: mode === 0 && a === 0 ? reach : 0 });
+        if (isGradient(amount)) {
+          toWrite ??= this.gradientMap(slot);
+          const g = toWrite(amount);
+          const none = mode === 0 && g.from === 0 && g.to === 0;
+          drum.write({ ...slot, mode, amount: 0, gradient: g, reach: none ? reach : 0, pinned });
+          continue;
+        }
+        const a = clamp01(amount);
+        drum.write({ ...slot, mode, amount: a, reach: mode === 0 && a === 0 ? reach : 0, pinned });
       }
+    }
+    /**
+     * Turns gradients over this swatch's area into coefficients on the drum's texture coordinates.
+     * @param {{sheet: number, channel: number}} slot
+     * @returns {(g: Gradient) => import("./print/compose.js").GradientWrite}
+     */
+    gradientMap(slot) {
+      const press = this.press;
+      const p = press.p;
+      const W = p.width;
+      const H = p.height;
+      const pinned = this.pinned;
+      const k = press.pxPerUnit() / press.density();
+      const v = press.view;
+      const Z = pinned ? 1 : v.zoom;
+      const C = pinned ? [W / 2, H / 2] : [(W / 2 - v.x * k) * Z, (H / 2 - v.y * k) * Z];
+      let box;
+      const over2 = this.over;
+      if (over2 === "drawn") {
+        const b = press.composer.drawnBox(slot);
+        box = b ? [(b[0] - C[0]) / Z, (b[1] - C[1]) / Z, (b[2] - b[0]) / Z, (b[3] - b[1]) / Z] : [-W / 2, -H / 2, W, H];
+      } else if (over2) {
+        box = over2;
+      } else if (pinned) {
+        box = [-W / 2, -H / 2, W, H];
+      } else {
+        const sheet = press.sheet ?? [W / k, H / k];
+        box = [-W / 2, -H / 2, sheet[0] * k, sheet[1] * k];
+      }
+      const ax = W / Z;
+      const bx = -C[0] / Z;
+      const ay = H / Z;
+      const by = -C[1] / Z;
+      const [x, y, w, h] = box;
+      return (g) => {
+        if (g.radial) {
+          const hx = Math.max(Math.abs(w) / 2, 1e-9);
+          const hy = Math.max(Math.abs(h) / 2, 1e-9);
+          const cx = x + w / 2;
+          const cy = y + h / 2;
+          return {
+            from: g.from,
+            to: g.to,
+            kind: "radial",
+            c: [ax / hx, ay / hy, (bx - cx) / hx, (by - cy) / hy]
+          };
+        }
+        const t = g.angle * Math.PI / 180;
+        const dx = Math.cos(t);
+        const dy = Math.sin(t);
+        const proj = [
+          x * dx + y * dy,
+          (x + w) * dx + y * dy,
+          x * dx + (y + h) * dy,
+          (x + w) * dx + (y + h) * dy
+        ];
+        const lo = Math.min(...proj);
+        const L = Math.max(Math.max(...proj) - lo, 1e-9);
+        return {
+          from: g.from,
+          to: g.to,
+          kind: "linear",
+          c: [dx * ax / L, dy * ay / L, (dx * bx + dy * by - lo) / L, 0]
+        };
+      };
     }
   };
 
@@ -914,7 +1278,51 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
     mottle: 1
   };
   var REGISTRATION_MM = 0.15;
-  var FIELDS = ["edges", "streaks", "drift", "mottle", "sheet"];
+  var FIELDS = ["edges", "streaks", "drift", "mottle", "sheet", "wobble"];
+  var QUALITY = (
+    /** @type {Record<string, ["device" | number, "dense" | "light" | "lightest"]>} */
+    {
+      full: ["device", "dense"],
+      normal: [2, "dense"],
+      fast: [2, "light"],
+      fastest: [1, "lightest"]
+    }
+  );
+  var ZOOMED_OUT = ["fade", "coarsen", "exact"];
+  var RENAMED = {
+    dpi: "display.ppi",
+    antialias: "display.antialias",
+    quality: "display.quality",
+    maxDensity: "display.pixelDensity",
+    "view.exact": 'display.zoomedOut = "exact"',
+    "view.show": "display.show"
+  };
+  var warned = /* @__PURE__ */ new Set();
+  function deprecated(name) {
+    if (warned.has(name)) return;
+    warned.add(name);
+    console.warn(`riso: ${name} is deprecated; use ${RENAMED[name]} (removed at 1.0).`);
+  }
+  function makeView(display, start = {}) {
+    const view = { x: 0, y: 0, zoom: 1 };
+    Object.defineProperties(view, {
+      exact: {
+        get: () => display.zoomedOut === "exact",
+        set: (v) => {
+          deprecated("view.exact");
+          display.zoomedOut = v ? "exact" : "fade";
+        }
+      },
+      show: {
+        get: () => display.show,
+        set: (v) => {
+          deprecated("view.show");
+          display.show = v;
+        }
+      }
+    });
+    return Object.assign(view, start);
+  }
   function createPress(p, options) {
     if (!isP5(p)) {
       options = p;
@@ -958,18 +1366,36 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
       if (!UNITS.includes(units)) throw new Error(`riso: units must be one of ${UNITS.join(", ")}`);
       this.p = p;
       this.units = units;
-      this.dpi = options.dpi ?? 96;
       this.screens = screens;
       this.paper = options.paper ?? "natural";
       this.order = options.inks.map((_, i) => i);
       this.time = /** @type {number | null} */
       null;
-      this.view = { show: "print" };
+      for (
+        const k of
+        /** @type {const} */
+        ["dpi", "antialias", "quality", "maxDensity"]
+      ) {
+        if (options[k] !== void 0) deprecated(k);
+      }
+      this.display = {
+        quality: (
+          /** @type {Quality} */
+          options.quality ?? "normal"
+        ),
+        zoomedOut: "fade",
+        ppi: options.dpi ?? 96,
+        antialias: options.antialias ?? 4,
+        show: "print",
+        ...options.display
+      };
+      this.view = makeView(this.display, options.view);
+      this.sheet = options.sheet;
+      this.maxDensity = options.maxDensity;
+      this.pinnedUsed = false;
       this.effects = options.effects === false ? Object.fromEntries(EFFECTS.map((e) => [e, false])) : { ...options.effects === true ? {} : options.effects };
       this.boil = {};
-      this.quality = options.quality ?? "fast";
       this.seed = options.seed ?? Math.floor(Math.random() * 1e3);
-      this.antialias = options.antialias ?? 4;
       this.composer = createComposer(this);
       const mmToUnits = { mm: 1, in: 1 / 25.4, px: 96 / 25.4 }[units];
       this.registrationDefault = REGISTRATION_MM * mmToUnits;
@@ -986,8 +1412,6 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
         P: [],
         yn: 1.6,
         spread: 0.05,
-        page: [1, 1],
-        origin: [0, 0],
         tu: 1,
         fx: {},
         fields: {},
@@ -1000,7 +1424,7 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
       this.printerKey = "";
       this.cache = p.createFramebuffer({ antialias: false, depth: false });
       this.lastKey = "";
-      this.primariesKey = "";
+      this.colors = { key: "", P: [] };
       this.renders = 0;
     }
     /**
@@ -1019,7 +1443,8 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
     }
     /**
      * A swatch: a color made of drum amounts, drawn once onto several drums.
-     * @param {Record<string, number>} amounts Ink names or drum indices → 0–1.
+     * @param {Record<string, number | import("./swatch.js").Gradient>} amounts Ink names or drum
+     *   indices → 0–1, or a gradient (`riso.gradient(from, to, options)`).
      * @param {import("./swatch.js").SwatchOptions} [options]
      */
     swatch(amounts, options) {
@@ -1029,11 +1454,26 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
     clear() {
       for (const d of this.drums) d.clear();
     }
+    /**
+     * Applies the view to drawing into the drums, so the sketch draws in sheet coordinates: p5's
+     * WEBGL coordinates (origin at the canvas center) at the view's top-left are the sheet's at the
+     * default view.
+     */
+    applyView() {
+      const v = this.view;
+      if (v.x === 0 && v.y === 0 && v.zoom === 1) return;
+      const p = this.p;
+      const k = this.pxPerUnit() / this.density();
+      p.translate(-p.width / 2, -p.height / 2);
+      p.scale(v.zoom);
+      p.translate(p.width / 2 - v.x * k, p.height / 2 - v.y * k);
+    }
     /** Print pixels (at the press's density) per unit of `units`. */
     pxPerUnit() {
       const pd = this.density();
       if (this.units === "px") return pd;
-      return (this.units === "mm" ? this.dpi / 25.4 : this.dpi) * pd;
+      const ppi = this.display.ppi;
+      return (this.units === "mm" ? ppi / 25.4 : ppi) * pd;
     }
     /** The press's clock, in seconds. */
     now() {
@@ -1063,13 +1503,13 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
      */
     ensurePrinter(fx, boiling) {
       const effects = EFFECTS.filter((e) => fx[e] !== false);
-      const key = `${effects}|${boiling}`;
+      const key = `${effects}|${boiling}|${this.pinnedUsed}`;
       if (this.printer && key === this.printerKey) return;
       if (effects.length > 0) this.state.noise = noiseTexture(this.p);
       this.printer?.remove();
       this.printer = createPrinter(
         this.p,
-        { drums: this.drums.length, screens: this.screens, effects, boiling },
+        { drums: this.drums.length, screens: this.screens, effects, boiling, pinned: this.pinnedUsed },
         this.state
       );
       this.printerKey = key;
@@ -1101,7 +1541,7 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
       FIELDS.forEach((f, k) => {
         const a = f === "sheet" ? sheet : amount(
           /** @type {Effect} */
-          f
+          f === "wobble" ? "edges" : f
         );
         const s = boils ? 4 * a : 0;
         st.fields[f] = [
@@ -1118,23 +1558,75 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
       });
       return { jitter, boiling };
     }
-    /** The pixel density the drums and the print are drawn at; the print is then scaled to the canvas. */
+    /** The quality preset's pixel density and master density (ADR-0013). */
+    preset() {
+      const q = QUALITY[this.display.quality];
+      if (!q) {
+        throw new Error(
+          `riso: display.quality is "full", "normal", "fast" or "fastest", got "${this.display.quality}"`
+        );
+      }
+      return q;
+    }
+    /** The pixel density the print is drawn at (the display's `pixelDensity`); it's then scaled to the canvas. */
     density() {
-      const pd = this.p.pixelDensity();
-      if (this.quality === "full") return pd;
-      if (this.quality !== "fast") throw new Error(`riso: quality is "fast" or "full", got "${this.quality}"`);
-      return Math.min(pd, 2);
+      const device = this.p.pixelDensity();
+      const want = this.display.pixelDensity ?? this.preset()[0];
+      const d = want === "device" ? device : Math.min(device, want);
+      if (!(d > 0)) throw new Error(`riso: display.pixelDensity is "device" or a number above 0, got ${want}`);
+      return Math.min(d, this.maxDensity ?? Infinity);
     }
     /**
-     * The pixel density of the drums and the sheets shapes are drawn into. "fast" keeps them at 1×
-     * at most: the print samples them smoothly and draws the dots and texture at its own density,
-     * and a quarter of the pixels is what holds a 3× phone at 60 fps when shapes change every frame.
+     * The pixel density the separations (the drums, and the sheets shapes are drawn into) are drawn
+     * at: the display's `masterDensity`, relative to the print's. The print samples them smoothly.
      */
     drumDensity() {
-      return this.quality === "full" ? this.density() : Math.min(this.density(), 1);
+      const d = this.density();
+      const m = this.display.masterDensity ?? this.preset()[1];
+      if (m === "dense") return d;
+      if (m === "light") return Math.max(1, d - 1);
+      if (m === "lightest") return Math.min(d, 1);
+      throw new Error(`riso: display.masterDensity is "dense", "light" or "lightest", got "${m}"`);
+    }
+    /** Deprecated: `display.quality`. */
+    get quality() {
+      deprecated("quality");
+      return this.display.quality;
+    }
+    set quality(v) {
+      deprecated("quality");
+      this.display.quality = v;
+    }
+    /** Deprecated: `display.ppi`. */
+    get dpi() {
+      deprecated("dpi");
+      return this.display.ppi;
+    }
+    set dpi(v) {
+      deprecated("dpi");
+      this.display.ppi = v;
+    }
+    /** Deprecated: `display.antialias`. */
+    get antialias() {
+      deprecated("antialias");
+      return this.display.antialias;
+    }
+    set antialias(v) {
+      deprecated("antialias");
+      this.display.antialias = v;
     }
     /** Recomputes the overlap colors when inks, density, order or paper change. */
     updateColors() {
+      const P = this.overlapColors();
+      if (P === this.state.P) return;
+      this.state.P = P;
+    }
+    /**
+     * The linear sRGB color of every overlap of the drums (entry m: drum k inked where bit k is
+     * set; 0 is paper), at the current inks, densities, order and paper. Cached until one changes.
+     * @returns {number[][]}
+     */
+    overlapColors() {
       const inks = this.drums.map((d) => (
         /** @type {import("./color/types.js").Ink} */
         d.ink
@@ -1142,14 +1634,42 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
       const density = this.drums.map((d) => d.density);
       const paper = paperRGB(this.paper);
       const key = JSON.stringify([this.drums.map((d) => d.inkName ?? d.ink), density, this.order, paper]);
-      if (key === this.primariesKey) return;
-      this.primariesKey = key;
-      const prim = neugebauerPrimaries({ inks, density, order: this.order, paper });
-      this.state.P = Array.from({ length: prim.length / 3 }, (_, m) => [
-        prim[3 * m],
-        prim[3 * m + 1],
-        prim[3 * m + 2]
-      ]);
+      if (key !== this.colors.key) {
+        const prim = neugebauerPrimaries({ inks, density, order: this.order, paper });
+        this.colors = {
+          key,
+          P: Array.from({ length: prim.length / 3 }, (_, m) => [prim[3 * m], prim[3 * m + 1], prim[3 * m + 2]])
+        };
+      }
+      return this.colors.P;
+    }
+    /**
+     * The linear sRGB color of solid ink on the drums named (paper if none).
+     * @param {(number | string)[]} inks Ink names or drum indices.
+     */
+    overprint(inks) {
+      let m = 0;
+      for (const ink of inks) m |= 1 << this.drum(ink).index;
+      return this.overlapColors()[m];
+    }
+    /**
+     * The color the press prints for one ink, or an overprint of several, solid on the paper, at
+     * the current densities and print order: `press.color("blue", "yellow")`. No inks: the paper.
+     * Inks by name or drum index (by index when two drums carry the same ink). A p5.Color.
+     * @param {...(number | string)} inks
+     */
+    color(...inks) {
+      const hex = this.overprint(inks).map((v) => linearToSrgb8(v).toString(16).padStart(2, "0")).join("");
+      return this.p.color(`#${hex}`);
+    }
+    /**
+     * The CIE L* (0 black, 100 white) of `press.color(...inks)`, to rank inks by how dark they print.
+     * @param {...(number | string)} inks
+     */
+    lightness(...inks) {
+      const [r, g, b] = this.overprint(inks);
+      const Y = 0.2126729 * r + 0.7151522 * g + 0.072175 * b;
+      return xyzToLab([Y, Y, Y], [1, 1, 1])[0];
     }
     /**
      * Prints onto the canvas, or into a p5.Framebuffer.
@@ -1163,11 +1683,23 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
       for (const d of this.drums) d.fit();
       this.composer.flush();
       fit(p, this.cache, pd);
-      this.state.page = [p.width * pd, p.height * pd];
-      const show = this.view.show;
+      const v = this.view;
+      if (!(v.zoom > 0)) throw new Error(`riso: view.zoom must be above 0, got ${v.zoom}`);
+      const zoomedOut = this.display.zoomedOut;
+      if (!ZOOMED_OUT.includes(zoomedOut)) {
+        throw new Error(`riso: display.zoomedOut is "fade", "coarsen" or "exact", got "${zoomedOut}"`);
+      }
+      this.state.view = {
+        at: [v.x * k, v.y * k],
+        zoom: v.zoom,
+        zoomedOut,
+        pxPerMm: this.display.ppi / 25.4 * v.zoom
+      };
+      this.state.sheet = this.sheet && [this.sheet[0] * k, this.sheet[1] * k];
+      const show = this.display.show;
       const fx = this.effectStrengths();
       this.state.fx = Object.fromEntries(EFFECTS.map((e) => [e, show === "print" ? fx[e] || 0 : 0]));
-      this.state.tu = this.dpi * pd / 120;
+      this.state.tu = this.display.ppi * pd / 120;
       const { jitter, boiling } = this.updatePull(fx);
       this.ensurePrinter(fx, boiling);
       for (const d of this.drums) d.updateUniforms(k, pd, jitter[d.index]);
@@ -1181,7 +1713,9 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
       }
       const key = JSON.stringify([
         this.printerKey,
-        this.state.page,
+        [p.width, p.height, pd],
+        this.state.view,
+        this.state.sheet,
         this.state.P,
         this.state.fx,
         this.state.fields,
@@ -1202,7 +1736,6 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
         this.printer.draw(this.cache);
         this.renders++;
       }
-      if (show !== "print") this.primariesKey = "";
       const blit = () => {
         p.push();
         p.clear();
@@ -1228,7 +1761,6 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
         { length: 1 << this.drums.length },
         (_, m) => m & 1 << i ? [0, 0, 0] : [1, 1, 1]
       );
-      this.primariesKey = "";
     }
     /** Frees the drums and the print cache. */
     remove() {
@@ -1294,23 +1826,30 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
     }
     /**
      * Clears the drum to no ink (unless `clear: false`), then draws `fn` into it. White = full ink.
+     * `pinned: true` draws in canvas pixels, with the screen and texture anchored to the canvas, so
+     * the view doesn't move or resize it (ADR-0009).
      * @param {() => void} fn
-     * @param {{clear?: boolean}} [options]
+     * @param {{clear?: boolean, pinned?: boolean}} [options]
      */
     draw(fn, options) {
       if (options?.clear !== false) this.clear();
-      this.begin();
+      this.begin(options);
       try {
         fn();
       } finally {
         this.end();
       }
     }
-    /** Starts drawing into the drum, like p5.Framebuffer.begin(). Doesn't clear. */
-    begin() {
+    /**
+     * Starts drawing into the drum, like p5.Framebuffer.begin(). Doesn't clear.
+     * @param {{pinned?: boolean}} [options]
+     */
+    begin(options) {
       const c = this.press.composer;
+      this._pinned = !!options?.pinned;
+      if (this._pinned) this.press.pinnedUsed = true;
       this._slot = c.take("layer");
-      c.begin(this._slot);
+      c.begin(this._slot, this._pinned);
     }
     /** Ends drawing into the drum. */
     end() {
@@ -1319,7 +1858,7 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
         /** @type {{sheet: number, channel: number}} */
         this._slot
       );
-      this.write({ ...slot, mode: 0, amount: 1, reach: 0 });
+      this.write({ ...slot, mode: 0, amount: 1, reach: 0, pinned: this._pinned });
     }
     /** Clears the drum to no ink. */
     clear() {
@@ -1348,6 +1887,7 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
     }
     /** Marks the drum changed, after drawing into `drum.framebuffer` directly. */
     touch() {
+      this.fresh = false;
       this.version++;
     }
     remove() {
@@ -1366,7 +1906,7 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
       u.offset = [(this.offset[0] + jitter[0]) * k, (this.offset[1] + jitter[1]) * k];
       u.rotation = this.rotation * rad;
       u.angle = this.screen.angle * rad;
-      u.cell = this.press.dpi * pd / this.screen.lpi;
+      u.cell = this.press.display.ppi * pd / this.screen.lpi;
       u.visible = this.visible ? 1 : 0;
       u.invert = this.invert ? 1 : 0;
     }
@@ -1382,6 +1922,6 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
   var DOT = "dot";
   var LINE = "line";
   var SOLID = "solid";
-  var VERSION = "0.1.0-alpha.0";
+  var VERSION = "0.2.0-beta.1";
   return __toCommonJS(index_exports);
 })();
