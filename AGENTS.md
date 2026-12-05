@@ -24,9 +24,10 @@ How we work: `docs/process/working-agreement.md`
    (#11). Any server-side storage, saving, or new way to share results needs a privacy discussion
    with the owner first.
 4. **No real client data** in the repo, issues, commits, or PRs. Test data is made up.
-5. **Licenses before public.** The repo stays private until the Exploriso spectra are out of
-   `riso-strands.js` and the font licenses are confirmed for a public repo (M0). Never add
-   third-party data, fonts, or assets without a stated license that allows it.
+5. **Licenses before public.** The repo stays private until the font licenses are confirmed for
+   a public repo (M0). Keep `riso-strands-NOTICE.md` next to every copy of `riso-strands.js` (the
+   Exploriso ink spectra ship by permission, MIT; riso-colors is MIT). Never add third-party data,
+   fonts, or assets without a stated license that allows it.
 6. **Never read the Keychain or print tokens.** `GH_TOKEN` comes from the owner's shell.
    No secrets in the repo, issues, commits, or PRs.
 7. **Ask before deciding** anything in the working agreement's "Owner decides" list
@@ -73,7 +74,7 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 | `public/` | The site: static files, no build |
 | `public/index.html` | Riso Room (canvas + press) in "play" mode |
 | `public/play.js` | The game: pile, dragging, halos, cursors, popups, finish, saving, `playConnect()` |
-| `public/riso-strands.js` | The riso press (vendored build; to be replaced by the riso.strands beta) |
+| `public/riso-strands.js` | The riso press: riso.strands 0.2.0-beta.1, vendored (credits in `riso-strands-NOTICE.md`) |
 | `public/cards.json` / `public/scenes.json` | Card designs, swatches, press settings / landing, pile, help, end card |
 | `public/fonts/` | Zorzal and Sato (commercial web licenses) |
 | `reference/` | The full Riso Room editor, UI sketches, and the 117-card deck board (not deployed) |
