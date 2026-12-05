@@ -264,6 +264,9 @@ function layoutHUD() {
   G2.hud = out; G2.hudSet = new Set(out);
 }
 G2.hudObjs = new Map();
+// The print's screen and texture stay still on the screen: cards and the board slide under them as
+// you pan, zoom or drag (owner's call, Dec 2026).
+pinScreen = true;
 
 /** Puts the board's objects in drawing order: the others' cards, yours, the one being dragged,
  *  then everything pinned to the screen. */
@@ -292,11 +295,6 @@ function assemble() {
     hud.splice(at, 0, ...G2.pileCard.all);
   }
   // The card in your hand goes over everything, the pile included.
-  // The pinned parts keep their screen and texture fixed to the screen; the board's cards (and the
-  // one in your hand) print on the board, so theirs pan and zoom with it.
-  for (const o of list) o.pin = false;
-  for (const o of hud) o.pin = true;
-  if (G2.drag?.c) for (const o of G2.drag.c.all) o.pin = false;
   S.objects = [...list, ...hud, ...(G2.drag?.c ? G2.drag.c.all : [])];
   G2.stack = G2.drag?.c ? [...stack, G2.drag.c] : stack;
   changedLive();
