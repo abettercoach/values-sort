@@ -970,15 +970,28 @@ function tipCard(tip) {
   TIP_CARDS.set(tip, a);
   return a;
 }
-/** Where the tip card lies: above the deck in the corner, whichever card opened it, a little turned. */
-function tipGeom() {
-  const u = screenUnit(), pile = pileGeom(), side = 330 * u, top = H - 178 * u - pile.s / 2; // the deck's top, raised
-  return { x: Math.min(W - side / 2 - 24 * u, pile.cx - 30 * u), y: Math.max(side / 2 + 16, top - 24 * u - side / 2), side, rot: -4 };
+/** Where the tip card lies: the instruction cards' size; above the deck in the corner when there's room,
+ *  otherwise moved off the card it explains (up, then left, along the edge; beside the card as a last
+ *  resort), always whole on screen. A little turned. */
+function tipGeom(t) {
+  const u = screenUnit(), pile = pileGeom(), side = insGeom().s, h = side / 2, m = 16;
+  const fit = (x, y) => [Math.min(W - h - m, Math.max(h + m, x)), Math.min(H - h - m, Math.max(h + m, y))];
+  const home = fit(pile.cx - 30 * u, H - 178 * u - pile.s / 2 - 24 * u - h); // above the raised deck
+  let at = home;
+  if (t) {
+    const p = insPos(t.c), r = ((insGeom().s * p.k + side) / 2) * 1.08; // centres this far apart (in x or y) don't overlap
+    const clear = ([x, y]) => Math.abs(x - p.x) > r || Math.abs(y - p.y) > r;
+    const ways = [home];
+    for (let k = 1; k <= 14; k++) ways.push(fit(home[0], home[1] - (k * h) / 2), fit(home[0] - (k * h) / 2, home[1]), fit(home[0] - (k * h) / 2, home[1] - (k * h) / 2));
+    ways.push(fit(p.x - r, p.y), fit(p.x + r, p.y), fit(p.x, p.y - r), fit(p.x, p.y + r));
+    at = ways.find(clear) || home;
+  }
+  return { x: at[0], y: at[1], side, rot: -4 };
 }
 /** The open tip's card, and an arrow from the phrase that opened it (wherever its card is now) to the tip
  *  card's nearest side. The arrow inverts the landing (white over the black, black over a card). */
 function tipArt(t) {
-  const g = tipGeom(), q = (v) => Math.round(v * 10) / 10;
+  const g = tipGeom(t), q = (v) => Math.round(v * 10) / 10;
   // The phrase, on screen: its card's place now (dragged, panned or zoomed), from the card's units.
   const s = insGeom().s, p = insPos(t.c), k = (s / CARD) * p.k;
   const [ax, ay] = rotPt(p.x + (t.lx - CARD / 2) * k, p.y + (t.ly - CARD / 2) * k, p.x, p.y, p.rot);
@@ -1013,7 +1026,7 @@ function placeLanding(order, used) {
     }
   }
   if (G2.itip && G2.intro > 0.5) {
-    const g = tipGeom(), k = g.side / CARD, a = tipArt(G2.itip), arrow = { ...ARTWORK, items: a.arrow };
+    const g = tipGeom(G2.itip), k = g.side / CARD, a = tipArt(G2.itip), arrow = { ...ARTWORK, items: a.arrow };
     put("tip", tipCard(G2.itip.tip), { x: g.x - (CARD / 2) * k, y: g.y - (CARD / 2) * k, scale: k, rotate: g.rot }, G2.itip.tip.text);
     put("tipArrow", arrow, { x: 0, y: 0 }, JSON.stringify(arrow));
   }
