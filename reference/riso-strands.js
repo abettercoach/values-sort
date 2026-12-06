@@ -1925,6 +1925,6 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
   var DOT = "dot";
   var LINE = "line";
   var SOLID = "solid";
-  var VERSION = "0.2.0-beta.2";
+  var VERSION = "0.2.0-beta.3";
   return __toCommonJS(index_exports);
 })();

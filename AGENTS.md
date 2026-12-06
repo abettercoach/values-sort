@@ -74,7 +74,7 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 | `public/` | The site: static files, no build |
 | `public/index.html` | Riso Room (canvas + press) in "play" mode |
 | `public/play.js` | The game: pile, dragging, halos, cursors, popups, finish, saving, `playConnect()` |
-| `public/riso-strands.js` | The riso press: riso.strands 0.2.0-beta.2, vendored (credits in `riso-strands-NOTICE.md`) |
+| `public/riso-strands.js` | The riso press: riso.strands 0.2.0-beta.3, vendored (credits in `riso-strands-NOTICE.md`) |
 | `public/cards.json` / `public/scenes.json` | Card designs, swatches, press settings / landing, pile, help, end card |
 | `public/fonts/` | Zorzal and Sato (commercial web licenses) |
 | `reference/` | The full Riso Room editor, UI sketches, and the 117-card deck board (not deployed) |

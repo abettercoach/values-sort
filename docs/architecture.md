@@ -13,7 +13,7 @@ in the room and stores nothing (AGENTS.md hard rule 3). The prototype is describ
 |---|---|---|---|
 | `public/index.html` | HTML/JS | Riso Room in "play" mode: canvas, overlay, press | Prototype (HANDOFF.md) |
 | `public/play.js` | JS | The game; rebuilds `S.objects` each frame; `playConnect()` is the realtime seam | Prototype |
-| `public/riso-strands.js` | JS (WebGL) | The riso press: riso.strands 0.2.0-beta.2, vendored; the room sets `press.view` from its camera | #4 |
+| `public/riso-strands.js` | JS (WebGL) | The riso press: riso.strands 0.2.0-beta.3, vendored; the room sets `press.view` from its camera | #4 |
 | `server/index.js` | Node 26 (built-ins only) | Serves `public/` (and `/fonts/` from `FONTS_DIR` if set), `/healthz`; logs no requests | ADR-0003, #3 |
 | `server/room.js` | Node + `ws` 8.23.0 | The shared room at `/room`: one room for everyone; validates, rate-limits and forwards presence; same-origin only; memory only, logs nothing | ADR-0003, #10 |
 | Hosting | Railway (Hobby) | One service; Postgres later for M2 | ADR-0003 |
