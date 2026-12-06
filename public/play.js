@@ -38,6 +38,8 @@ const G2 = {
   primary: null, // the touch that started the gesture: only it drags a card or pans
   inst: new Map(), // key -> card instance on the board
   hud: [], // landing page, pile, help button and end card, rebuilt as the view changes
+  ins: null, // the instruction pile on the landing: [{ j, x, y, rot, home }] on screen, bottom to top
+  deckUp: 0, deckUpTo: 0, // how far the deck has risen out of the corner on the landing (0 peeking, 1 up)
   intro: 1, introTo: 1, introOnce: true,
   drag: null,
   layoutKey: "",
@@ -130,8 +132,10 @@ function pinned(src, u, ax, ay, rx = 0, ry = 0, rot = 0, pcx = 0, pcy = 0) {
 
 const remaining = () => G2.me.order.filter((i) => !(i in G2.me.placed) && !(G2.drag?.fromPile && G2.drag.i === i));
 function pileGeom() {
-  const u = screenUnit();
-  return { u, cx: W - 180 * u, cy: H - 178 * u, s: 344 * u, rot: -12.2 };
+  const u = screenUnit(), s = 344 * u;
+  // On the landing the deck peeks up from the corner; hovering it, or leaving the landing, brings it up.
+  const up = ART ? Math.max(G2.deckUp, 1 - G2.intro) : 1;
+  return { u, cx: W - 180 * u, cy: H - 178 * u + (1 - up) * s * 0.62, s, rot: -12.2 };
 }
 /** A popup's box on screen: beside the instructions, or under the note it explains. */
 function tipBox(tip, u) {
@@ -188,7 +192,7 @@ function layoutHUD() {
   const u = screenUnit(), z = S.cam.z, a = ease(G2.intro), sc = G2.scene, out = [];
   const keep = (key, o) => { let t = G2.hudObjs.get(key); if (!t) { t = make(o); G2.hudObjs.set(key, t); } else refresh(t, o); out.push(t); return t; };
   // Landing page: a paper cover that gives way to the board as the instructions fade.
-  if (a > 0.01) {
+  if (a > 0.01 && !ART) {
     const [x0, y0] = sw2w(0, 0);
     keep("cover", { t: "rect", x: x0, y: y0, w: W / z, h: H / z, sw: "paper", fill: { style: "linear", from: a, to: a, angle: 90 }, noClip: true });
     sc.intro.forEach((src, j) => {
@@ -209,7 +213,7 @@ function layoutHUD() {
     const s = p.s / z, [cx, cy] = sw2w(p.cx, p.cy);
     keep("cut", { t: "rect", x: cx - s / 2, y: cy - s / 2, w: s, h: s, r: 8 * s / CARD, rot: p.rot, sw: "paper", trap: -0.7, noClip: true });
     G2.top = { i: left[0], cx, cy, k: s / CARD, rot: p.rot };
-    if (a > 0.01) {
+    if (a > 0.01 && !ART) {
       const d = sc.drag, o = pinned(d, u, p.cx, p.cy, pc[0], pc[1]);
       o.ink = recipeOf(d).map((v) => v * a);
       keep("dragHint", o);
@@ -235,7 +239,7 @@ function layoutHUD() {
     G2.endGeom = { cx, cy, s, rot: e.rot, links };
   }
   // Somebody else is here: say so, with what that means a hover away.
-  if (a > 0.01 && G2.others.size) {
+  if (a > 0.01 && G2.others.size && !ART) {
     const ax = W - 1440 * u;
     const note = pinned({ t: "text", x: 982, y: 29, w: 418, h: 103, text: "you have company!\nwhat does this mean?", size: 28.5, font: "Fraunces", weight: 900, italic: true, align: "right", sw: "2h" }, u, ax, 0);
     note.ink = [0, a, 0, 0]; keep("company", note);
@@ -243,7 +247,7 @@ function layoutHUD() {
     ul.ink = [0, 0.4 * a, 0, 0]; keep("companyLine", ul);
   }
   // A popup for the phrase under the pointer, with an arrow from the pointer to it.
-  if (G2.tip && a > 0.5) {
+  if (G2.tip && a > 0.5 && !ART) {
     const t = G2.tip, b = tipBox(t.tip, u), [bx, by] = sw2w(b.x, b.y), k = u / z;
     keep("tipEdge", { t: "rect", x: bx, y: by, w: b.w / z, h: b.h / z, sw: "2h", ink: [0, 0.85, 0.85, 0.65], noClip: true });
     keep("tipPaper", { t: "rect", x: bx + 4 * k, y: by + 3.5 * k, w: (b.w - 8 * u) / z, h: (b.h - 7 * u) / z, sw: "paper", ink: [0, 0, 0, 0], ko: true, trap: 0.65, noClip: true });
@@ -262,7 +266,7 @@ function layoutHUD() {
   }
   // The help button, bottom left.
   const hb = sc.qbtn;
-  hb.forEach((src, j) => keep("help" + j, pinned(src, u, 0, H - 900 * u)));
+  if (!ART) hb.forEach((src, j) => keep("help" + j, pinned(src, u, 0, H - 900 * u)));
   G2.hud = out; G2.hudSet = new Set(out);
 }
 G2.hudObjs = new Map();
@@ -352,6 +356,14 @@ ov.addEventListener("pointerdown", (e) => {
   ov.setPointerCapture(e.pointerId);
   const sx = e.clientX, sy = e.clientY, [wx, wy] = toWorld(sx, sy);
   if (onHelp(sx, sy)) { showIntro(G2.introTo < 0.5); return; }
+  if (ART && G2.intro > 0.5 && G2.top && !onPile(sx, sy)) {
+    const j = insAt(sx, sy);
+    if (j !== null) {
+      const c = G2.ins.splice(j, 1)[0]; G2.ins.push(c); // brought to the top
+      G2.drag = { kind: "ins", ic: c, off: [c.x - sx, c.y - sy], sx, sy, moved: false };
+      assemble(); return;
+    }
+  }
   const link = endLinkAt(sx, sy);
   if (link === "finish") { finish(true); return; }
   if (link === "reset") { if (G2.confirmReset) startOver(); else { G2.confirmReset = true; assemble(); } return; }
@@ -359,7 +371,7 @@ ov.addEventListener("pointerdown", (e) => {
   if (G2.finish) { finish(false); return; }
   if (G2.top && onPile(sx, sy)) {
     const p = pileGeom(), c = cardInstance("drag", G2.top.i);
-    G2.drag = { kind: "new", i: G2.top.i, c, fromPile: true, sx, sy, k0: p.s / CARD / S.cam.z, off: [p.cx - sx, p.cy - sy], moved: false };
+    G2.drag = { kind: "new", i: G2.top.i, c, fromPile: true, sx, sy, k0: p.s / CARD / S.cam.z, off: [p.cx - sx, p.cy - sy], moved: false, intro0: G2.intro };
     dragTo(sx, sy);
     return;
   }
@@ -380,7 +392,14 @@ ov.addEventListener("pointerdown", (e) => {
 function dragTo(sx, sy) {
   const d = G2.drag, z = S.cam.z;
   if (d.kind === "pan") { S.cam = { ...d.cam, x: d.cam.x - (sx - d.sx) / z, y: d.cam.y - (sy - d.sy) / z }; cameraMoved(); return; }
-  if (Math.hypot(sx - d.sx, sy - d.sy) > 4 && !d.moved) { d.moved = true; if (d.kind === "new") showIntro(false); }
+  if (Math.hypot(sx - d.sx, sy - d.sy) > 4 && !d.moved) { d.moved = true; if (d.kind === "new" && !(ART && d.intro0 > 0.5)) showIntro(false); }
+  if (d.kind === "ins") { d.ic.x = sx + d.off[0]; d.ic.y = sy + d.off[1]; assemble(); return; }
+  if (d.kind === "new" && ART && d.intro0 > 0.5) {
+    // The first card off the deck: the farther it goes, the thinner the black and the nearer the
+    // instruction cards to the button.
+    d.progress = clamp01(Math.hypot(sx - d.sx, sy - d.sy) / (0.45 * Math.min(W, H)));
+    G2.intro = G2.introTo = 1 - d.progress;
+  }
   if (d.kind === "new") {
     // Leaving the pile, the card shrinks from its pile size to its size on the board.
     const t = ease(clamp01(Math.hypot(sx - d.sx, sy - d.sy) / (240 * screenUnit()))), k = lerp(d.k0, 1, t), rot = lerp(-12.2, 0, t);
@@ -406,9 +425,12 @@ ov.addEventListener("pointermove", (e) => {
   if (G2.drag) dragTo(e.clientX, e.clientY);
   else {
     const sx = e.clientX, sy = e.clientY;
-    const tip = G2.intro > 0.5 ? tipAt(sx, sy) : null;
+    const tip = G2.intro > 0.5 && !ART ? tipAt(sx, sy) : null;
     if (tip || G2.tip) { G2.tip = tip ? { tip, px: sx, py: sy } : null; assemble(); }
-    ov.style.cursor = tip ? "default" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : G2.intro < 0.5 && myCardAt(wx, wy) !== null ? "grab" : "default";
+    // On the landing, hovering the deck brings it up out of the corner.
+    if (ART && G2.intro > 0.5) { const up = onPile(sx, sy) ? 1 : 0; if (up !== G2.deckUpTo) { G2.deckUpTo = up; animate(); } }
+    const onIns = ART && G2.intro > 0.5 && !onPile(sx, sy) && insAt(sx, sy) !== null;
+    ov.style.cursor = tip ? "default" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
   }
   sendMove();
 }, true);
@@ -427,6 +449,11 @@ ov.addEventListener("pointerup", (e) => {
   if (e.pointerType === "touch") G2.primary = null;
   const d = G2.drag; G2.drag = null; ov.style.cursor = "default";
   if (!d) return;
+  if (d.kind === "ins") { assemble(); return; }
+  if (d.kind === "new" && ART && d.intro0 > 0.5 && !((d.progress || 0) >= 0.5 && !onPile(e.clientX, e.clientY))) {
+    showIntro(true); assemble(); return; // not far enough: the card goes back, the black comes back
+  }
+  if (d.kind === "new" && ART && d.intro0 > 0.5) showIntro(false); // far enough: the rest of the way by itself
   if (d.kind === "new") {
     if (!d.moved || onPile(e.clientX, e.clientY)) { assemble(); return; } // back onto the pile
     // Lands at its board size with a slight turn, like a card put down by hand.
@@ -475,8 +502,10 @@ function animate() {
   const step = () => {
     const d = G2.introTo - G2.intro;
     G2.intro = Math.abs(d) < 0.01 ? G2.introTo : G2.intro + d * 0.14;
+    const e = G2.deckUpTo - G2.deckUp;
+    G2.deckUp = Math.abs(e) < 0.01 ? G2.deckUpTo : G2.deckUp + e * 0.2;
     assemble();
-    if (G2.intro !== G2.introTo) requestAnimationFrame(step); else animating = false;
+    if (G2.intro !== G2.introTo || G2.deckUp !== G2.deckUpTo) requestAnimationFrame(step); else animating = false;
   };
   requestAnimationFrame(step);
 }
@@ -675,7 +704,7 @@ function adopt(st) {
 // moves; the parts fixed to the screen (landing page, pile, help, end card, popups) are converted
 // from the room's objects into screen-pixel artwork, one placement per run between cards. Every
 // placement is pinned, so the print's screen and texture stay still on the screen.
-const ART = new URLSearchParams(location.search).get("art") === "1";
+const ART = new URLSearchParams(location.search).get("art") !== "0"; // prototype: artwork by default; ?art=0 for the room's renderer
 const AB = { art: null, cards: null, ready: false, owner: new WeakMap(), placed: new Map(), src: new Map(), at: new Map(), order: [] };
 const ARTWORK = { schema: "riso-artwork", version: 1, units: "px" };
 
@@ -728,13 +757,14 @@ function drawArt() {
   // Bare paper first, pinned too, so the paper's texture stays still between the cards.
   used.add("paper");
   order.push(placeArt("paper", { ...ARTWORK, items: [{ type: "rect", x: 0, y: 0, w: W, h: H, swatch: "paper", knockout: true }] }, { x: 0, y: 0 }, `${W}x${H}`));
-  let run = [], runs = 0;
+  let run = [], runs = 0, landing = false;
   const flush = () => {
     if (!run.length) return;
     const key = "screen" + runs++, artwork = screenArt(run), src = JSON.stringify(artwork);
     used.add(key); order.push(placeArt(key, artwork, { x: 0, y: 0 }, src)); run = [];
   };
   for (const o of S.objects) {
+    if (!landing && G2.hudSet?.has(o)) { landing = true; flush(); placeLanding(order, used); }
     const c = AB.owner.get(o);
     if (!c) { run.push(o); continue; }
     if (seen.has(c) || !c.box) continue;
@@ -745,6 +775,7 @@ function drawArt() {
     order.push(placeArt(key, AB.cards[c.i], { x: (b.cx - S.cam.x) * z - (CARD / 2) * s, y: (b.cy - S.cam.y) * z - (CARD / 2) * s, scale: s, rotate: b.rot || 0 }));
   }
   flush();
+  if (!landing) placeLanding(order, used);
   for (const [k, pl] of AB.placed) if (!used.has(k)) { pl.remove(); AB.placed.delete(k); AB.src.delete(k); AB.at.delete(k); }
   // Reordered only when the order changed.
   if (order.length !== AB.order.length || order.some((pl, i) => pl !== AB.order[i])) { AB.art.order(order); AB.order = order; }
@@ -752,16 +783,90 @@ function drawArt() {
   // Type still being drawn into the atlas: keep drawing until it's all there.
   if (AB.art.stats.pending) { dirty = true; requestRender(); }
 }
-/** Loads deck.json's artwork and the fonts, then takes over drawing. */
+/** One instruction card as artwork: its number, then its blocks of text and lists, on a card. */
+function instructionArt(c, n) {
+  const items = [{ type: "text", x: 0, y: 6, w: CARD, h: 64, text: String(n), font: "Fraunces", weight: 900, italic: true, size: 40, inks: { 0: 1 }, inset: 16 }];
+  let y = 70;
+  for (const b of c.blocks) {
+    const text = b.type === "list" ? b.items.map((t) => "• " + t).join("\n") : b.text;
+    const lines = text.split("\n").reduce((n, para) => n + Math.max(1, Math.ceil(para.length / 26)), 0);
+    const h = lines * 22 * 1.3 + 32;
+    items.push({ type: "text", x: 0, y, w: CARD, h, text, font: "Space Grotesk", weight: 400, size: 22, leading: 1.3, inks: { 1: 1 }, inset: 16 });
+    y += h - 16;
+  }
+  return { schema: "riso-artwork", version: 1, units: "px", swatches: { ink: { inks: { 0: 1 } } },
+    items: [{ type: "frame", w: CARD, h: CARD, corner: 8, border: { width: 2.5, swatch: "ink" }, items }] };
+}
+/** The instruction pile's home and card size, on screen. */
+function insGeom() { const u = screenUnit(); return { s: 320 * u, cx: W * 0.46, cy: H * 0.5 }; }
+/** Where an instruction card is: its own place, or on its way into the button as the landing fades. */
+function insPos(c) {
+  const g = insGeom(), h = helpGeom(), t = ease(1 - G2.intro);
+  const x = c.home ? g.cx + (c.j % 3 - 1) * 6 : c.x, y = c.home ? g.cy + (c.j % 2) * 5 : c.y;
+  return { x: lerp(x, h.cx, t), y: lerp(y, h.cy, t), k: lerp(1, (h.r * 1.1) / g.s, t), rot: lerp(c.rot, -8, t) };
+}
+/** The instruction card under a point on screen (the topmost), as its index in G2.ins. */
+function insAt(sx, sy) {
+  if (!G2.ins) return null;
+  const s = insGeom().s;
+  for (let j = G2.ins.length - 1; j >= 0; j--) {
+    const c = G2.ins[j], p = insPos(c), [lx, ly] = rotPt(sx, sy, p.x, p.y, -p.rot);
+    if (Math.abs(lx - p.x) <= (s * p.k) / 2 && Math.abs(ly - p.y) <= (s * p.k) / 2) {
+      if (c.home) { const q = insPos(c); c.x = q.x; c.y = q.y; c.home = false; }
+      return j;
+    }
+  }
+  return null;
+}
+/** The black, the instruction pile and the button, in screen pixels. */
+function placeLanding(order, used) {
+  const a = ease(G2.intro);
+  const put = (key, artwork, at, src) => { used.add(key); order.push(placeArt(key, artwork, at, src)); };
+  if (a > 0.004) put("black", { ...ARTWORK, items: [{ type: "rect", x: 0, y: 0, w: W, h: H, inks: { 0: Math.round(a * 1000) / 1000 } }] }, { x: 0, y: 0 }, `${W}x${H}:${a.toFixed(3)}`);
+  if (G2.ins && G2.intro > 0.02) {
+    const s = insGeom().s;
+    for (const c of G2.ins) {
+      const p = insPos(c), k = (s / CARD) * p.k;
+      put("ins:" + c.j, AB.ins[c.j], { x: p.x - (CARD / 2) * k, y: p.y - (CARD / 2) * k, scale: k, rotate: p.rot });
+    }
+  }
+  const art = buttonArt(G2.intro);
+  put("button", art, { x: 0, y: 0 }, JSON.stringify(art));
+}
+/** The button, bottom left: a little pile of instruction cards in a circle. On the black, a paper
+ *  circle and dark patterned cards; on paper, a light patterned circle and plain paper cards. */
+function buttonArt(a) {
+  const h = helpGeom(), r = h.r, u = h.u, items = [];
+  const q = (v) => Math.round(v * 1000) / 1000;
+  items.push({ type: "ellipse", x: h.cx - r, y: h.cy - r, w: 2 * r, h: 2 * r, swatch: "paper", knockout: true });
+  if (a < 0.99) items.push({ type: "ellipse", x: h.cx - r, y: h.cy - r, w: 2 * r, h: 2 * r, inks: { 1: q(0.45 * (1 - a)) }, pattern: { kind: "lines", angle: 45, spacing: 3.2 * u, weight: 0.45, strands: 1, gaps: 0 } });
+  const cs = r * 0.78;
+  for (const [dx, dy, rot] of [[-0.2, 0.12, -12], [0.14, -0.06, 9], [0, 0, -2]]) {
+    const box = { x: h.cx + dx * r - cs / 2, y: h.cy + dy * r - cs / 2, w: cs, h: cs, rotate: rot, corner: 3 * u };
+    items.push({ type: "rect", ...box, swatch: "paper", knockout: true });
+    if (a > 0.01) items.push({ type: "rect", ...box, inks: { 0: q(a) }, pattern: { kind: "crosshatch", angle: 45, spacing: 2.6 * u, weight: 0.35, strands: 1, gaps: 0 } });
+    items.push({ type: "rect", ...box, stroke: 1.6 * u, inks: { 0: 1 } });
+  }
+  return { ...ARTWORK, items };
+}
+/** Loads the deck file and the fonts, then takes over drawing. */
 async function startArt() {
   const link = document.createElement("link"); link.rel = "stylesheet"; link.href = "fonts-ofl/fonts.css"; document.head.append(link);
   await new Promise((r) => { link.onload = r; link.onerror = r; });
-  const deck = await fetch("deck.json").then((r) => r.json());
-  AB.cards = deck.cards.map((c) => riso.artwork.parse(cardArt(c.artwork)).artwork);
+  const { parseDeck } = await import("./deck.mjs");
+  const env = { artwork: riso.artwork, inks: Object.keys(riso.inks), papers: Object.keys(riso.papers) };
+  const { deck, errors } = parseDeck(await fetch("decks/default.json").then((r) => r.text()), env);
+  if (!deck) { console.warn("deck", errors); return; }
+  AB.deckFile = deck;
+  AB.cards = deck.values.map((v) => riso.artwork.parse(cardArt(v.card)).artwork);
+  // The instruction pile: the cover on top, then the instruction cards in order beneath it.
+  AB.ins = [deck.cover && cardArt(deck.cover), ...deck.instructions.map((c, n) => cardArt(instructionArt(c, n + 1)))].filter(Boolean).map((a) => riso.artwork.parse(a).artwork);
+  const tilt = [1.5, -2, 3, -1, 2.5, -3, 1, -2.5];
+  G2.ins = AB.ins.map((_, j) => ({ j, x: 0, y: 0, rot: tilt[j % tilt.length], home: true })).reverse(); // drawn bottom to top
   // Every face the cards and screens name, loaded before any type is laid out.
   const faces = new Set();
   const walk = (o) => { if (Array.isArray(o)) o.forEach(walk); else if (o && typeof o === "object") { if (o.type === "text" || o.t === "text") faces.add(`${o.italic ? "italic " : ""}${o.weight ?? 500} 16px "${o.font || UI_FONT}"`); Object.values(o).forEach(walk); } };
-  walk(deck.cards); walk(G2.scene); faces.add(`400 16px "${UI_FONT}"`); faces.add(`italic 900 16px "Fraunces"`);
+  walk(deck.values); walk(deck.cover); walk(G2.scene); faces.add(`400 16px "${UI_FONT}"`); faces.add(`italic 900 16px "Fraunces"`);
   await Promise.all([...faces].map((f) => document.fonts.load(f).catch(() => {})));
   await document.fonts.ready;
   AB.ready = true;

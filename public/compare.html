@@ -34,7 +34,7 @@
   const room = document.getElementById("room"), art = document.getElementById("art"), boil = document.getElementById("boil");
   const load = () => {
     const b = boil.checked ? "subtle" : "off";
-    room.src = `./?compare&boil=${b}`;
+    room.src = `./?compare&art=0&boil=${b}`;
     art.src = `./?compare&art=1&boil=${b}`;
   };
   boil.onchange = load;
