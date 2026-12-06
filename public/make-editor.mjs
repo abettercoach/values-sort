@@ -776,7 +776,12 @@ function valueSection(value) {
   word.onblur = () => { renaming = null; word.value = st.hooks.valueOf(st.target)?.word ?? word.value; showNote(); };
   meaning.oninput = () => st.hooks.setMeaning(st.target, meaning.value);
   showNote();
-  return section("value", el("div", "sub", "word"), word, note, el("div", "sub", "meaning"), meaning);
+  const hide = el("label", "etoggle"), box = el("input");
+  box.type = "checkbox"; box.checked = !!value.hidden;
+  box.onchange = () => st.hooks.setHidden(st.target, box.checked);
+  hide.append(box, el("span", null, "hidden in play"));
+  hide.title = "A hidden value stays in the deck but doesn't show up in play";
+  return section("value", el("div", "sub", "word"), word, note, el("div", "sub", "meaning"), meaning, hide);
 }
 
 const chips = (options, onpick) => {

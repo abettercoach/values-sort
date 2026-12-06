@@ -442,8 +442,9 @@ const editorHooks = {
     changed(); reprintSoon();
   },
   addValue: () => addValue(),
-  /** A value's word and meaning (the editor's style tab, with nothing picked on the card). */
-  valueOf: (t) => { const v = valueOf(t); return v && { word: v.word, meaning: v.meaning }; },
+  /** A value's word, meaning and hidden switch (the editor's card tab, with nothing picked on the card). */
+  valueOf: (t) => { const v = valueOf(t); return v && { word: v.word, meaning: v.meaning, hidden: !!v.hidden }; },
+  setHidden: (t, h) => { const v = valueOf(t); if (!v) return; v.hidden = h; renderGrid(); changed(); },
   setWord: (t, w) => { const v = valueOf(t); if (!v) return; v.word = w; ed.tiles.get(t)?.setAttribute("aria-label", w); changed(); },
   setMeaning: (t, m) => { const v = valueOf(t); if (!v) return; v.meaning = m.slice(0, LIMITS.text); changed(); },
   close: (t) => {

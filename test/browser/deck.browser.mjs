@@ -84,3 +84,18 @@ test("the word, in the card's style: on a designed card, the word on the card fo
   assert.ok(v.card.items[0].items.some((o) => o.text === "togetherness"), "the word on the card changed too");
   assert.deepEqual(page.errors, []);
 });
+
+test("the card tab: a value's hidden switch, with its word and meaning", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  await page.dblclick(".vcard >> nth=2");
+  await page.waitForSelector("#editor:not([hidden])");
+  assert.equal(await page.textContent('#e-tabs button[data-tab="style"]'), "card");
+  await page.check("#e-panel label.etoggle:has-text('hidden in play') input");
+  await saved(page);
+  assert.equal((await savedDeck(page)).values[2].hidden, true);
+  await page.uncheck("#e-panel label.etoggle:has-text('hidden in play') input");
+  await saved(page);
+  assert.equal((await savedDeck(page)).values[2].hidden, false);
+  assert.deepEqual(page.errors, []);
+});
