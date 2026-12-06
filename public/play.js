@@ -519,6 +519,12 @@ ov.addEventListener("wheel", (e) => {
   // The landing zooms and pans on its own camera; the board's stays put.
   if (e.ctrlKey || e.metaKey) landingZoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.01)));
   else landingPanBy(-e.deltaX, -e.deltaY);
+  // The cards moved under the pointer: an open tip's arrow stays on the pointer, and the tip closes
+  // once its phrase is no longer under it.
+  if (G2.itip && !G2.drag) {
+    const t = !(G2.top && onPile(e.clientX, e.clientY)) ? tipUnder(e.clientX, e.clientY) : null;
+    setTip(t && t.tip === G2.itip.tip && t.c === G2.itip.c ? t : null); assemble();
+  }
 }, { capture: true, passive: false });
 for (const t of ["gesturestart", "gesturechange"]) addEventListener(t, (e) => { if (PRESET === "play" && G2.introTo > 0.5 && !ART) e.preventDefault(); }, { passive: false });
 ov.addEventListener("pointercancel", (e) => { if (PRESET === "play") { G2.touches.delete(e.pointerId); G2.drag = null; assemble(); } }, true);
