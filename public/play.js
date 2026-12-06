@@ -971,8 +971,8 @@ function tipCard(tip) {
   return a;
 }
 /** Where the tip card lies: the instruction cards' size; above the deck in the corner when there's room,
- *  otherwise moved off the card it explains (up, then left, along the edge; beside the card as a last
- *  resort), always whole on screen. A little turned. */
+ *  otherwise beside the card it explains on the side facing the middle of the screen (failing that, slid
+ *  up, then left, along the edge), always whole on screen. A little turned. */
 function tipGeom(t) {
   const u = screenUnit(), pile = pileGeom(), side = insGeom().s, h = side / 2, m = 16;
   const fit = (x, y) => [Math.min(W - h - m, Math.max(h + m, x)), Math.min(H - h - m, Math.max(h + m, y))];
@@ -981,7 +981,12 @@ function tipGeom(t) {
   if (t) {
     const p = insPos(t.c), r = ((insGeom().s * p.k + side) / 2) * 1.08; // centres this far apart (in x or y) don't overlap
     const clear = ([x, y]) => Math.abs(x - p.x) > r || Math.abs(y - p.y) > r;
-    const ways = [home];
+    // Blocked: towards the middle of the screen from the card, just clear of it (a card right and low
+    // gets its tip to its left and a little up), then the old slide along the edge as a fallback.
+    let dx = W / 2 - p.x, dy = H / 2 - p.y;
+    const len = Math.hypot(dx, dy) || 1; dx /= len; dy /= len;
+    const reach = (r + 8) / Math.max(Math.abs(dx), Math.abs(dy), 0.35); // a little past touching
+    const ways = [home, fit(p.x + dx * reach, p.y + dy * reach)];
     for (let k = 1; k <= 14; k++) ways.push(fit(home[0], home[1] - (k * h) / 2), fit(home[0] - (k * h) / 2, home[1]), fit(home[0] - (k * h) / 2, home[1] - (k * h) / 2));
     ways.push(fit(p.x - r, p.y), fit(p.x + r, p.y), fit(p.x, p.y - r), fit(p.x, p.y + r));
     at = ways.find(clear) || home;
