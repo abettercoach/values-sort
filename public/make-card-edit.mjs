@@ -28,7 +28,40 @@ export function moveBy(o, dx, dy) {
     for (const m of o.mask ?? []) { m.x = (m.x ?? 0) + dx; m.y = (m.y ?? 0) + dy; }
   } else if (o.type === "line") {
     o.points = o.points.map((v, k) => v + (k % 2 ? dy : dx));
-  } else { o.x = (o.x ?? 0) + dx; o.y = (o.y ?? 0) + dy; }
+  } else {
+    o.x = (o.x ?? 0) + dx; o.y = (o.y ?? 0) + dy;
+    if (o.points) o.points = o.points.map((v, k) => v + (k % 2 ? dy : dx)); // a triangle's own corners
+  }
+}
+
+/** Scales an object by `s` about (ox, oy), card units: where it is, its size, and every length in it
+ *  (type size, spacing, outlines, corners, line weights, pattern spacing). A group scales what's in
+ *  it, and its mask. */
+export function scaleBy(o, s, ox, oy) {
+  if (!o || !(s > 0) || s === 1) return;
+  const r2 = (v) => Math.round(v * 100) / 100, sc = (v) => r2(v * s);
+  const at = (v, c) => r2(c + (v - c) * s);
+  const pts = (p) => p.map((v, k) => at(v, k % 2 ? oy : ox));
+  const box = (b) => {
+    // About its middle, so a turned box stays where it was relative to the rest.
+    const cx = (b.x ?? 0) + b.w / 2, cy = (b.y ?? 0) + b.h / 2;
+    b.w = sc(b.w); b.h = sc(b.h);
+    b.x = r2(at(cx, ox) - b.w / 2); b.y = r2(at(cy, oy) - b.h / 2);
+    if (b.corner) b.corner = sc(b.corner);
+    if (b.points) b.points = pts(b.points);
+  };
+  if (o.type === "group") {
+    for (const k of o.items ?? []) scaleBy(k, s, ox, oy);
+    for (const m of o.mask ?? []) box(m);
+    return;
+  }
+  if (o.type === "line") { o.points = pts(o.points); if (o.weight != null) o.weight = sc(o.weight); }
+  else box(o);
+  if (o.type === "line" && o.weight == null) o.weight = sc(1);
+  for (const k of ["stroke", "size", "tracking", "inset", "overlap", "holdback"]) if (typeof o[k] === "number" && o[k]) o[k] = sc(o[k]);
+  if (o.type === "text" && o.size == null) o.size = sc(16);
+  if (o.outline?.width) o.outline = { ...o.outline, width: sc(o.outline.width) };
+  if (o.pattern) o.pattern = { ...o.pattern, spacing: Math.max(0.5, sc(o.pattern.spacing ?? 8)) };
 }
 
 /** Turns an object by `deg` degrees about (cx, cy), card units. A group turns what's in it (the
@@ -39,6 +72,8 @@ export function rotateBy(o, deg, cx, cy) {
   const turn = (x, y) => [cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c];
   const turnBox = (b) => {
     const [nx, ny] = turn((b.x ?? 0) + b.w / 2, (b.y ?? 0) + b.h / 2);
+    const dx = nx - b.w / 2 - (b.x ?? 0), dy = ny - b.h / 2 - (b.y ?? 0);
+    if (b.points) b.points = b.points.map((v, k) => r2(v + (k % 2 ? dy : dx)));
     b.x = r2(nx - b.w / 2); b.y = r2(ny - b.h / 2);
     let r = (((b.rotate ?? 0) + deg + 180) % 360 + 360) % 360 - 180;
     r = Math.round(r * 10) / 10;
@@ -118,13 +153,15 @@ export function union(boxes) {
 export const cardBox = (card) => ({ x: 0, y: 0, w: card.items[0].w, h: card.items[0].h });
 
 /** Lines objects up: how is left, center, right, top, middle or bottom; with each other, or with
- *  the card (one object always lines up with the card). */
-export function align(card, paths, how, withCard) {
+ *  the card (one object always lines up with the card). `measure` gives an object's box (the
+ *  editor's measures a text by its letters, not its text box). */
+export function align(card, paths, how, withCard, measure = boxOf) {
   const objs = paths.map((p) => at(card, p)).filter(Boolean);
   if (!objs.length) return;
-  const ref = withCard || objs.length === 1 ? cardBox(card) : union(objs.map(boxOf));
+  const ref = withCard || objs.length === 1 ? cardBox(card) : union(objs.map(measure).filter(Boolean));
   for (const o of objs) {
-    const b = boxOf(o);
+    const b = measure(o);
+    if (!b) continue;
     const dx = how === "left" ? ref.x - b.x : how === "center" ? ref.x + ref.w / 2 - (b.x + b.w / 2) : how === "right" ? ref.x + ref.w - (b.x + b.w) : 0;
     const dy = how === "top" ? ref.y - b.y : how === "middle" ? ref.y + ref.h / 2 - (b.y + b.h / 2) : how === "bottom" ? ref.y + ref.h - (b.y + b.h) : 0;
     moveBy(o, dx, dy);
@@ -132,11 +169,12 @@ export function align(card, paths, how, withCard) {
 }
 
 /** Spreads three or more objects out evenly, across or down, between the outermost two. */
-export function spread(card, paths, across) {
+export function spread(card, paths, across, measure = boxOf) {
   const objs = paths.map((p) => at(card, p)).filter(Boolean);
   if (objs.length < 3) return;
   const k = across ? "x" : "y", d = across ? "w" : "h";
-  const items = objs.map((o) => ({ o, b: boxOf(o) })).sort((a, b) => a.b[k] - b.b[k]);
+  const items = objs.map((o) => ({ o, b: measure(o) })).filter((it) => it.b).sort((a, b) => a.b[k] - b.b[k]);
+  if (items.length < 3) return;
   const first = items[0].b, last = items[items.length - 1].b;
   const total = items.reduce((s, it) => s + it.b[d], 0);
   const gap = (last[k] + last[d] - first[k] - total) / (items.length - 1);

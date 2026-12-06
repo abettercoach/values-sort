@@ -107,6 +107,8 @@ test("every arrange action on every card: the card still parses", () => {
     "turn together": (c, ps) => { const m = E.centerOf({ type: "group", items: ps.map((p) => E.at(c, p)) }); ps.forEach((p) => E.rotateBy(E.at(c, p), -200, m.x, m.y)); },
     "move layers to the bottom": (c, ps) => E.moveTo(c, ps, [0], 0),
     "move layers into a group": (c, ps) => { const g = E.layers(c).find((l) => l.o.type === "group"); if (g) E.moveTo(c, ps, g.path, 0); },
+    "scale up": (c, ps) => ps.forEach((p) => E.scaleBy(E.at(c, p), 3.7, 0, 0)),
+    "scale down": (c, ps) => ps.forEach((p) => E.scaleBy(E.at(c, p), 0.05, 180, 180)),
     rename: (c, ps) => ps.forEach((p, i) => E.rename(E.at(c, p), i % 2 ? "" : "a name ".repeat(20))),
   };
   for (const [name, original] of cards) {

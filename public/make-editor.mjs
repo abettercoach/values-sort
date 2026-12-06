@@ -246,42 +246,76 @@ function hitAt(x, y) {
 const above = (a, b) => { for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] > b[i]; return a.length > b.length; };
 /** A background: covers most of the card, so text in front of it or behind it is what's meant. */
 const covers = (o) => { const b = o && E.boxOf(o); return !!b && b.w * b.h > 0.6 * CARD * CARD; };
-/** The topmost text whose printed lines are at (or within a few pixels of) a point, or null. */
+/** The topmost text whose printed letters are at (or within a few pixels of) a point, or null. */
 function textAt(px, py) {
-  const u = unit({ x: px, y: py }), pad = 7 / st.k;
+  const u = unit({ x: px, y: py }), pad = 8 / st.k;
   let best = null;
   for (const { path, o } of E.layers(st.cur)) {
     if (o.type !== "text" || (best && !above(path, best))) continue;
     if (path.some((_, i) => i > 0 && st.hidden.has(E.at(st.cur, path.slice(0, i + 1))))) continue;
-    let lines;
-    try { lines = st.art.layoutText(o); } catch { continue; }
+    const ink = inkRect(o);
+    if (!ink) continue;
     // The point in the text box's own axes (it turns about its middle).
     const a = (-(o.rotate ?? 0) * Math.PI) / 180, cx = o.x + o.w / 2, cy = o.y + o.h / 2;
     const lx = cx + (u.x - cx) * Math.cos(a) - (u.y - cy) * Math.sin(a) - o.x;
     const ly = cy + (u.x - cx) * Math.sin(a) + (u.y - cy) * Math.cos(a) - o.y;
-    const size = (o.size ?? 16) * (o.stretch?.[1] ?? 1);
-    if (lines.some((l) => l.text.trim() && lx >= l.x - pad && lx <= l.x + l.width + pad && ly >= l.y - size * 0.75 - pad && ly <= l.y + size * 0.22 + pad)) best = path;
+    if (lx >= ink.x0 - pad && lx <= ink.x1 + pad && ly >= ink.y0 - pad && ly <= ink.y1 + pad) best = path;
   }
   return best;
+}
+/** Where a text's letters print, in its box's own units (from the box's top-left), or null. */
+function inkRect(o) {
+  let lines;
+  try { lines = st.art.layoutText(o).filter((l) => l.text.trim()); } catch { return null; }
+  if (!lines.length) return null;
+  const size = (o.size ?? 16) * (o.stretch?.[1] ?? 1);
+  return {
+    x0: Math.min(...lines.map((l) => l.x)), x1: Math.max(...lines.map((l) => l.x + l.width)),
+    y0: Math.min(...lines.map((l) => l.y)) - size * 0.75, y1: Math.max(...lines.map((l) => l.y)) + size * 0.22,
+  };
+}
+/** A text's letters as four corners on the card (card units), turned as it prints. */
+function inkCorners(o) {
+  const r = inkRect(o);
+  if (!r) return null;
+  const a = ((o.rotate ?? 0) * Math.PI) / 180, cx = o.x + o.w / 2, cy = o.y + o.h / 2;
+  return [[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]].map(([x, y]) => {
+    const dx = o.x + x - cx, dy = o.y + y - cy;
+    return [cx + dx * Math.cos(a) - dy * Math.sin(a), cy + dx * Math.sin(a) + dy * Math.cos(a)];
+  });
+}
+/** What an object looks like it takes up, card units: a text's letters, a group's contents. */
+function visualBox(o) {
+  if (!o || st.hidden.has(o)) return null;
+  if (o.type === "text") { const cs = inkCorners(o); if (cs) { const xs = cs.map((c) => c[0]), ys = cs.map((c) => c[1]); return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }; } }
+  if (o.type === "group") { const bs = (o.items ?? []).map(visualBox).filter(Boolean); return bs.length ? E.union(bs) : null; }
+  return E.boxOf(o);
 }
 const inSel = (path) => path && st.sel.some((p) => key(path.slice(0, p.length)) === key(p));
 /** The objects a marquee or a click can pick: the list you're in. */
 const pickable = () => { const base = st.scope ?? [0]; return (E.at(st.cur, base)?.items ?? []).map((o, i) => [...base, i]).filter((p) => !st.hidden.has(E.at(st.cur, p))); };
+const boxCorners = (b) => [[X(b.x), Y(b.y)], [X(b.x + b.w), Y(b.y)], [X(b.x + b.w), Y(b.y + b.h)], [X(b.x), Y(b.y + b.h)]];
 
 // ---- the overlay: selection, hover, handles, guides --------------------------------------------
 
 let hover = null, guides = [], drawBox = null, angleNote = null;
-/** Where an object's corners are on the sheet. A group: around what's in it (the press measures a
- *  group as nothing). */
+/** Where an object shows on the sheet, as four corners: a text's letters, around a group's
+ *  contents (the press measures a group as nothing), any other object as the press prints it. */
 function corners(path) {
   const o = E.at(st.cur, path);
   if (!o) return null;
-  if (o.type === "group") {
-    const b = E.boxOf(o);
-    return b ? [[X(b.x), Y(b.y)], [X(b.x + b.w), Y(b.y)], [X(b.x + b.w), Y(b.y + b.h)], [X(b.x), Y(b.y + b.h)]] : null;
-  }
+  if (o.type === "group") { const b = visualBox(o); return b ? boxCorners(b) : null; }
+  if (o.type === "text") { const cs = inkCorners(o); if (cs) return cs.map(([x, y]) => [X(x), Y(y)]); }
+  return pressCorners(path);
+}
+/** An object's own box as the press measures it (a text: its text box), on the sheet. */
+function pressCorners(path) {
   try { return st.art.bounds(st.placed, path)?.corners.map((c) => [c[0] ?? c.x, c[1] ?? c.y]) ?? null; } catch { return null; }
 }
+/** One box around several objects, or a group, card units. */
+const selBox = () => { const bs = selObjs().map(visualBox).filter(Boolean); return bs.length ? E.union(bs) : null; };
+/** A group or several objects: they scale together, from one box around them. */
+const together = () => st.sel.length > 1 || (st.sel.length === 1 && E.at(st.cur, st.sel[0])?.type === "group");
 const boxOfCorners = (cs) => { const xs = cs.map((c) => c[0]), ys = cs.map((c) => c[1]); return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }; };
 function overlay() {
   const ov = $("e-over");
@@ -290,7 +324,15 @@ function overlay() {
   const poly = (cs, cls) => ov.append(svg("polygon", { points: cs.map((c) => c.join(",")).join(" "), class: cls }));
   if (st.scope) { const cs = corners(st.scope); if (cs) poly(cs, "scope"); }
   if (hover && !inSel(hover)) { const cs = corners(hover); if (cs) poly(cs, "hover"); }
-  for (const p of st.sel) { const cs = corners(p); if (cs) poly(cs, "sel"); }
+  if (together()) {
+    for (const p of st.sel) { const cs = corners(p); if (cs) poly(cs, "selpart"); }
+    const b = selBox();
+    if (b) poly(boxCorners(b), "sel");
+  } else for (const p of st.sel) {
+    const cs = corners(p);
+    if (cs) poly(cs, "sel");
+    if (E.at(st.cur, p)?.type === "text") { const tb = pressCorners(p); if (tb) poly(tb, "textbox"); }
+  }
   const rot = rotateKnob();
   if (rot) {
     ov.append(svg("line", { x1: rot.from[0], y1: rot.from[1], x2: rot.x, y2: rot.y, class: "knobline" }));
@@ -303,20 +345,21 @@ function overlay() {
 }
 /** Resize handles on one selected box, oval, triangle or text; a line's two ends. */
 function handles() {
-  if (st.sel.length !== 1 || st.tool !== "select" || drag?.kind === "rotate") return [];
+  if (!st.sel.length || st.tool !== "select" || drag?.kind === "rotate") return [];
+  if (together()) { const b = selBox(); return b ? boxCorners(b).map((c, i) => ({ id: "s" + i, x: c[0], y: c[1] })) : []; }
   const o = E.at(st.cur, st.sel[0]);
   if (!o) return [];
   if (o.type === "line" && o.points.length === 4) return [0, 1].map((i) => ({ id: "p" + i, x: X(o.points[i * 2]), y: Y(o.points[i * 2 + 1]) }));
   if (!["rect", "ellipse", "triangle", "text"].includes(o.type)) return [];
-  const cs = corners(st.sel[0]);
+  const cs = pressCorners(st.sel[0]); // a text's box, not its letters: the box is what resizes
   return cs ? cs.map((c, i) => ({ id: "c" + i, x: c[0], y: c[1] })) : [];
 }
 /** The turning knob: above the middle of the selection's top edge (one object: its own, turned). */
 function rotateKnob() {
   if (!st.sel.length || st.tool !== "select") return null;
   let cs;
-  if (st.sel.length === 1 && E.at(st.cur, st.sel[0])?.type !== "line") cs = corners(st.sel[0]);
-  else { const all = st.sel.map(corners).filter(Boolean).flat(); if (!all.length) return null; const b = boxOfCorners(all); cs = [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]]; }
+  if (!together() && E.at(st.cur, st.sel[0])?.type !== "line") cs = corners(st.sel[0]);
+  else { const b = together() ? selBox() : visualBox(E.at(st.cur, st.sel[0])); cs = b && boxCorners(b); }
   if (!cs) return null;
   const top = [(cs[0][0] + cs[1][0]) / 2, (cs[0][1] + cs[1][1]) / 2], mid = [(cs[0][0] + cs[2][0]) / 2, (cs[0][1] + cs[2][1]) / 2];
   let dx = top[0] - mid[0], dy = top[1] - mid[1];
@@ -338,6 +381,7 @@ function down(e) {
   if (st.tool !== "select") { drag = { kind: "draw", x0: p.x, y0: p.y, x: p.x, y: p.y }; return; }
   const h = e.target.dataset?.h;
   if (h === "rotate") { drag = startRotate(p); return; }
+  if (h?.[0] === "s") { drag = startScale(+h[1]); return; }
   if (h) { drag = startResize(h); return; }
   const r = hitAt(p.x, p.y), deep = (e.metaKey || e.ctrlKey) && r?.path?.length > 1; // ⌘-click: straight to what's inside groups
   if (deep) st.scope = r.path.length > 2 ? r.path.slice(0, -1) : null;
@@ -352,7 +396,7 @@ function down(e) {
     st.scope = null; st.sel = copies; dup = true;
     renderPanel();
   }
-  drag = { kind: "move", x0: p.x, y0: p.y, moved: false, dup, applied: { x: 0, y: 0 }, box: E.union(selObjs().map(E.boxOf).filter(Boolean)), targets: snapTargets() };
+  drag = { kind: "move", x0: p.x, y0: p.y, moved: false, dup, applied: { x: 0, y: 0 }, box: selBox(), targets: snapTargets() };
 }
 function move(e) {
   const p = local(e);
@@ -367,13 +411,14 @@ function move(e) {
     drag.moved = true;
     let dx = (p.x - drag.x0) / st.k, dy = (p.y - drag.y0) / st.k;
     guides = [];
-    if (!(e.metaKey || e.ctrlKey)) ({ dx, dy } = snap(drag.box, dx, dy, drag.targets));
+    if (!(e.metaKey || e.ctrlKey) && drag.box) ({ dx, dy } = snap(drag.box, dx, dy, drag.targets));
     const ddx = dx - drag.applied.x, ddy = dy - drag.applied.y;
     drag.applied = { x: dx, y: dy };
     edit(() => selObjs().forEach((o) => E.moveBy(o, ddx, ddy)), true);
     return;
   }
   if (drag.kind === "rotate") { rotateTo(drag, p, e.shiftKey); return; }
+  if (drag.kind === "scale") { scaleTo(drag, p); return; }
   if (drag.kind === "resize") resizeTo(drag, p, e.shiftKey);
 }
 function up() {
@@ -419,7 +464,7 @@ function snapTargets() {
   const list = E.at(st.cur, parent)?.items ?? [];
   list.forEach((o, i) => {
     if (selKeys.has(key([...parent, i])) || st.hidden.has(o)) return;
-    const b = E.boxOf(o);
+    const b = visualBox(o);
     if (!b) return;
     xs.push(b.x, b.x + b.w / 2, b.x + b.w); ys.push(b.y, b.y + b.h / 2, b.y + b.h);
   });
@@ -456,10 +501,29 @@ function resizeTo(d, p, keepRatio) {
     else E.resize(o, d.fixed, u, keepRatio);
   }, true);
 }
+/** Scaling a group or several objects, from the corner opposite the handle, keeping their shape. */
+function startScale(i) {
+  const b = selBox();
+  if (!b || !b.w || !b.h) return null;
+  const cs = [[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]], f = cs[(i + 2) % 4];
+  return { kind: "scale", box: b, fixed: { x: f[0], y: f[1] }, paths: st.sel.map((p) => [...p]), orig: st.sel.map((p) => JSON.stringify(E.at(st.cur, p))) };
+}
+function scaleTo(d, p) {
+  const u = unit(p);
+  const s = Math.min(50, Math.max(0.02, Math.max(Math.abs(u.x - d.fixed.x) / d.box.w, Math.abs(u.y - d.fixed.y) / d.box.h)));
+  edit((c) => d.paths.forEach((path, k) => {
+    const { list, i } = E.slot(c, path), o = JSON.parse(d.orig[k]);
+    E.scaleBy(o, s, d.fixed.x, d.fixed.y);
+    list[i] = o;
+  }), true);
+  angleNote = { x: p.x, y: p.y, text: `${Math.round(s * 100)}%` };
+}
 /** Turning: about the middle of what's selected; shift turns in steps of 15°. */
 function startRotate(p) {
-  const objs = selObjs(), c = objs.length === 1 ? E.centerOf(objs[0]) : E.centerOf({ type: "group", items: objs });
-  if (!c) return null;
+  // About the middle of what shows (a text's letters, not its text box).
+  const objs = selObjs(), b = selBox();
+  if (!b) return null;
+  const c = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
   const a0 = Math.atan2(p.y - Y(c.y), p.x - X(c.x));
   return { kind: "rotate", c, a0, applied: 0, start: objs.length === 1 ? objs[0].rotate ?? 0 : 0 };
 }
@@ -630,7 +694,7 @@ function arrangeSection(objs) {
   const lineup = el("div", "eicons");
   for (const [how, glyph, label] of [["left", "⇤", "line up left"], ["center", "⇹", "line up centers"], ["right", "⇥", "line up right"], ["top", "⤒", "line up tops"], ["middle", "⇕", "line up middles"], ["bottom", "⤓", "line up bottoms"]]) {
     const b = el("button", null, glyph); b.title = b.ariaLabel = label;
-    b.onclick = () => edit((c) => E.align(c, st.sel, how, st.withCard));
+    b.onclick = () => edit((c) => E.align(c, st.sel, how, st.withCard, visualBox));
     lineup.append(b);
   }
   out.push(el("div", "sub", n > 1 && !st.withCard ? "line up with each other" : "line up with the card"), lineup);
@@ -641,7 +705,7 @@ function arrangeSection(objs) {
     row.append(i, el("span", null, "with the card"));
     out.push(row);
   }
-  if (n > 2) out.push(el("div", "sub", "spread out"), chips([["x", "across"], ["y", "down"]], (v) => edit((c) => E.spread(c, st.sel, v === "x"))));
+  if (n > 2) out.push(el("div", "sub", "spread out"), chips([["x", "across"], ["y", "down"]], (v) => edit((c) => E.spread(c, st.sel, v === "x", visualBox))));
   out.push(el("div", "sub", "order"), chips([["toBack", "to back"], ["back", "back"], ["front", "front"], ["toFront", "to front"]], (v) => order(v)));
   const g = n === 1 && objs[0].type === "group", more = [];
   if (n > 1 && sameList) more.push(["group", "group"]);
@@ -814,6 +878,32 @@ function doDelete(paths = st.sel) {
   select([]);
 }
 
+// ---- tooltips: the editor's own, quicker than the browser's ------------------------------------
+
+let tipTimer = 0;
+function tipOver(e) {
+  const t = e.target.closest?.("[title], [data-tip]");
+  if (!t || !$("editor").contains(t)) return;
+  if (t.title) { t.dataset.tip = t.title; t.removeAttribute("title"); } // no browser tooltip as well
+  clearTimeout(tipTimer);
+  tipTimer = setTimeout(() => {
+    const tip = $("e-tip"), r = t.getBoundingClientRect();
+    tip.textContent = t.dataset.tip;
+    tip.hidden = false;
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    let x = r.left + r.width / 2 - w / 2, y = r.bottom + 8;
+    if (y + h > innerHeight - 8) y = r.top - h - 8;
+    tip.style.left = Math.max(8, Math.min(innerWidth - w - 8, x)) + "px";
+    tip.style.top = y + "px";
+  }, 250);
+}
+function tipOut(e) {
+  const t = e.target.closest?.("[data-tip]");
+  if (t && t.contains(e.relatedTarget)) return;
+  clearTimeout(tipTimer);
+  $("e-tip").hidden = true;
+}
+
 // ---- wiring -------------------------------------------------------------------------------------
 
 export function wireEditor() {
@@ -825,6 +915,9 @@ export function wireEditor() {
   ov.addEventListener("pointerleave", () => { if (!drag && hover) { hover = null; overlay(); } });
   ov.addEventListener("dblclick", dbl);
   addEventListener("keydown", keydown);
+  $("editor").addEventListener("pointerover", tipOver);
+  $("editor").addEventListener("pointerout", tipOut);
+  $("editor").addEventListener("pointerdown", () => { clearTimeout(tipTimer); $("e-tip").hidden = true; });
   addEventListener("keyup", (e) => { if (e.key === " ") { space = false; $("e-over").classList.remove("pan"); } });
   $("e-stage").addEventListener("wheel", onWheel, { passive: false });
   $("e-zoom").onclick = fitView;

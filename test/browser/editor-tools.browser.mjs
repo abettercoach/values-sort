@@ -27,7 +27,10 @@ test("turn with the knob; shift turns in steps of 15°", async () => {
   await open(page);
   await clickCard(page, 250, 190);
   const a = (await itemsOf(page)).find((o) => o.text === "ability");
-  const c = await cardPoint(page, a.x + a.w / 2, a.y + a.h / 2);
+  // It turns about the middle of its letters: the middle of the selection's outline.
+  const sheet = await page.locator("#e-sheet").boundingBox();
+  const pts = (await page.getAttribute("#e-over polygon.sel", "points")).split(" ").map((p) => p.split(",").map(Number));
+  const c = { x: sheet.x + pts.reduce((t, p) => t + p[0], 0) / 4, y: sheet.y + pts.reduce((t, p) => t + p[1], 0) / 4 };
   const knob = await page.locator("#e-over .knob").boundingBox();
   const from = { x: knob.x + knob.width / 2, y: knob.y + knob.height / 2 };
   await page.keyboard.down("Shift");
@@ -36,7 +39,6 @@ test("turn with the knob; shift turns in steps of 15°", async () => {
   await saved(page);
   const turned = (await itemsOf(page)).find((o) => o.text === "ability");
   assert.equal(turned.rotate, 90);
-  assert.ok(Math.abs(turned.x + turned.w / 2 - (a.x + a.w / 2)) < 0.5, "it turned about its middle");
   assert.deepEqual(page.errors, []);
 });
 
@@ -184,7 +186,48 @@ test("knockout and the ink modes have tooltips", async () => {
   const page = await newPage(app.browser);
   await open(page);
   await clickCard(page, 250, 190);
-  assert.match(await page.getAttribute("#e-panel .etoggle:has-text('knock out')", "title"), /Clears the other inks/);
-  assert.match(await page.getAttribute("#e-panel .echips button:text-is('invert')", "title"), /Flips its own ink/);
+  await page.hover("#e-panel .etoggle:has-text('knock out')");
+  await page.waitForSelector("#e-tip:not([hidden])", { timeout: 600 }); // quickly: well before the browser's own
+  assert.match(await page.textContent("#e-tip"), /Clears the other inks/);
+  await page.hover("#e-panel .echips button:text-is('invert')");
+  await page.waitForFunction(() => /Flips its own ink/.test(document.getElementById("e-tip").textContent), null, { timeout: 600 });
+  assert.equal(await page.getAttribute("#e-panel .echips button:text-is('invert')", "title"), null, "no browser tooltip on top");
+  assert.deepEqual(page.errors, []);
+});
+
+test("a group: one box around it, and its corners scale everything in it", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  await editValue(page, 0); // accountability: its words are in a group
+  await clickCard(page, 180, 200);
+  const handles = await page.$$("#e-over .handle");
+  assert.equal(handles.length, 4, "four corners to scale from");
+  const g0 = (await savedDeck(page)).values[0].card.items[0].items[1];
+  const br = await handles[2].boundingBox(), tl = await handles[0].boundingBox();
+  const from = { x: br.x + br.width / 2, y: br.y + br.height / 2 };
+  const to = { x: tl.x + (from.x - tl.x) * 0.5 + 5, y: tl.y + (from.y - tl.y) * 0.5 + 5 }; // about half the size, from the top-left
+  await page.mouse.move(from.x, from.y); await page.mouse.down();
+  for (let i = 1; i <= 8; i++) await page.mouse.move(from.x + ((to.x - from.x) * i) / 8, from.y + ((to.y - from.y) * i) / 8);
+  await page.mouse.up();
+  await saved(page);
+  const g1 = (await savedDeck(page)).values[0].card.items[0].items[1];
+  const ratio = g1.items[0].size / g0.items[0].size;
+  assert.ok(ratio > 0.4 && ratio < 0.6, `the words scaled with it (${ratio})`);
+  assert.ok(Math.abs(g1.items[1].size / g0.items[1].size - ratio) < 0.02, "both by the same amount");
+  assert.deepEqual(page.errors, []);
+});
+
+test("a click anywhere inside a word's letters picks it, between letters too", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  await editValue(page, 5); // ambition: small, widely spaced letters at the bottom
+  const w = (await savedDeck(page)).values[5].card.items[0].items.find((o) => o.text === "ambition");
+  for (let x = 40; x <= 320; x += 25) {
+    await clickCard(page, -40, 180);
+    const lx = 180 + (x - 180) * 0.75; // inside the word's width (it's centred)
+    await clickCard(page, lx, w.y + w.h * 0.45);
+    const picked = (await page.$("#e-panel textarea")) ? await page.inputValue("#e-panel textarea") : null;
+    assert.equal(picked, "ambition", `a click at x ${Math.round(lx)}`);
+  }
   assert.deepEqual(page.errors, []);
 });

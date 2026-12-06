@@ -118,3 +118,22 @@ test("renaming a layer; an empty name takes it off", () => {
   E.rename(o, " ");
   assert.equal(o.name, undefined);
 });
+
+test("scaling: a group about a corner, with every length in it", () => {
+  const t = { type: "text", x: 10, y: 10, w: 100, h: 40, text: "hi", size: 20, tracking: 2, outline: { width: 1 }, pattern: { kind: "lines", spacing: 6 } };
+  const g = { type: "group", items: [box(0, 0, 10, 10), t, { type: "line", points: [0, 0, 10, 0], weight: 2 }], mask: [{ type: "ellipse", x: 0, y: 0, w: 100, h: 100 }] };
+  E.scaleBy(g, 2, 0, 0);
+  assert.deepEqual([g.items[0].x, g.items[0].w], [0, 20]);
+  assert.deepEqual([t.x, t.y, t.w, t.h, t.size, t.tracking, t.outline.width, t.pattern.spacing], [20, 20, 200, 80, 40, 4, 2, 12]);
+  assert.deepEqual([g.items[2].points, g.items[2].weight], [[0, 0, 20, 0], 4]);
+  assert.equal(g.mask[0].w, 200);
+});
+
+test("a triangle's corners move and turn with it", () => {
+  const tri = { type: "triangle", x: 0, y: 0, w: 10, h: 10, points: [0, 0, 10, 0, 5, 10] };
+  E.moveBy(tri, 5, 1);
+  assert.deepEqual(tri.points, [5, 1, 15, 1, 10, 11]);
+  E.rotateBy(tri, 90, 0, 0);
+  assert.deepEqual([tri.x, tri.y], [-11, 5]);
+  assert.deepEqual(tri.points, [-11, 5, -1, 5, -6, 15]);
+});
