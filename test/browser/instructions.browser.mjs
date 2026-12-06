@@ -137,3 +137,22 @@ test("leaving the page mid-typing keeps what was typed", async () => {
   assert.equal((await savedDeck(page)).instructions[2].blocks[0].text, "Typed, and the page closed.");
   assert.deepEqual(page.errors, []);
 });
+
+test("on the band: an instruction card's × deletes it, after asking", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  const ins0 = (await savedDeck(page)).instructions;
+  await page.hover('[data-face="ins:1"]');
+  await page.click('[data-face="ins:1"] .del');
+  await page.click(".popup:not([hidden]) button:text-is('keep it')");
+  await saved(page);
+  assert.equal((await savedDeck(page)).instructions.length, ins0.length, "kept");
+  await page.hover('[data-face="ins:1"]');
+  await page.click('[data-face="ins:1"] .del');
+  await page.click(".popup:not([hidden]) button:text-is('delete')");
+  await saved(page);
+  const ins = (await savedDeck(page)).instructions;
+  assert.deepEqual(ins, [ins0[0], ins0[2]]);
+  assert.equal(await page.isVisible("#editor"), false, "the editor didn't open");
+  assert.deepEqual(page.errors, []);
+});

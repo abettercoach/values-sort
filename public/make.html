@@ -86,6 +86,17 @@
   .ins-card.add { border: 1.5px dashed #f4efe388; background: none; color: var(--paper); font: 300 28px/1 "Fraunces", serif; cursor: pointer; }
   .ins-card:nth-child(4n+1) { transform: rotate(1.5deg); } .ins-card:nth-child(4n+2) { transform: rotate(-2deg); }
   .ins-card:nth-child(4n+3) { transform: rotate(2deg); } .ins-card:nth-child(4n) { transform: rotate(-1deg); }
+  /* On hover, the cover and the instruction cards lift, like the values. */
+  .cover-tile, .ins-card { transition: transform 0.15s ease-out; }
+  .cover-tile, .ins-card:not(.add) { cursor: pointer; }
+  @media (hover: hover) {
+    .cover-tile:hover { transform: translateY(-8px) rotate(-4deg); }
+    .ins-card:not(.add):hover { transform: translateY(-6px) rotate(-3deg); }
+    .ins-card.add:hover { border-color: var(--paper); }
+  }
+  .ins-card .del { position: absolute; right: -8px; top: -8px; z-index: 1; width: 22px; height: 22px; border-radius: 50%; border: 0; background: var(--paper); color: var(--black); font: 400 15px/22px "IBM Plex Mono", monospace; padding: 0; cursor: pointer; box-shadow: 0 0 0 1.5px var(--black); opacity: 0; transition: opacity 0.12s; }
+  .ins-card:hover .del, .ins-card .del:focus-visible { opacity: 1; }
+  .ins-card .del:hover { background: #c8452f; color: var(--paper); }
 
   #values { grid-column: 2; grid-row: 3; overflow-y: auto; padding: 22px 32px 60px; transition: padding 0.2s; }
   #values.with-strip { padding-bottom: 180px; }

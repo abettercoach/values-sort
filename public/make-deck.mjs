@@ -116,9 +116,19 @@ function renderBand() {
     t.dataset.face = "ins:" + i;
     const first = c.blocks[0];
     t.title = (first ? (first.type === "text" ? first.text : first.items.join(" · ")) + "\n" : "") + "double-click to edit";
-    t.addEventListener("dblclick", () => editCard("ins:" + i));
+    t.addEventListener("dblclick", (e) => { if (!e.target.closest(".del")) editCard("ins:" + i); });
+    const del = el("button", "del", "×");
+    del.title = "delete this instruction card";
+    del.setAttribute("aria-label", `Delete instruction card ${i + 1}`);
+    del.onclick = async (e) => {
+      e.stopPropagation();
+      const first = c.blocks[0], what = c.heading || (first ? (first.type === "text" ? first.text : first.items.join(" · ")) : "");
+      if (!(await ed.ui.ask(`Delete instruction card ${i + 1}?`, what ? `“${what.length > 80 ? what.slice(0, 80).trimEnd() + "…" : what}”` : "It has nothing on it yet.", ["keep it", "delete"]))) return;
+      removeInstruction(i);
+    };
     const face = ed.insFaces.get(insKey(c, i));
     if (face) { t.append(face); t.classList.add("printed"); }
+    t.append(del);
     ins.append(t);
   });
   if (ed.deck.instructions.length < LIMITS.instructions) {
