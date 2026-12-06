@@ -783,8 +783,6 @@ function drawArt() {
     const c = AB.owner.get(o);
     if (!c) { run.push(o); continue; }
     if (seen.has(c) || !c.box) continue;
-    // Under the full black the board's cards (yours and others') aren't drawn: they'd show through it.
-    if (G2.intro >= 0.999 && c.key !== "pile" && c.key !== "drag") { seen.add(c); continue; }
     seen.add(c); flush();
     const b = c.box, s = (b.s / CARD) * z, key = "card:" + c.key + ":" + c.i;
     used.add(key);
@@ -854,10 +852,15 @@ function insAt(sx, sy) {
 function placeLanding(order, used) {
   const a = ease(G2.intro);
   const put = (key, artwork, at, src) => { used.add(key); order.push(placeArt(key, artwork, at, src)); };
-  // One pass of black, added to drum 0 (keeps the darker), so its dust and texture show and the board's
-  // own drum-0 ink stays under it as it thins. The board's cards aren't drawn while the black is full
-  // (see drawArt), so nothing shows through it then.
-  if (a > 0.004) put("black", { ...ARTWORK, items: [{ type: "rect", x: 0, y: 0, w: W, h: H, mode: "add", inks: { 0: Math.round(a * 1000) / 1000 } }] }, { x: 0, y: 0 }, `${W}x${H}:${a.toFixed(3)}`);
+  // The instructions page: a sheet of paper with one dusty pass of black on it, over the board. It
+  // doesn't fade: leaving, it shrinks into the button with the instruction cards (its corners rounding
+  // into the button's circle), and the board appears whole around it.
+  if (G2.intro > 0.004) {
+    const h = helpGeom(), t = ease(1 - G2.intro), q = (v) => Math.round(v * 10) / 10;
+    const w = lerp(W, 2 * h.r, t), hh = lerp(H, 2 * h.r, t), cx = lerp(W / 2, h.cx, t), cy = lerp(H / 2, h.cy, t);
+    const box = { x: q(cx - w / 2), y: q(cy - hh / 2), w: q(w), h: q(hh), corner: q(lerp(0, h.r, t)) };
+    put("page", { ...ARTWORK, items: [{ type: "rect", ...box, swatch: "paper", knockout: true }, { type: "rect", ...box, inks: { 0: 1 } }] }, { x: 0, y: 0 }, JSON.stringify(box));
+  }
   if (G2.ins && G2.intro > 0.02) {
     const s = insGeom().s;
     for (const c of G2.ins) {
