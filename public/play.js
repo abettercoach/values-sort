@@ -476,7 +476,7 @@ ov.addEventListener("pointerup", (e) => {
   if (e.pointerType === "touch") G2.primary = null;
   const d = G2.drag; G2.drag = null; ov.style.cursor = "default";
   if (!d) return;
-  if (d.kind === "ins") { assemble(); return; }
+  if (d.kind === "ins") { G2.tipAt = null; assemble(); return; } // the tip comes back, placed afresh
   if (d.kind === "new" && ART && d.intro0 > 0.5 && !((d.progress || 0) >= 0.5 && !onPile(e.clientX, e.clientY))) {
     showIntro(true); assemble(); return; // not far enough: the card goes back, the black comes back
   }
@@ -1052,7 +1052,9 @@ function placeLanding(order, used) {
       put("ins:" + c.j, AB.ins[c.j], { x: p.x - (CARD / 2) * k, y: p.y - (CARD / 2) * k, scale: k, rotate: p.rot });
     }
   }
-  if (G2.itip && G2.intro > 0.5) {
+  // Hidden while a card is being dragged; back on release, in the best spot for where things are then.
+  const dragging = G2.drag && G2.drag.kind !== "pan" && G2.drag.kind !== "pinch";
+  if (G2.itip && G2.intro > 0.5 && !dragging) {
     const g = tipGeom(G2.itip), k = g.side / CARD, a = tipArt(G2.itip), arrow = { ...ARTWORK, items: a.arrow };
     put("tip", tipCard(G2.itip.tip), { x: g.x - (CARD / 2) * k, y: g.y - (CARD / 2) * k, scale: k, rotate: g.rot }, G2.itip.tip.text);
     put("tipArrow", arrow, { x: 0, y: 0 }, JSON.stringify(arrow));
