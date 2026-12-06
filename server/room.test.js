@@ -34,7 +34,7 @@ function client(origin = `http://127.0.0.1:${port}`, path = "/room/default") {
   return { ws, next, none, send, opened };
 }
 
-const CARDS = { t: "cards", c: "#FF48B0", cards: [[3, 10, 20, 5, 1], [7, -40.5, 60, 0, 0]] };
+const CARDS = { t: "cards", c: "#FF48B0", cards: [["v003", 10, 20, 5, 1], ["v007", -40.5, 60, 0, 0]] };
 
 test("two players see each other's cards, moves and leaving", async () => {
   const a = client(); await a.opened;
@@ -50,8 +50,8 @@ test("two players see each other's cards, moves and leaving", async () => {
   const bc = await a.next("cards");
   assert.equal(bc.c, "#00aa88");
 
-  a.send({ t: "move", drag: [3, 1, 2, 0.5, 10], cur: [5, 6] });
-  assert.deepEqual(await b.next("move"), { t: "move", id, drag: [3, 1, 2, 0.5, 10], cur: [5, 6] });
+  a.send({ t: "move", drag: ["v003", 1, 2, 0.5, 10], cur: [5, 6] });
+  assert.deepEqual(await b.next("move"), { t: "move", id, drag: ["v003", 1, 2, 0.5, 10], cur: [5, 6] });
 
   a.ws.close();
   assert.deepEqual(await b.next("leave"), { t: "leave", id });
@@ -61,8 +61,8 @@ test("two players see each other's cards, moves and leaving", async () => {
 test("malformed messages are dropped, not relayed", async () => {
   const a = client(); await a.opened; await a.next("hello");
   const b = client(); await b.opened; await b.next("hello");
-  for (const bad of ["not json", { t: "cards", c: "red", cards: [] }, { t: "cards", c: "#ffffff", cards: [[999, 0, 0, 0]] },
-    { t: "move", drag: [1, "x", 0, 1, 0], cur: null }, { t: "shout", text: "hi" }]) a.send(bad);
+  for (const bad of ["not json", { t: "cards", c: "red", cards: [] }, { t: "cards", c: "#ffffff", cards: [[3, 0, 0, 0]] }, { t: "cards", c: "#ffffff", cards: [["no spaces", 0, 0, 0]] },
+    { t: "move", drag: ["v001", "x", 0, 1, 0], cur: null }, { t: "shout", text: "hi" }]) a.send(bad);
   await b.none("cards"); await b.none("move");
   a.ws.close(); b.ws.close();
 });
@@ -108,7 +108,7 @@ test("there's no room without a deck", async () => {
 });
 
 test("clean() rounds out the protocol", () => {
-  assert.equal(clean({ t: "cards", c: "#abcdef", cards: new Array(LIMITS.maxCards + 1).fill([0, 0, 0, 0, 0]) }), null);
+  assert.equal(clean({ t: "cards", c: "#abcdef", cards: new Array(LIMITS.maxCards + 1).fill(["v001", 0, 0, 0, 0]) }), null);
   assert.deepEqual(clean({ t: "move", drag: null, cur: null }), { t: "move", drag: null, cur: null });
-  assert.deepEqual(clean({ t: "cards", c: "#ABCDEF", cards: [[0, 1, 2, 3, "yes"]] }), { t: "cards", c: "#abcdef", cards: [[0, 1, 2, 3, 1]] });
+  assert.deepEqual(clean({ t: "cards", c: "#ABCDEF", cards: [["v001", 1, 2, 3, "yes"]] }), { t: "cards", c: "#abcdef", cards: [["v001", 1, 2, 3, 1]] });
 });

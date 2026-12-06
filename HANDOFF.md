@@ -33,8 +33,8 @@ real one). When `deck.mjs` changes, bump `DECK_MODULE_VERSION` in `play.js` (bro
 - **Addresses:** `/play/<deck id>` is a deck's board (the game's page; `<base href="/">` keeps its files
   loading from the root). `/` is the default deck's board, the same as `/play/default`. The deck's file is
   `/decks/<id>.json`; an id is lowercase letters, digits and hyphens, up to 40. An unknown deck is a 404.
-- **Server:** `server/decks.js` lists the decks that exist (for now the files in `public/decks/`);
-  `server/room.js` keeps one room per deck at `/room/<id>`, only for decks that exist. A room holds up to
+- **Server:** `server/decks.js` knows the decks that exist (the files in `public/decks/` and the published
+  ones); `server/room.js` keeps one room per deck at `/room/<id>`, only for decks that exist. A room holds up to
   200 players, all rooms together 2,000; a card list holds up to 300 cards (the deck format's limit).
 - **Game:** `DECK_ID` comes from the address. Drawn as artwork, the game deals the deck file's values
   (`dealt()`: hidden ones left out) and prints in the deck's press (`deckPress`: the deck's inks, paper,
@@ -43,9 +43,30 @@ real one). When `deck.mjs` changes, bump `DECK_MODULE_VERSION` in `play.js` (bro
   for `?art=0` (default deck only).
 - **Your sort** is saved per deck: `values-sort-1` for the default deck (as before), `values-sort-1:<id>`
   for any other.
-- **Known limit:** a sort and the room's presence name cards by their place in the dealt list. If a deck's
-  values change (step 2 lets a deck be published again), saved sorts and other players' cards can point at
-  the wrong card. Naming cards by value id would fix it; undecided.
+- **Cards are named by value id** in saved sorts (`by: "id"`) and in the room's messages, so a deck can be
+  published again while people play it: on reload, values the deck dropped leave your sort and new ones are
+  shuffled into your pile; a player on an older copy doesn't see cards their copy lacks. In memory the game
+  still uses places in the dealt list (`deckIndex()` translates). Sorts saved the old way are still read.
+
+### The server keeps public decks (prototype branch, `server/decks.js`)
+
+The owner's decisions (6 Dec): a published deck gets a random 8-character id; the maker's browser keeps a
+key that updates it at the same link; every published deck is listed.
+
+- `GET /decks` lists built-in decks, then published ones, newest first (id, name, line, language, number
+  of values dealt, press, cover). `GET /decks/<id>.json` is the deck file. `POST /decks` publishes and
+  answers `{ id, key }`; `PUT` and `DELETE /decks/<id>` need `Authorization: Bearer <key>`. Writes are
+  same-origin only. The full list of answers is at the top of the file.
+- Decks are checked with `parseDeck(…, { untrusted: true })` in Node (riso.strands loaded in a `vm`
+  context for its ink names and artwork parser), so unknown fields are dropped.
+- **In memory:** published decks are gone when the server restarts, and every deploy restarts it. The
+  maker should keep its own copy and be able to publish again (the id will be new).
+- Kept per deck: the checked file and a hash of its key. No timestamps, ids or addresses of who published.
+  Limits: 200 decks, 64 MB together, 2 MB each, 30 new decks a minute from everyone together (a limit per
+  person would mean keeping IP addresses).
+- Before any release (rule 3): the privacy discussion, where decks are stored, and what to do about
+  deck text that names people or is abusive (anyone can publish, and the list is public).
+- Nothing in the page calls the API yet: the maker (step 3) is its first user.
 
 ### The player landing (prototype branch, `public/play.js`)
 
@@ -83,8 +104,8 @@ real one). When `deck.mjs` changes, bump `DECK_MODULE_VERSION` in `play.js` (bro
 ### Next, in order
 
 1. ~~One board per deck: the game at `/play/<deck>`, a room per deck on the relay.~~ Done (above).
-2. The server keeps public decks (publish, list, fetch), in memory for the prototype. The owner approved
-   this for the prototype; a privacy discussion comes before any release (rule 3).
+2. ~~The server keeps public decks (publish, list, fetch), in memory for the prototype.~~ Done (above). The
+   owner approved this for the prototype; a privacy discussion comes before any release (rule 3).
 3. The maker: home (your decks, public decks), deck view, the press panel with a live reprint, publish and
    "Play this deck".
 4. The maker: cover and instruction card editing.

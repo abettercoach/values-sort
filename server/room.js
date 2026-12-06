@@ -4,8 +4,10 @@
 // Privacy (AGENTS.md hard rule 3): nothing is logged or stored. No messages, ids or IPs.
 //
 // Protocol, JSON over one WebSocket at /room/<deck id>:
-//   client → server  { t: "cards", c, cards: [[i, x, y, rot, hl], ...] }   when cards or ink change
-//                    { t: "move", drag: [i, x, y, scale, rot] | null, cur: [x, y] | null }   ≤ 30/s
+//   client → server  { t: "cards", c, cards: [[id, x, y, rot, hl], ...] }   when cards or ink change
+//                    { t: "move", drag: [id, x, y, scale, rot] | null, cur: [x, y] | null }   ≤ 30/s
+//   A card is named by its value's id in the deck file, so players whose copies of a deck differ
+//   (it was published again while they played) still agree on which card is which.
 //   server → client  { t: "hello", peers: { id: { c, cards, drag, cur } } }   on connect
 //                    { t: "cards", id, c, cards } · { t: "move", id, drag, cur } · { t: "leave", id }
 
@@ -13,7 +15,7 @@ import { randomBytes } from "node:crypto";
 import { WebSocketServer } from "ws";
 
 export const LIMITS = {
-  maxPayload: 32 * 1024, // 300 cards at ~40 bytes each is ~12 KB
+  maxPayload: 32 * 1024, // 300 cards with ids of ~12 characters is ~14 KB (the longest ids, 40, fit about 400 cards)
   maxPeers: 200, // in one room
   maxPeersTotal: 2000, // in all rooms together
   maxCards: 300, // the most values a deck holds (public/deck.mjs); the client also checks against its own deck
@@ -24,7 +26,8 @@ export const LIMITS = {
 
 const isNum = Number.isFinite;
 const COLOR = /^#[0-9a-f]{6}$/i;
-const isIndex = (i) => Number.isInteger(i) && i >= 0 && i < LIMITS.maxCards;
+const ID = /^[A-Za-z0-9_-]{1,40}$/; // a value's id (public/deck.mjs)
+const isId = (id) => typeof id === "string" && ID.test(id);
 
 /** Validates a client message; returns a clean copy or null. */
 export function clean(msg) {
@@ -34,14 +37,14 @@ export function clean(msg) {
     if (!Array.isArray(msg.cards) || msg.cards.length > LIMITS.maxCards) return null;
     const cards = [];
     for (const a of msg.cards) {
-      if (!Array.isArray(a) || !isIndex(a[0]) || !a.slice(1, 4).every(isNum)) return null;
+      if (!Array.isArray(a) || !isId(a[0]) || !a.slice(1, 4).every(isNum)) return null;
       cards.push([a[0], a[1], a[2], a[3], a[4] ? 1 : 0]);
     }
     return { t: "cards", c: msg.c.toLowerCase(), cards };
   }
   if (msg.t === "move") {
     const d = msg.drag, cur = msg.cur;
-    const drag = Array.isArray(d) && isIndex(d[0]) && d.length === 5 && d.slice(1).every(isNum) ? d.slice() : null;
+    const drag = Array.isArray(d) && isId(d[0]) && d.length === 5 && d.slice(1).every(isNum) ? d.slice() : null;
     if (d != null && !drag) return null;
     const c = Array.isArray(cur) && cur.length === 2 && cur.every(isNum) ? cur.slice() : null;
     if (cur != null && !c) return null;

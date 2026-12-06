@@ -711,8 +711,13 @@ function boilWhenSettled() {
 function save() {
   if (COMPARE) { parent.postMessage({ compare: "placed", placed: G2.me.placed }, location.origin); return; }
   G2.me.savedAt = Date.now();
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(G2.me)); } catch {}
+  // Cards are saved by their value's id, not their place in the deck, so a sort survives the deck changing.
+  const id = (i) => G2.deck[i].id, me = G2.me;
+  const st = { by: "id", color: me.color, order: me.order.map(id), placed: Object.fromEntries(Object.entries(me.placed).map(([i, p]) => [id(i), p])), savedAt: me.savedAt };
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(st)); } catch {}
 }
+/** Value id -> its place in the deck you're dealt. */
+function deckIndex() { return (G2.byId ??= new Map(G2.deck.map((c, i) => [c.id, i]))); }
 function send(m) { if (G2.ws?.readyState === WebSocket.OPEN) G2.ws.send(JSON.stringify(m)); }
 const r1 = (v) => Math.round(v * 10) / 10;
 /**
@@ -722,7 +727,7 @@ const r1 = (v) => Math.round(v * 10) / 10;
 function share() {
   if (!G2.ws) return;
   // Bottom to top: others draw your cards in this order, so a card you bring forward is on top for them too.
-  const cards = Object.entries(G2.me.placed).sort((a, b) => (a[1].z || 0) - (b[1].z || 0)).filter(([i]) => G2.drag?.i !== Number(i) || G2.drag.kind !== "move").map(([i, p]) => [Number(i), r1(p.x), r1(p.y), r1(p.rot || 0), p.hl ? 1 : 0]);
+  const cards = Object.entries(G2.me.placed).sort((a, b) => (a[1].z || 0) - (b[1].z || 0)).filter(([i]) => G2.drag?.i !== Number(i) || G2.drag.kind !== "move").map(([i, p]) => [G2.deck[i].id, r1(p.x), r1(p.y), r1(p.rot || 0), p.hl ? 1 : 0]);
   const key = G2.me.color + JSON.stringify(cards);
   if (key !== G2.sentCards) { G2.sentCards = key; send({ t: "cards", c: G2.me.color, cards }); }
   sendMove();
@@ -733,7 +738,7 @@ function sendMove() {
   const wait = G2.moveAt + 34 - Date.now();
   if (wait > 0) { G2.moveTimer = setTimeout(sendMove, wait); return; }
   G2.moveAt = Date.now();
-  const d = G2.drag && G2.drag.kind !== "pan" && G2.drag.moved ? [G2.drag.i, Math.round(G2.drag.x), Math.round(G2.drag.y), Math.round((G2.drag.k || 1) * 1000) / 1000, r1(G2.drag.rot || (G2.me.placed[G2.drag.i]?.rot ?? 0))] : null;
+  const d = G2.drag && G2.drag.kind !== "pan" && G2.drag.moved ? [G2.deck[G2.drag.i].id, Math.round(G2.drag.x), Math.round(G2.drag.y), Math.round((G2.drag.k || 1) * 1000) / 1000, r1(G2.drag.rot || (G2.me.placed[G2.drag.i]?.rot ?? 0))] : null;
   send({ t: "move", drag: d, cur: G2.cursor ? [r1(G2.cursor[0]), r1(G2.cursor[1])] : null });
 }
 function fresh() {
@@ -741,8 +746,25 @@ function fresh() {
   return { color: PALETTE[Math.floor(Math.random() * PALETTE.length)][1], order, placed: {}, savedAt: 0 };
 }
 function adopt(st) {
-  if (!st || !Array.isArray(st.order) || st.order.length !== G2.deck.length) return false;
-  G2.me = { color: st.color || fresh().color, order: st.order.slice(), placed: JSON.parse(JSON.stringify(st.placed || {})), savedAt: st.savedAt || 0 };
+  if (!st || !Array.isArray(st.order)) return false;
+  let order, placed = {};
+  if (st.by === "id") {
+    // Saved by value id. The deck may have changed since: values it no longer has are dropped, and
+    // new ones are shuffled into the cards still on the pile.
+    const at = deckIndex(), seen = new Set();
+    order = st.order.map((id) => at.get(id)).filter((i) => i !== undefined && !seen.has(i) && seen.add(i));
+    for (const [id, p] of Object.entries(st.placed || {})) if (at.has(id) && p && typeof p === "object") placed[at.get(id)] = { ...p };
+    const added = G2.deck.map((_, i) => i).filter((i) => !seen.has(i));
+    if (added.length) {
+      const pile = shuffle([...order.filter((i) => !(i in placed)), ...added]);
+      order = [...order.filter((i) => i in placed), ...pile];
+    }
+  } else {
+    // Saved before cards had ids, by their place in the deck: good only for a deck of the same size.
+    if (st.order.length !== G2.deck.length) return false;
+    order = st.order.slice(); placed = JSON.parse(JSON.stringify(st.placed || {}));
+  }
+  G2.me = { color: st.color || fresh().color, order, placed, savedAt: st.savedAt || 0 };
   return true;
 }
 
@@ -770,7 +792,7 @@ function cardArt(a) {
   ] }] };
 }
 /** A room object (board units) in screen pixels, its swatch resolved to amounts. */
-function toScreen(src) {
+function objToScreen(src) {
   const o = JSON.parse(JSON.stringify(src)), z = S.cam.z;
   o.ink = recipeOf(src); delete o.sw;
   o.x = (o.x - S.cam.x) * z; o.y = (o.y - S.cam.y) * z; o.w *= z; o.h *= z;
@@ -787,7 +809,7 @@ function paperKnocksOut(items) {
 }
 /** Screen-pixel artwork for a run of the room's objects. */
 function screenArt(objs) {
-  const { artwork } = riso.artwork.fromPrototype({ frame: { w: W, h: H, clip: false, noBorder: true }, objects: objs.map(toScreen) },
+  const { artwork } = riso.artwork.fromPrototype({ frame: { w: W, h: H, clip: false, noBorder: true }, objects: objs.map(objToScreen) },
     { inset: PAD * S.cam.z, darkest: darkestDrum(), unitsPerMm: MM * S.cam.z });
   paperKnocksOut(artwork.items);
   return artwork;
@@ -1201,7 +1223,7 @@ async function startPlay() {
   const [deck, scene, file] = await Promise.all([fetch("cards.json").then((r) => r.json()), fetch("scenes.json").then((r) => r.json()), ART ? loadDeckFile() : null]);
   // Drawn as artwork, the cards are the deck file's values: the room only needs each card's frame.
   // If the deck didn't load, the default deck's board still shows the room's cards; any other is empty.
-  G2.deck = file ? AB.values.map((v) => ({ name: v.word, objects: [] })) : ART && DECK_ID !== "default" ? [] : deck.cards;
+  G2.deck = file ? AB.values.map((v) => ({ id: v.id, name: v.word, objects: [] })) : ART && DECK_ID !== "default" ? [] : deck.cards.map((c) => ({ ...c, id: "v" + c.n })); // the default deck's ids
   G2.scene = scene;
   S.swatches = deck.swatches; S.fonts = deck.fonts || [];
   if (deck.press) S.press = deck.press;
@@ -1223,8 +1245,10 @@ async function startPlay() {
 
 // What others send is checked before it's drawn: the server checks it too, but trust neither.
 const okColor = (c) => (typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? c : "#88898a");
-const okCards = (a) => (Array.isArray(a) ? a.filter((x) => Array.isArray(x) && Number.isInteger(x[0]) && x[0] >= 0 && x[0] < G2.deck.length && x.slice(1, 4).every(Number.isFinite)).slice(0, G2.deck.length) : []);
-const okDrag = (d) => (Array.isArray(d) && Number.isInteger(d[0]) && d[0] >= 0 && d[0] < G2.deck.length && d.slice(1, 5).every(Number.isFinite) ? d : null);
+// Others name cards by value id; here they become places in your copy of the deck. A card this copy
+// doesn't have (their deck is newer or older than yours) is left out.
+const okCards = (a) => (Array.isArray(a) ? a.filter((x) => Array.isArray(x) && deckIndex().has(x[0]) && x.slice(1, 4).every(Number.isFinite)).slice(0, G2.deck.length).map((x) => [deckIndex().get(x[0]), ...x.slice(1)]) : []);
+const okDrag = (d) => (Array.isArray(d) && deckIndex().has(d[0]) && d.slice(1, 5).every(Number.isFinite) ? [deckIndex().get(d[0]), ...d.slice(1)] : null);
 const okCur = (c) => (Array.isArray(c) && c.length === 2 && c.every(Number.isFinite) ? c : null);
 
 /**
