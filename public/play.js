@@ -1009,12 +1009,12 @@ function tipAnchor(t) {
  *  zooms with the instruction cards (zoomed in, most of it may be off screen: zoom out to read it).
  *  It's never under the pointer, because it's placed clear of the box around its phrase, and the tip
  *  is only open while the pointer is on the phrase.
- *  Where it opens: the emptiest, best balanced spot on screen. Spots on a grid are scored (lower is better) by:
+ *  Where it opens: the nearest empty spot to its phrase. Spots on a grid are scored (lower is better) by:
  *    overlap: how much it would cover (the instruction cards, the deck, the button; the card it explains
  *             counts four times),
- *    balance: how far everything's centre of weight would sit from the screen's centre with it there,
- *    pull:    a light pull towards the card it explains, so the arrow stays short. */
-const TIP_WEIGHTS = { overlap: 10, balance: 3, pull: 1 };
+ *    pull:    how far it is from its phrase, in card widths, so it opens beside the cards, not across the screen,
+ *    balance: a light tie-break: how far everything's centre of weight would sit from the screen's centre. */
+const TIP_WEIGHTS = { overlap: 10, pull: 2, balance: 1 };
 const TIP_GAP = 14, TIP_TURN = 1.07; // clear of the phrase by this much; a card turned 4° reaches this much wider than its side
 function tipGeom(t) {
   const side = insGeom().s, h = side / 2, m = 16, rot = -4, L = G2.lcam, z = L.z;
@@ -1036,12 +1036,12 @@ function tipGeom(t) {
   const visible = (b) => span(b.x - b.hw, b.x + b.hw, 0, W) * span(b.y - b.hh, b.y + b.hh, 0, H);
   let mass = 0, mx = 0, my = 0;
   for (const b of things) { const a = visible(b); mass += a; mx += a * b.x; my += a * b.y; }
-  const src = insPos(t.c), diag = Math.hypot(W, H), area = side * side;
+  const diag = Math.hypot(W, H), area = side * side;
   const score = (x, y) => {
     let cover = 0;
     for (const b of things) cover += b.w * span(x - h, x + h, b.x - b.hw, b.x + b.hw) * span(y - h, y + h, b.y - b.hh, b.y + b.hh);
     const cx = (mx + area * x) / (mass + area), cy = (my + area * y) / (mass + area);
-    return TIP_WEIGHTS.overlap * (cover / area) + TIP_WEIGHTS.balance * (Math.hypot(cx - W / 2, cy - H / 2) / diag) + TIP_WEIGHTS.pull * (Math.hypot(x - src.x, y - src.y) / diag);
+    return TIP_WEIGHTS.overlap * (cover / area) + TIP_WEIGHTS.balance * (Math.hypot(cx - W / 2, cy - H / 2) / diag) + TIP_WEIGHTS.pull * (Math.hypot(x - pcx, y - pcy) / side);
   };
   const lo = [h + m, h + m], hi = [Math.max(h + m, W - h - m), Math.max(h + m, H - h - m)], step = Math.max(24, side / 4);
   const inX = (v) => Math.min(hi[0], Math.max(lo[0], v)), inY = (v) => Math.min(hi[1], Math.max(lo[1], v));
