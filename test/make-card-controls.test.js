@@ -109,6 +109,7 @@ test("every arrange action on every card: the card still parses", () => {
     "move layers into a group": (c, ps) => { const g = E.layers(c).find((l) => l.o.type === "group"); if (g) E.moveTo(c, ps, g.path, 0); },
     "scale up": (c, ps) => ps.forEach((p) => E.scaleBy(E.at(c, p), 3.7, 0, 0)),
     "scale down": (c, ps) => ps.forEach((p) => E.scaleBy(E.at(c, p), 0.05, 180, 180)),
+    "fit text": (c, ps) => ps.forEach((p) => { const o = E.at(c, p); const from = structuredClone(o); if (o.w) { o.w *= 9; o.h *= 0.2; } E.fitText(o, from); }),
     rename: (c, ps) => ps.forEach((p, i) => E.rename(E.at(c, p), i % 2 ? "" : "a name ".repeat(20))),
   };
   for (const [name, original] of cards) {

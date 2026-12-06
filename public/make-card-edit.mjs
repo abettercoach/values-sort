@@ -306,6 +306,20 @@ export function resize(o, fixed, to, keepRatio = false) {
   Object.assign(o, { x: r2(cx - w / 2), y: r2(cy - h / 2), w: r2(w), h: r2(h) });
 }
 
+/** Option-resize on a text: its type follows the box. `from` is the text before the drag and `o`
+ *  the same text with its new box. The height sets the type size; what the width adds beyond that
+ *  goes into the letters' width (stretch across), and spacing scales with the width. */
+export function fitText(o, from) {
+  if (o?.type !== "text" || !from?.w || !from?.h) return;
+  const r2 = (v) => Math.round(v * 1000) / 1000, kx = o.w / from.w, ky = o.h / from.h;
+  const size0 = from.size ?? 16, size = Math.min(400, Math.max(4, Math.round(size0 * ky * 2) / 2));
+  const sy = from.stretch?.[1] ?? 1, sx = Math.min(4, Math.max(0.1, r2(((from.stretch?.[0] ?? 1) * kx * size0) / size)));
+  o.size = size;
+  if (Math.abs(sx - 1) < 0.005 && sy === 1) delete o.stretch; else o.stretch = [Math.abs(sx - 1) < 0.005 ? 1 : sx, sy];
+  if (from.tracking) o.tracking = Math.round(from.tracking * kx * 100) / 100;
+  if (from.outline?.width) o.outline = { ...from.outline, width: Math.round((from.outline.width * size) / size0 * 100) / 100 };
+}
+
 /** Copies objects, a little down and right, on top of the card. Returns their paths. */
 export function duplicate(card, paths) {
   return paths.map((p) => at(card, p)).filter(Boolean).map((o) => {

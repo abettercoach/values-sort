@@ -137,3 +137,16 @@ test("a triangle's corners move and turn with it", () => {
   assert.deepEqual([tri.x, tri.y], [-11, 5]);
   assert.deepEqual(tri.points, [-11, 5, -1, 5, -6, 15]);
 });
+
+test("option-resize: a text's type follows its box", () => {
+  const from = { type: "text", x: 0, y: 0, w: 100, h: 40, text: "hi", size: 20, tracking: 2, outline: { width: 1 } };
+  const even = { ...structuredClone(from), w: 200, h: 80 };
+  E.fitText(even, from);
+  assert.deepEqual([even.size, even.stretch, even.tracking, even.outline.width], [40, undefined, 4, 2]);
+  const wide = { ...structuredClone(from), w: 300, h: 40 };
+  E.fitText(wide, from);
+  assert.deepEqual([wide.size, wide.stretch, wide.tracking], [20, [3, 1], 6], "wider only: the letters widen");
+  const huge = { ...structuredClone(from), w: 100, h: 4000 };
+  E.fitText(huge, from);
+  assert.equal(huge.size, 400, "no bigger than a card allows");
+});

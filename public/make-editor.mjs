@@ -419,7 +419,7 @@ function move(e) {
   }
   if (drag.kind === "rotate") { rotateTo(drag, p, e.shiftKey); return; }
   if (drag.kind === "scale") { scaleTo(drag, p); return; }
-  if (drag.kind === "resize") resizeTo(drag, p, e.shiftKey);
+  if (drag.kind === "resize") resizeTo(drag, p, e.shiftKey, e.altKey);
 }
 function up() {
   const d = drag;
@@ -488,18 +488,23 @@ function snap(b, dx, dy, t) {
 function startResize(h) {
   const path = st.sel[0];
   if (h[0] === "p") return { kind: "resize", path, end: +h[1] };
-  const cs = corners(path).map((c) => unit({ x: c[0], y: c[1] }));
-  return { kind: "resize", path, fixed: cs[(+h[1] + 2) % 4] };
+  // From the box the handles are on (a text's text box, not its letters).
+  const cs = pressCorners(path).map((c) => unit({ x: c[0], y: c[1] }));
+  return { kind: "resize", path, fixed: cs[(+h[1] + 2) % 4], from: structuredClone(E.at(st.cur, path)) };
 }
-function resizeTo(d, p, keepRatio) {
+/** Resizing one object; shift keeps its shape; option on a text scales its type with the box. */
+function resizeTo(d, p, keepRatio, fit) {
   const u = unit(p);
   u.x = r2(u.x); u.y = r2(u.y);
   edit(() => {
     const o = E.at(st.cur, d.path);
     if (!o) return;
-    if (d.end != null) { o.points[d.end * 2] = u.x; o.points[d.end * 2 + 1] = u.y; }
-    else E.resize(o, d.fixed, u, keepRatio);
+    if (d.end != null) { o.points[d.end * 2] = u.x; o.points[d.end * 2 + 1] = u.y; return; }
+    E.resize(o, d.fixed, u, keepRatio);
+    for (const k of ["size", "stretch", "tracking", "outline"]) { if (d.from[k] === undefined) delete o[k]; else o[k] = structuredClone(d.from[k]); }
+    if (fit) E.fitText(o, d.from);
   }, true);
+  if (fit && d.from.type === "text") angleNote = { x: p.x, y: p.y, text: `${E.at(st.cur, d.path)?.size ?? ""} pt` };
 }
 /** Scaling a group or several objects, from the corner opposite the handle, keeping their shape. */
 function startScale(i) {

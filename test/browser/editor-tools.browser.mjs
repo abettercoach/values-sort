@@ -2,7 +2,7 @@
 // option, and the layers list (drag to reorder, rename).
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { start, newPage, openDefaultDeck, editValue, savedDeck, cardPoint, saved } from "./helpers.mjs";
+import { start, newPage, openDefaultDeck, editValue, savedDeck, cardPoint, saved, notice } from "./helpers.mjs";
 
 let app;
 before(async () => { app = await start(); });
@@ -229,5 +229,46 @@ test("a click anywhere inside a word's letters picks it, between letters too", a
     const picked = (await page.$("#e-panel textarea")) ? await page.inputValue("#e-panel textarea") : null;
     assert.equal(picked, "ambition", `a click at x ${Math.round(lx)}`);
   }
+  assert.deepEqual(page.errors, []);
+});
+
+test("option-drag a text's corner: the type follows the box", async () => {
+  const page = await newPage(app.browser);
+  await open(page);
+  await clickCard(page, 250, 190);
+  const a0 = (await itemsOf(page)).find((o) => o.text === "ability");
+  const handles = await page.$$("#e-over .handle");
+  // The bottom-left corner, halfway up: half the height (its right side runs off the view).
+  const bl = await handles[3].boundingBox(), tl = await handles[0].boundingBox();
+  const from = { x: bl.x + bl.width / 2, y: bl.y + bl.height / 2 };
+  const to = { x: from.x, y: from.y + (tl.y - from.y) * 0.5 };
+  await page.keyboard.down("Alt");
+  await page.mouse.move(from.x, from.y); await page.mouse.down();
+  for (let i = 1; i <= 8; i++) await page.mouse.move(from.x + ((to.x - from.x) * i) / 8, from.y + ((to.y - from.y) * i) / 8);
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await saved(page);
+  const a1 = (await itemsOf(page)).find((o) => o.text === "ability");
+  const k = a1.size / a0.size;
+  assert.ok(k > 0.4 && k < 0.6, `the type about halved (${k})`);
+  assert.ok(Math.abs(a1.h / a0.h - k) < 0.1, "with its box");
+  assert.equal(await notice(page), null);
+  assert.deepEqual(page.errors, []);
+});
+
+test("a plain drag of a text's corner keeps its type size", async () => {
+  const page = await newPage(app.browser);
+  await open(page);
+  await clickCard(page, 250, 190);
+  const a0 = (await itemsOf(page)).find((o) => o.text === "ability");
+  const bl = await (await page.$$("#e-over .handle"))[3].boundingBox(); // its right side runs off the view
+  const from = { x: bl.x + bl.width / 2, y: bl.y + bl.height / 2 };
+  await page.mouse.move(from.x, from.y); await page.mouse.down();
+  for (let i = 1; i <= 4; i++) await page.mouse.move(from.x - 10 * i, from.y + 6 * i);
+  await page.mouse.up();
+  await saved(page);
+  const a1 = (await itemsOf(page)).find((o) => o.text === "ability");
+  assert.equal(a1.size, a0.size);
+  assert.ok(a1.w > a0.w + 20, "the box grew");
   assert.deepEqual(page.errors, []);
 });
