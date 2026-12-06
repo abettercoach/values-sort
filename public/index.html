@@ -886,8 +886,13 @@ function buildPress() {
     sheet: [2 * ORIGIN / MM, 2 * ORIGIN / MM],
     // Phones (touch-first screens) print at "normal", capped at 2× density, to spare battery and older
     // GPUs; laptops keep the deck's quality (owner's call, Dec 2026).
-    display: { quality: PHONE && c.quality === "full" ? "normal" : c.quality, ppi: 96 },
+    // mastersPreview: tints keep their dots fixed to the canvas while cards move and scale; type and
+    // solid edges are cut on the paper (see below).
+    display: { quality: PHONE && c.quality === "full" ? "normal" : c.quality, ppi: 96, ...(mastersPreview && { screenAnchor: "canvas" }) },
   });
+  // Masters on the paper (riso.strands 0.2.0-beta.4, a preview): only once riso.artwork draws, since
+  // this renderer draws straight into the drums' framebuffers in the old mapping.
+  press._masters = mastersPreview && !!artDraw;
   // The ink colors now, so "dark" finds the darkest drum on the first frame.
   applyCamera(); press.updateColors();
   resetAtlas();
@@ -929,6 +934,8 @@ let items = [], nInst = 0, cur = null, pinNow = false;
 let pinScreen = false;
 // artDraw: set by the game to draw the board through riso.artwork instead of this renderer.
 let artDraw = null;
+// mastersPreview: set by the game to print with the press's masters-on-the-paper preview (buildPress).
+let mastersPreview = false;
 // A touch-first screen: the game's press prints at "normal" there (see buildPress).
 const PHONE = matchMedia("(pointer: coarse)").matches && !matchMedia("(any-pointer: fine)").matches;
 const NO_CLIP = [-1e9, -1e9, 1e9, 1e9];

@@ -676,6 +676,9 @@ function adopt(st) {
 // from the room's objects into screen-pixel artwork, one placement per run between cards. Every
 // placement is pinned, so the print's screen and texture stay still on the screen.
 const ART = new URLSearchParams(location.search).get("art") === "1";
+// The press's masters-on-the-paper preview (riso.strands 0.2.0-beta.4); ?masters=0 prints the old single pass.
+const MASTERS = ART && new URLSearchParams(location.search).get("masters") !== "0";
+if (MASTERS) mastersPreview = true;
 const AB = { art: null, cards: null, ready: false, owner: new WeakMap(), placed: new Map(), src: new Map(), at: new Map(), order: [] };
 const ARTWORK = { schema: "riso-artwork", version: 1, units: "px" };
 
@@ -711,13 +714,13 @@ function screenArt(objs) {
   return artwork;
 }
 /** Places (or moves, or replaces) the placement under key; returns it. */
-function placeArt(key, artwork, at, srcKey) {
+function placeArt(key, artwork, at, srcKey, pinned = true) {
   let pl = AB.placed.get(key);
   if (pl && srcKey !== undefined && AB.src.get(key) !== srcKey) { pl.set(riso.artwork.parse(artwork).artwork); AB.src.set(key, srcKey); }
   // Moved only when it moved: the library skips unchanged moves, but this skips the call.
   const atKey = `${at.x},${at.y},${at.scale ?? 1},${at.rotate ?? 0}`;
   if (pl) { if (AB.at.get(key) !== atKey) { pl.move(at); AB.at.set(key, atKey); } return pl; }
-  pl = AB.art.place(artwork, { ...at, pinned: true });
+  pl = AB.art.place(artwork, { ...at, pinned });
   AB.placed.set(key, pl); AB.src.set(key, srcKey); AB.at.set(key, atKey);
   return pl;
 }
@@ -739,10 +742,17 @@ function drawArt() {
     if (!c) { run.push(o); continue; }
     if (seen.has(c) || !c.box) continue;
     seen.add(c); flush();
-    const b = c.box, s = (b.s / CARD) * z, key = "card:" + c.key + ":" + c.i;
-    used.add(key);
+    // The pile's card is part of the screen: pinned, in screen pixels, scaled with the camera here.
+    // Every other card is on the paper: placed once in the press's units (mm) where it is on the
+    // board, and the press's view pans and zooms it, so its edges aren't cut again as the camera moves.
     // The artwork turns about its root frame's center, at (CARD / 2, CARD / 2) in card units.
-    order.push(placeArt(key, AB.cards[c.i], { x: (b.cx - S.cam.x) * z - (CARD / 2) * s, y: (b.cy - S.cam.y) * z - (CARD / 2) * s, scale: s, rotate: b.rot || 0 }));
+    const b = c.box, onPaper = MASTERS && (c !== G2.pileCard || c === G2.drag?.c), k = b.s / CARD;
+    const key = "card:" + c.key + ":" + c.i + (onPaper ? ":paper" : "");
+    used.add(key);
+    const at = onPaper
+      ? { x: (b.cx - b.s / 2 + ORIGIN) / MM, y: (b.cy - b.s / 2 + ORIGIN) / MM, scale: k, rotate: b.rot || 0 } // artwork px are 96 per inch: MM of them per mm
+      : { x: (b.cx - S.cam.x) * z - (CARD / 2) * k * z, y: (b.cy - S.cam.y) * z - (CARD / 2) * k * z, scale: k * z, rotate: b.rot || 0 };
+    order.push(placeArt(key, AB.cards[c.i], at, undefined, !onPaper));
   }
   flush();
   for (const [k, pl] of AB.placed) if (!used.has(k)) { pl.remove(); AB.placed.delete(k); AB.src.delete(k); AB.at.delete(k); }
@@ -766,6 +776,7 @@ async function startArt() {
   await document.fonts.ready;
   AB.ready = true;
   artDraw = drawArt;
+  if (MASTERS) press._masters = true;
   invalidate();
 }
 
