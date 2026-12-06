@@ -754,6 +754,25 @@ function screenArt(objs) {
   paperKnocksOut(artwork.items);
   return artwork;
 }
+/** A card's artwork with every ink amount times f (paper stays paper), cached per step. */
+const FADED = new Map();
+function fadedCard(i, f) {
+  const k = i + ":" + f;
+  let a = FADED.get(k);
+  if (a) return a;
+  const scale = (inks) => Object.fromEntries(Object.entries(inks).map(([d, v]) => [d, typeof v === "number" ? v * f : { ...v, from: (v.from ?? 1) * f, to: (v.to ?? 1) * f }]));
+  const walk = (o) => {
+    if (Array.isArray(o)) return o.map(walk);
+    if (!o || typeof o !== "object") return o;
+    const out = {};
+    for (const [key, v] of Object.entries(o)) out[key] = key === "inks" && v && typeof v === "object" ? scale(v) : walk(v);
+    return out;
+  };
+  a = riso.artwork.parse(walk(JSON.parse(JSON.stringify(AB.cards[i])))).artwork;
+  if (FADED.size > 600) FADED.clear();
+  FADED.set(k, a);
+  return a;
+}
 /** Places (or moves, or replaces) the placement under key; returns it. */
 function placeArt(key, artwork, at, srcKey) {
   let pl = AB.placed.get(key);
@@ -783,13 +802,14 @@ function drawArt() {
     const c = AB.owner.get(o);
     if (!c) { run.push(o); continue; }
     if (seen.has(c) || !c.box) continue;
-    // Under the full black the board's cards (yours and others') aren't drawn: they'd show through it.
-    if (G2.intro >= 0.999 && c.key !== "pile" && c.key !== "drag") { seen.add(c); continue; }
     seen.add(c); flush();
     const b = c.box, s = (b.s / CARD) * z, key = "card:" + c.key + ":" + c.i;
     used.add(key);
     // The artwork turns about its root frame's center, at (CARD / 2, CARD / 2) in card units.
-    order.push(placeArt(key, AB.cards[c.i], { x: (b.cx - S.cam.x) * z - (CARD / 2) * s, y: (b.cy - S.cam.y) * z - (CARD / 2) * s, scale: s, rotate: b.rot || 0 }));
+    // The board's cards fade with the black (the card in hand and the deck's top card don't): none at
+    // full black, so nothing shows through it, full ink as it's gone, so nothing snaps in.
+    const f = G2.drag?.c === c || c.key === "pile" ? 1 : Math.round((1 - ease(G2.intro)) * 40) / 40;
+    order.push(placeArt(key, f >= 1 ? AB.cards[c.i] : fadedCard(c.i, f), { x: (b.cx - S.cam.x) * z - (CARD / 2) * s, y: (b.cy - S.cam.y) * z - (CARD / 2) * s, scale: s, rotate: b.rot || 0 }, `${c.i}:${f}`));
   }
   flush();
   if (!landing) placeLanding(order, used);
