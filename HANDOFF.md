@@ -121,8 +121,18 @@ key that updates it at the same link; every published deck is listed.
    alone at `/play/default?try=<local id>` (play.js reads it from the maker's storage; no room). Not yet:
    the card editor (double-click a card or "edit card" says it comes next), editing instruction cards,
    the standard instruction cards.
-4. The maker: cover and instruction card editing.
-5. The card editor.
+   **Paused here (6 Dec 2026)** for engine questions. Checked headless only: no phone, Safari or touch
+   yet. Rough edges: while dragging, the floating card can cover the drop bar; on a deck tried alone the
+   board's "You have company" landing text still shows; a renamed designed card keeps its own type
+   (only plain cards follow their word).
+4. The maker: cover and instruction card editing, and the two standard instruction cards (#2 and the
+   last; their text is the owner's to write, and they link to the maker).
+5. The card editor: a full editor (the owner's decision), the Riso Room editor (`reference/riso-room.html`)
+   cut down to one card. Storyboard first, and an engine check. Proposed way in (not yet approved): double-click
+   a card or "edit card" in the strip; the card grows out of the grid to the middle, the grid and band
+   fade, the editor's toolbars come in around it; "‹ values" or Escape shrinks it back into its place,
+   reprinted. The owner's earlier idea, which they weren't sure of: value cards on neutral paper with black toolbars,
+   instruction cards the other way round.
 
 Open: do returning visitors mid-sort open on the landing or on their board; on touch, does the first touch
 on the peeking deck raise it.
