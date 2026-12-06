@@ -121,7 +121,6 @@ export const CONTROLS = [
   choice("mode", "print", "inks", [["cover", "cover"], ["add", "add"], ["invert", "invert"]], isInked, (o) => o.mode ?? "cover", (o, v) => setOr(o, "mode", v, "cover")),
   toggle("knockout", "print", "knock out what's under it", isInked, (o) => !!o.knockout, (o, v) => setOr(o, "knockout", v || null)),
   slider("overlap", "print", "overlap", -8, 8, 0.05, isInked, (o) => o.overlap ?? 0, (o, v) => setOr(o, "overlap", v, 0)),
-  slider("rotate", "print", "turn", -180, 180, 0.1, (o) => o.type !== "line" && o.type !== "frame", (o) => o.rotate ?? 0, (o, v) => setOr(o, "rotate", v, 0)),
 
   // the card itself (its root frame)
   slider("border", "card", "edge line", 0, 8, 0.25, (o) => o.type === "frame", (o) => o.border?.width ?? 0, (o, v, ctx) => {

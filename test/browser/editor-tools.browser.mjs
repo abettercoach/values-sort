@@ -123,3 +123,59 @@ test("layers: drag one to move it, double-click a name to rename it", async () =
   assert.equal((await itemsOf(page)).at(-1).name, undefined);
   assert.deepEqual(page.errors, []);
 });
+
+test("words are easy to pick: small ones, spaced ones, ones over a background", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  // Where each word's line prints, in card units, measured by the press as the editor does.
+  const words = await page.evaluate(async () => {
+    const m = await import("/make-print.mjs");
+    const deck = JSON.parse(localStorage["values-sort-maker-1"]).decks.at(-1).deck;
+    const sk = await new Promise((ok) => new p5((s) => { s.setup = () => { s.createCanvas(100, 100, s.WEBGL); ok(s); }; }));
+    const art = riso.artwork(m.newPress(sk, deck.press, 100, 100));
+    const out = [];
+    deck.values.forEach((v, n) => v.card.items[0].items.forEach((o) => {
+      if (o.type !== "text") return;
+      const l = art.layoutText(o)?.[0];
+      if (!l) return;
+      const size = (o.size ?? 16) * (o.stretch?.[1] ?? 1);
+      const lx = o.x + l.x + l.width / 2, ly = o.y + l.y - size * 0.27, cx = o.x + o.w / 2, cy = o.y + o.h / 2, a = ((o.rotate ?? 0) * Math.PI) / 180;
+      out.push({ n, text: o.text, top: size * 0.75 - size * 0.27, x: cx + (lx - cx) * Math.cos(a) - (ly - cy) * Math.sin(a), y: cy + (lx - cx) * Math.sin(a) + (ly - cy) * Math.cos(a), width: l.width });
+    }));
+    return out;
+  });
+  const tried = ["adventure", "ambition", "achievement", "being the best", "belonging"];
+  let at = -1;
+  for (const w of words.filter((w) => tried.includes(w.text))) {
+    if (w.n !== at) {
+      if (at >= 0) { await page.click("#e-back"); await page.waitForSelector("#editor", { state: "hidden" }); }
+      await editValue(page, w.n); at = w.n;
+    }
+    for (const dx of [0, w.width * 0.31, -w.width * 0.37]) { // the middle, and two points along the line (between letters, often)
+      await clickCard(page, -40, 180); // bare paper: nothing picked
+      await clickCard(page, w.x + dx, w.y);
+      const picked = await page.$("#e-panel textarea") ? await page.inputValue("#e-panel textarea") : null;
+      assert.equal(picked, w.text, `a click on “${w.text}” at ${Math.round(dx)} from its middle`);
+    }
+    // Just above the word's letters (a near miss, 4 px on screen): still the word.
+    const [, , k] = (await page.getAttribute("#e-sheet", "data-view")).split(" ").map(Number);
+    await clickCard(page, -40, 180);
+    await clickCard(page, w.x, w.y - w.top - 4 / k);
+    assert.equal(await page.$("#e-panel textarea") ? await page.inputValue("#e-panel textarea") : null, w.text, `a click just above “${w.text}”`);
+  }
+  assert.deepEqual(page.errors, []);
+});
+
+test("a word in a group: a click picks the group, ⌘-click the word", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  await editValue(page, 0); // accountability: both its words are in a group
+  await clickCard(page, 180, 200);
+  assert.equal(await page.$("#e-panel textarea"), null, "the group");
+  await clickCard(page, -40, 180);
+  await page.keyboard.down("Meta");
+  await clickCard(page, 180, 200);
+  await page.keyboard.up("Meta");
+  assert.equal(await page.inputValue("#e-panel textarea"), "ACCOUNTABILITY");
+  assert.deepEqual(page.errors, []);
+});

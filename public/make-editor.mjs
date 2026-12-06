@@ -232,7 +232,38 @@ function pick(path) {
   if (st.scope && path.length > st.scope.length && key(path.slice(0, st.scope.length)) === key(st.scope)) return path.slice(0, st.scope.length + 1);
   return path.slice(0, 2);
 }
-const hitAt = (x, y) => (st.placed ? st.art.hit(st.placed, x, y) : null);
+/** What's under a point on the sheet: the press's own answer, except that text is easy to pick.
+ *  Words are thin and small, so a click on or near a word's printed lines (between its letters, a
+ *  few pixels off) picks it, unless something drawn above it is under the pointer. */
+function hitAt(x, y) {
+  if (!st.placed) return null;
+  const r = st.art.hit(st.placed, x, y), t = textAt(x, y);
+  if (!t) return r;
+  if (!r) return { path: t };
+  return above(t, r.path) || covers(E.at(st.cur, r.path)) ? { path: t } : r;
+}
+/** Whether path a prints above path b (later in drawing order). */
+const above = (a, b) => { for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] > b[i]; return a.length > b.length; };
+/** A background: covers most of the card, so text in front of it or behind it is what's meant. */
+const covers = (o) => { const b = o && E.boxOf(o); return !!b && b.w * b.h > 0.6 * CARD * CARD; };
+/** The topmost text whose printed lines are at (or within a few pixels of) a point, or null. */
+function textAt(px, py) {
+  const u = unit({ x: px, y: py }), pad = 7 / st.k;
+  let best = null;
+  for (const { path, o } of E.layers(st.cur)) {
+    if (o.type !== "text" || (best && !above(path, best))) continue;
+    if (path.some((_, i) => i > 0 && st.hidden.has(E.at(st.cur, path.slice(0, i + 1))))) continue;
+    let lines;
+    try { lines = st.art.layoutText(o); } catch { continue; }
+    // The point in the text box's own axes (it turns about its middle).
+    const a = (-(o.rotate ?? 0) * Math.PI) / 180, cx = o.x + o.w / 2, cy = o.y + o.h / 2;
+    const lx = cx + (u.x - cx) * Math.cos(a) - (u.y - cy) * Math.sin(a) - o.x;
+    const ly = cy + (u.x - cx) * Math.sin(a) + (u.y - cy) * Math.cos(a) - o.y;
+    const size = (o.size ?? 16) * (o.stretch?.[1] ?? 1);
+    if (lines.some((l) => l.text.trim() && lx >= l.x - pad && lx <= l.x + l.width + pad && ly >= l.y - size * 0.75 - pad && ly <= l.y + size * 0.22 + pad)) best = path;
+  }
+  return best;
+}
 const inSel = (path) => path && st.sel.some((p) => key(path.slice(0, p.length)) === key(p));
 /** The objects a marquee or a click can pick: the list you're in. */
 const pickable = () => { const base = st.scope ?? [0]; return (E.at(st.cur, base)?.items ?? []).map((o, i) => [...base, i]).filter((p) => !st.hidden.has(E.at(st.cur, p))); };
@@ -308,7 +339,9 @@ function down(e) {
   const h = e.target.dataset?.h;
   if (h === "rotate") { drag = startRotate(p); return; }
   if (h) { drag = startResize(h); return; }
-  const r = hitAt(p.x, p.y), path = pick(r?.path);
+  const r = hitAt(p.x, p.y), deep = (e.metaKey || e.ctrlKey) && r?.path?.length > 1; // ⌘-click: straight to what's inside groups
+  if (deep) st.scope = r.path.length > 2 ? r.path.slice(0, -1) : null;
+  const path = deep ? r.path : pick(r?.path);
   if (!path) { drag = { kind: "marquee", x0: p.x, y0: p.y, x: p.x, y: p.y, add: e.shiftKey }; return; }
   if (e.shiftKey) { select([path], true); drag = null; return; }
   if (!inSel(r.path)) select([path]);
@@ -575,7 +608,7 @@ function styleTab() {
   const paths = st.sel.length ? st.sel : [[0]], objs = paths.map((p) => E.at(st.cur, p)).filter(Boolean);
   const cx = ctxNow(), shown = C.controlsFor(objs, cx), out = [];
   if (!st.sel.length) out.push(el("p", "hint", "Pick something on the card, or draw with the tools on the left. Double-click a group to go inside it."));
-  else if (objs.every((o) => o.type === "group")) out.push(el("p", "hint", "A group: double-click it to change what's in it."));
+  else if (objs.every((o) => o.type === "group")) out.push(el("p", "hint", "A group: double-click it, or ⌘-click what's in it, to change what's in it."));
   for (const name of C.SECTIONS) {
     const here = shown.filter((c) => c.section === name);
     if (here.length) out.push(section(TITLES[name], here.map((c) => control(c, paths))));
