@@ -40,6 +40,7 @@ const G2 = {
   hud: [], // landing page, pile, help button and end card, rebuilt as the view changes
   ins: null, // the instruction pile on the landing: [{ j, x, y, rot, home }] in board units, bottom to top
   insW: 0, insHome: [0, 0], // its cards' size and its home, in board units
+  lit: new Set(), // card instances put down during the landing: at full ink while the black is still thinning
   turns: new Map(), // value index -> { from, at }: cards easing into their turn after being put down
   deckUp: 0, deckUpTo: 0, // how far the deck has risen out of the corner on the landing (0 peeking, 1 up)
   intro: 1, introTo: 1, introOnce: true,
@@ -336,7 +337,7 @@ function turning(i, pl) {
 function turnSoon() { requestAnimationFrame(() => { assemble(); if (G2.turns.size) turnSoon(); }); }
 const topZ = () => Math.max(0, ...Object.values(G2.me.placed).map((p) => p.z || 0)) + 1;
 
-function showIntro(on) { G2.introTo = on ? 1 : 0; animate(); }
+function showIntro(on) { G2.introTo = on ? 1 : 0; if (on) G2.lit.clear(); animate(); }
 
 // ---- pinch-zoom on touchscreens (#26) ------------------------------------------------------------
 
@@ -473,7 +474,8 @@ ov.addEventListener("pointerup", (e) => {
     const s = CARD, cx = d.x + CARD * d.k / 2, cy = d.y + CARD * d.k / 2;
     G2.me.placed[d.i] = { x: Math.round(cx - s / 2), y: Math.round(cy - s / 2), rot: Math.round((Math.random() * 8 - 4) * 10) / 10, z: topZ() };
     G2.turns.set(d.i, { from: d.rot || 0, at: performance.now() }); turnSoon();
-    G2.inst.set("me:" + d.i, d.c);
+    d.c.key = "me:" + d.i; G2.inst.set(d.c.key, d.c); // now one of your cards on the board
+    if (G2.intro > 0) G2.lit.add(d.c); // put down during the landing: it was never under the black
     save();
   } else if (d.kind === "move" && d.moved) {
     const pl = G2.me.placed[d.i]; pl.x = Math.round(d.x); pl.y = Math.round(d.y);
@@ -754,6 +756,17 @@ function screenArt(objs) {
   paperKnocksOut(artwork.items);
   return artwork;
 }
+/** How much ink a card prints at, 0–1, from what it's doing: in your hand or on the deck it's above the
+ *  black, and so is a card put down during this landing; every other card on the board fades with the
+ *  black (none under the full black, so nothing shows through; full ink once it's gone). */
+function cardInk(c) {
+  if (c === G2.drag?.c || c === G2.pileCard || G2.lit.has(c)) return 1;
+  return Math.round((1 - ease(G2.intro)) * 40) / 40;
+}
+/** A stable id per card instance, for its placement (instances are relabelled when a card lands). */
+const CARD_IDS = new WeakMap();
+let nextCardId = 1;
+function cardId(c) { let id = CARD_IDS.get(c); if (!id) CARD_IDS.set(c, (id = nextCardId++)); return id; }
 /** A card's artwork with every ink amount times f (paper stays paper), cached per step. */
 const FADED = new Map();
 function fadedCard(i, f) {
@@ -803,12 +816,10 @@ function drawArt() {
     if (!c) { run.push(o); continue; }
     if (seen.has(c) || !c.box) continue;
     seen.add(c); flush();
-    const b = c.box, s = (b.s / CARD) * z, key = "card:" + c.key + ":" + c.i;
+    const b = c.box, s = (b.s / CARD) * z, key = "card:" + cardId(c) + ":" + c.i;
     used.add(key);
     // The artwork turns about its root frame's center, at (CARD / 2, CARD / 2) in card units.
-    // The board's cards fade with the black (the card in hand and the deck's top card don't): none at
-    // full black, so nothing shows through it, full ink as it's gone, so nothing snaps in.
-    const f = G2.drag?.c === c || c.key === "pile" ? 1 : Math.round((1 - ease(G2.intro)) * 40) / 40;
+    const f = cardInk(c);
     order.push(placeArt(key, f >= 1 ? AB.cards[c.i] : fadedCard(c.i, f), { x: (b.cx - S.cam.x) * z - (CARD / 2) * s, y: (b.cy - S.cam.y) * z - (CARD / 2) * s, scale: s, rotate: b.rot || 0 }, `${c.i}:${f}`));
   }
   flush();
