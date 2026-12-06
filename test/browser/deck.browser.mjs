@@ -97,5 +97,8 @@ test("the card tab: a value's hidden switch, with its word and meaning", async (
   await page.uncheck("#e-panel label.etoggle:has-text('hidden in play') input");
   await saved(page);
   assert.equal((await savedDeck(page)).values[2].hidden, false);
+  await page.click('#e-tabs button[data-tab="layers"]');
+  await page.click("#e-panel .elayer .lname >> nth=0");
+  assert.equal(await page.textContent('#e-tabs button[data-tab="style"]'), "style", "with something picked, the tab is its style");
   assert.deepEqual(page.errors, []);
 });

@@ -234,7 +234,12 @@ function select(paths, add = false) {
   } else st.sel = paths;
   if (st.tab === "layers" && $("e-panel").querySelector(".elayers")) markLayers(); // in place, so a double-click on a row still lands
   else renderPanel();
+  nameFirstTab();
   overlay();
+}
+/** The first tab: the card's own settings with nothing picked, the style of what's picked otherwise. */
+function nameFirstTab() {
+  document.querySelector('#e-tabs button[data-tab="style"]').textContent = st.sel.length ? "style" : "card";
 }
 /** The layers list shows what's selected, without being drawn again. */
 function markLayers() {
@@ -659,6 +664,7 @@ function renderPanel() {
   const box = $("e-panel");
   if (box.contains(document.activeElement) && document.activeElement.matches("textarea, input[type=number], input.eheading, input.eword") && st.pending != null) return; // mid-typing: leave the fields be
   box.replaceChildren(...(isIns() ? insPanel() : st.tab === "layers" ? layersTab() : styleTab()));
+  nameFirstTab();
   renderTop();
 }
 
