@@ -676,7 +676,7 @@ function adopt(st) {
 // from the room's objects into screen-pixel artwork, one placement per run between cards. Every
 // placement is pinned, so the print's screen and texture stay still on the screen.
 const ART = new URLSearchParams(location.search).get("art") === "1";
-const AB = { art: null, cards: null, ready: false, owner: new WeakMap(), placed: new Map(), src: new Map() };
+const AB = { art: null, cards: null, ready: false, owner: new WeakMap(), placed: new Map(), src: new Map(), at: new Map(), order: [] };
 const ARTWORK = { schema: "riso-artwork", version: 1, units: "px" };
 
 /** A card's artwork on its stock: paper a little wider than the printed edge, turned with it. */
@@ -714,14 +714,16 @@ function screenArt(objs) {
 function placeArt(key, artwork, at, srcKey) {
   let pl = AB.placed.get(key);
   if (pl && srcKey !== undefined && AB.src.get(key) !== srcKey) { pl.set(riso.artwork.parse(artwork).artwork); AB.src.set(key, srcKey); }
-  if (pl) { pl.move(at); return pl; }
+  // Moved only when it moved: the library skips unchanged moves, but this skips the call.
+  const atKey = `${at.x},${at.y},${at.scale ?? 1},${at.rotate ?? 0}`;
+  if (pl) { if (AB.at.get(key) !== atKey) { pl.move(at); AB.at.set(key, atKey); } return pl; }
   pl = AB.art.place(artwork, { ...at, pinned: true });
-  AB.placed.set(key, pl); AB.src.set(key, srcKey);
+  AB.placed.set(key, pl); AB.src.set(key, srcKey); AB.at.set(key, atKey);
   return pl;
 }
 function drawArt() {
   if (!AB.ready) return;
-  if (AB.art?.press !== press) { AB.art?.remove(); AB.art = riso.artwork(press, { defaultFont: UI_FONT }); AB.placed.clear(); AB.src.clear(); }
+  if (AB.art?.press !== press) { AB.art?.remove(); AB.art = riso.artwork(press, { defaultFont: UI_FONT }); AB.placed.clear(); AB.src.clear(); AB.at.clear(); AB.order = []; }
   const z = S.cam.z, order = [], used = new Set(), seen = new Set();
   // Bare paper first, pinned too, so the paper's texture stays still between the cards.
   used.add("paper");
@@ -743,8 +745,9 @@ function drawArt() {
     order.push(placeArt(key, AB.cards[c.i], { x: (b.cx - S.cam.x) * z - (CARD / 2) * s, y: (b.cy - S.cam.y) * z - (CARD / 2) * s, scale: s, rotate: b.rot || 0 }));
   }
   flush();
-  for (const [k, pl] of AB.placed) if (!used.has(k)) { pl.remove(); AB.placed.delete(k); AB.src.delete(k); }
-  AB.art.order(order);
+  for (const [k, pl] of AB.placed) if (!used.has(k)) { pl.remove(); AB.placed.delete(k); AB.src.delete(k); AB.at.delete(k); }
+  // Reordered only when the order changed.
+  if (order.length !== AB.order.length || order.some((pl, i) => pl !== AB.order[i])) { AB.art.order(order); AB.order = order; }
   AB.art.draw();
   // Type still being drawn into the atlas: keep drawing until it's all there.
   if (AB.art.stats.pending) { dirty = true; requestRender(); }
