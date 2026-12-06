@@ -616,14 +616,13 @@ function boilLevel(fromDeck) {
   return v in BOIL ? v : "off";
 }
 {
-  // Fields that boil are read in board coordinates, still ones are baked in screen space. As in
-  // the room, the static fields boil "by nothing at all", so the press reads them all the same way.
-  const tiny = 1e-6;
+  // The deck's boil level, set on the press whenever the view changes. Edges, tooth and the paper's
+  // texture stay still (no tiny boil to make them boil "by nothing": it cost about 3x the print time).
   const base = applyCamera;
   applyCamera = function () {
     base();
     if (PRESET !== "play" || !S.press.boil || !BOIL[G2.boil]) return;
-    press.boil = { ...BOIL[G2.boil](press), edges: tiny, tooth: tiny, paperTexture: tiny };
+    press.boil = BOIL[G2.boil](press);
   };
 }
 
