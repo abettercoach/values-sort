@@ -313,20 +313,39 @@ $("s-remove").onclick = async () => {
 };
 $("s-close").onclick = closeStrip;
 $("s-design").onclick = () => ed.sel && editCard(ed.sel);
+$("s-duplicate").onclick = duplicateValue;
 
 let reprintTimer = 0;
 const reprintSoon = () => { clearTimeout(reprintTimer); reprintTimer = setTimeout(printAll, 250); };
 
-/** Adds a value with a plain card of its word. Returns its id. */
-function addValue() {
-  if (ed.deck.values.length >= LIMITS.values) return null;
+/** An id no value in the deck has yet. */
+function newId() {
   const ids = new Set(ed.deck.values.map((v) => v.id));
   let n = ed.deck.values.length + 1, id;
   do id = "v" + String(n++).padStart(3, "0"); while (ids.has(id));
+  return id;
+}
+/** Adds a value with a plain card of its word. Returns its id. */
+function addValue() {
+  if (ed.deck.values.length >= LIMITS.values) return null;
+  const id = newId();
   const word = "new value";
   ed.deck.values.push({ id, word, meaning: "", hidden: false, card: plainCard(word) });
   renderGrid(); changed(); printAll();
   return id;
+}
+/** A new value just after the selected one, with a copy of its card: the word field is ready for
+ *  the new word, which takes the old one's place on the card. */
+function duplicateValue() {
+  const v = selected();
+  if (!v) return;
+  if (ed.deck.values.length >= LIMITS.values) return ed.ui.notice("This deck is full.", `A deck holds up to ${LIMITS.values} values.`);
+  const copy = { ...structuredClone(v), id: newId(), hidden: false };
+  ed.deck.values.splice(ed.deck.values.indexOf(v) + 1, 0, copy);
+  renderGrid(); changed(); printAll();
+  select(copy.id);
+  ed.tiles.get(copy.id)?.scrollIntoView({ block: "nearest" });
+  $("s-word").focus(); $("s-word").select();
 }
 function newValue() {
   const id = addValue();

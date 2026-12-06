@@ -881,6 +881,8 @@ function keydown(e) {
   if (mod && e.key.toLowerCase() === "y") { undo(true); e.preventDefault(); return; }
   if (mod && e.key.toLowerCase() === "g") { e.shiftKey ? doUngroup() : doGroup(); e.preventDefault(); return; }
   if (mod && e.key.toLowerCase() === "d" && st.sel.length) { duplicate(); e.preventDefault(); return; }
+  if (mod && (e.key.toLowerCase() === "c" || e.key.toLowerCase() === "x") && st.sel.length) { copy(e.key.toLowerCase() === "x"); e.preventDefault(); return; }
+  if (mod && e.key.toLowerCase() === "v" && clip) { paste(); e.preventDefault(); return; }
   if (mod && e.key.toLowerCase() === "a") { const list = E.at(st.cur, st.scope ?? [0])?.items ?? []; select(list.map((_, i) => [...(st.scope ?? [0]), i])); e.preventDefault(); return; }
   if (mod && (e.key === "]" || e.key === "[")) { order(e.key === "]" ? (e.shiftKey ? "toFront" : "front") : e.shiftKey ? "toBack" : "back"); e.preventDefault(); return; }
   if ((e.key === "Delete" || e.key === "Backspace") && st.sel.length) { doDelete(); e.preventDefault(); return; }
@@ -895,6 +897,24 @@ function keydown(e) {
     const tool = { v: "select", t: "text", b: "rect", o: "ellipse", l: "line" }[e.key.toLowerCase()];
     if (tool) { setTool(tool); e.preventDefault(); }
   }
+}
+/** Copied objects, to paste on this card or another (in this deck or another): they stay while the
+ *  maker is open. { objs, swatches, from: the card they came from, n: pastes onto it so far }. */
+let clip = null;
+function copy(cut) {
+  const objs = selObjs();
+  if (!objs.length) return;
+  clip = { objs: structuredClone(objs), swatches: structuredClone(st.cur.swatches ?? {}), from: st.target, deck: st.hooks.deck, n: 0 };
+  if (cut) { clip.from = null; doDelete(); }
+  status(cut ? `cut ${objs.length === 1 ? "1 object" : objs.length + " objects"}: paste it on any card` : `copied ${objs.length === 1 ? "1 object" : objs.length + " objects"}: paste it on any card`);
+}
+function paste() {
+  // Onto another card: in the same place. Onto the card they came from: a little down and right.
+  const same = clip.from === st.target && clip.deck === st.hooks.deck, offset = same ? 10 * ++clip.n : 0;
+  let paths = [];
+  edit((c) => { paths = E.paste(c, clip.objs, clip.swatches, offset); });
+  st.scope = null;
+  select(paths);
 }
 function duplicate() {
   if (!st.sel.length) return;

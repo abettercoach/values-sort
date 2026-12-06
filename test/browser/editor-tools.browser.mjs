@@ -324,3 +324,43 @@ test("the side arrows line up with the card, on a big screen too", async () => {
     assert.deepEqual(page.errors, []);
   }
 });
+
+test("duplicate a value: a copy of its card, with the new word in the old one's place", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  const BELONGING = 10;
+  await page.click(`.vcard >> nth=${BELONGING}`);
+  await page.click("#s-duplicate");
+  await page.keyboard.type("kindness");
+  await page.keyboard.press("Tab");
+  await saved(page);
+  const { values } = await savedDeck(page);
+  const [a, b] = [values[BELONGING], values[BELONGING + 1]];
+  assert.deepEqual([a.word, b.word], ["belonging", "kindness"]);
+  assert.notEqual(a.id, b.id);
+  const words = (v) => v.card.items[0].items.filter((o) => o.type === "text").map((o) => o.text);
+  assert.deepEqual([words(a), words(b)], [["belonging"], ["kindness"]]);
+  assert.equal(b.card.items[0].items.length, a.card.items[0].items.length, "the same design");
+  assert.deepEqual(page.errors, []);
+});
+
+test("copy on one card, paste on another (in place), and on the same card (a little down and right)", async () => {
+  const page = await newPage(app.browser);
+  await open(page); // adaptability
+  await clickCard(page, 250, 190);
+  const ability = (await itemsOf(page)).find((o) => o.text === "ability");
+  await page.keyboard.press("Meta+c");
+  await page.click("#e-next"); // adventure
+  await page.keyboard.press("Meta+v");
+  await saved(page);
+  let deck = await savedDeck(page);
+  const pasted = deck.values[ADAPTABILITY + 1].card.items[0].items.at(-1);
+  assert.deepEqual([pasted.text, pasted.x, pasted.y], ["ability", ability.x, ability.y]);
+  await page.click("#e-prev");
+  await page.keyboard.press("Meta+v");
+  await saved(page);
+  const again = (await itemsOf(page)).at(-1);
+  assert.deepEqual([again.text, again.x, again.y], ["ability", ability.x + 10, ability.y + 10]);
+  assert.equal(await notice(page), null);
+  assert.deepEqual(page.errors, []);
+});

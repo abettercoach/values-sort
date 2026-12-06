@@ -129,6 +129,18 @@ test("scaling: a group about a corner, with every length in it", () => {
   assert.equal(g.mask[0].w, 200);
 });
 
+test("paste: copies on top, with the colours they use", () => {
+  const card = { items: [{ type: "frame", w: 360, h: 360, items: [box(0, 0, 10, 10)] }], swatches: { dark: { inks: { 0: 1 } } } };
+  const from = { dark: { inks: { 1: 1 } }, soft: { inks: { 2: 0.5 } } };
+  const objs = [{ ...box(5, 5, 10, 10), swatch: "dark" }, { type: "text", x: 0, y: 0, w: 50, h: 20, text: "hi", swatch: "paper", outline: { width: 1, swatch: "soft" } }];
+  const paths = E.paste(card, objs, from, 10);
+  assert.deepEqual(paths, [[0, 1], [0, 2]]);
+  const [a, b] = paths.map((p) => E.at(card, p));
+  assert.deepEqual([a.x, a.swatch, b.swatch, b.outline.swatch], [15, "dark-2", "paper", "soft"]);
+  assert.deepEqual(card.swatches, { dark: { inks: { 0: 1 } }, "dark-2": { inks: { 1: 1 } }, soft: { inks: { 2: 0.5 } } });
+  assert.equal(objs[0].swatch, "dark", "the originals are untouched");
+});
+
 test("a triangle's corners move and turn with it", () => {
   const tri = { type: "triangle", x: 0, y: 0, w: 10, h: 10, points: [0, 0, 10, 0, 5, 10] };
   E.moveBy(tri, 5, 1);

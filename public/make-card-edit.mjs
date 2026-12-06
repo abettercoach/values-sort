@@ -276,6 +276,36 @@ export function add(card, o) {
   return [0, list.length - 1];
 }
 
+/** Pastes copies of objects onto a card, on top, and returns their paths. `swatches` are the
+ *  named colours of the card they came from: any they use that this card lacks come along (under
+ *  a new name if this card has a different colour by that name). `offset` moves them (a paste onto
+ *  the card they came from lands a little down and right, not on top of the originals). */
+export function paste(card, objs, swatches = {}, offset = 0) {
+  const names = {}, mine = (card.swatches ??= {});
+  const nameFor = (n) => {
+    if (n === "paper" || !swatches[n]) return n;
+    if (names[n]) return names[n];
+    let m = n;
+    for (let k = 2; mine[m] && JSON.stringify(mine[m]) !== JSON.stringify(swatches[n]); k++) m = `${n}-${k}`;
+    mine[m] ??= structuredClone(swatches[n]);
+    return (names[n] = m);
+  };
+  const walk = (o) => {
+    if (!o || typeof o !== "object") return;
+    if (Array.isArray(o)) return o.forEach(walk);
+    for (const [k, v] of Object.entries(o)) {
+      if (k === "swatch" && typeof v === "string") o[k] = nameFor(v);
+      else walk(v);
+    }
+  };
+  return objs.map((o) => {
+    const copy = structuredClone(o);
+    walk(copy);
+    if (offset) moveBy(copy, offset, offset);
+    return add(card, copy);
+  });
+}
+
 /** A new object from a tool (text, rect, ellipse, line), drawn from (x0, y0) to (x1, y1) in card
  *  units; a click (no drag) makes one of a usual size there. */
 export function newObject(tool, x0, y0, x1, y1) {
