@@ -219,7 +219,16 @@ var riso = (() => {
         sheets[i] = p.createFramebuffer({ antialias: press.display.antialias, depth: false });
         use[i] = "free";
       }
-      fit(p, sheets[i], press.drumDensity());
+      if (press._masters) {
+        const { W, H } = press.drumSpace(false);
+        const fb = sheets[i];
+        if (fb.width !== W || fb.height !== H || fb.density !== 1) {
+          fb.resize(W, H);
+          fb.pixelDensity(1);
+        }
+      } else {
+        fit(p, sheets[i], press.drumDensity());
+      }
       return sheets[i];
     }
     function take(kind) {
@@ -244,6 +253,10 @@ var riso = (() => {
       throw new Error("riso: no free sheet after flushing");
     }
     function begin(slot, pinned = false) {
+      if (press._masters) {
+        press.drumSpace(pinned, true);
+        sheet(slot.sheet);
+      }
       const fb = sheets[slot.sheet];
       const gl = p._renderer.GL;
       fb.begin();
@@ -255,7 +268,8 @@ var riso = (() => {
         gl.clear(gl.COLOR_BUFFER_BIT);
       }
       p.push();
-      if (!pinned) press.applyView();
+      if (press._masters) press.applyDrawing(pinned);
+      else if (!pinned) press.applyView();
       if (c < 3) {
         p.noStroke();
         p.fill(255);
@@ -636,8 +650,9 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
   var wobble = (i) => `  const wq${i} = sp${i} / tu * 0.15 + oWobble${i};
   const wob${i} = [${nz(`wq${i}`, "g")} - 0.5, ${nz(`wq${i} + [17.3, 5.1]`, "b")} - 0.5] * fxWobble * ${lit2(WOBBLE_AMP * 2)} * tu;
 `;
-  function drumSource(i, screen, fx, baked, pinned = false) {
+  function drumSource(i, screen, fx, baked, pinned = false, part = "all", anchor2 = "paper") {
     const d = `state.drums[${i}]`;
+    const onCanvas = anchor2 === "canvas" && screen !== "grain" && screen !== "solid";
     const tu = fx.size > 0 || screen === "grain";
     const solid = fx.has("mottle");
     let s = `
@@ -646,23 +661,59 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
   const inv${i} = p.uniformFloat(() => ${d}.invert);
   const drum${i} = p.uniformTexture(() => ${d}.framebuffer);
 `;
-    if (screen !== "solid") s += anchored(pinned, `scr${i}`, "Float", `${d}.screenShown`, `${d}.screenPin`);
-    if (screen !== "grain" && screen !== "solid") {
+    if (part === "print" && onCanvas) {
+      s += `  const scr${i} = p.uniformFloat(() => ${d}.screenPin);
+`;
       if (screen !== "bayer") s += `  const ang${i} = p.uniformFloat(() => ${d}.angle);
 `;
-      s += anchored(pinned, `cell${i}`, "Float", `${d}.cellShown`, `${d}.cellPin`);
-      s += anchored(pinned, `ph${i}`, "Vector4", `${d}.phase`, `${d}.phasePin`);
+      s += `  const cell${i} = p.uniformFloat(() => ${d}.cellPin);
+`;
+      s += `  const ph${i} = p.uniformVector4(() => ${d}.phasePin);
+`;
+    } else {
+      if (screen !== "solid") s += anchored(pinned, `scr${i}`, "Float", `${d}.screenShown`, `${d}.screenPin`);
+      if (screen !== "grain" && screen !== "solid") {
+        if (screen !== "bayer") s += `  const ang${i} = p.uniformFloat(() => ${d}.angle);
+`;
+        s += anchored(pinned, `cell${i}`, "Float", `${d}.cellShown`, `${d}.cellPin`);
+        s += anchored(pinned, `ph${i}`, "Vector4", `${d}.phase`, `${d}.phasePin`);
+      }
     }
     s += `  const mq${i} = p.clamp(sheetQ + px / zoom, sheetH * -1.0, sheetH);
   const sp${i} = px + ([mr${i}.x * mq${i}.x - mr${i}.y * mq${i}.y, mr${i}.y * mq${i}.x + mr${i}.x * mq${i}.y] - [mr${i}.z, mr${i}.w]) * zoom;
   const in${i} = p.step(0.0, sp${i}.x) * p.step(sp${i}.x, size.x) * p.step(0.0, sp${i}.y) * p.step(sp${i}.y, size.y);
-${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i} + wob${i})` : `sp${i}`} / size;
+`;
+    if (part !== "print")
+      s += `${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i} + wob${i})` : `sp${i}`} / size;
   const raw${i} = p.getTexture(drum${i}, uv${i}).r;
   // Invert flips the grayscale before screening, as in file prep, and only on the sheet.
   let v${i} = p.mix(raw${i}, 1.0 - raw${i}, inv${i}) * in${i} * vis${i};
 `;
     if (tu) s += `  const su${i} = sp${i} / tu;
 `;
+    if (part === "print") {
+      s += `  const muv${i} = (sp${i} * mAt.x + [mAt.y, mAt.z]) / mSize;
+  const mt${i} = p.getTexture(master${i}, muv${i});
+`;
+      if (!onCanvas) {
+        s += `  let a${i} = mt${i}.r;
+`;
+        if (solid) s += `  const solid${i} = mt${i}.b;
+`;
+        return s + inkSource(i, fx);
+      }
+      const tap = (o) => `p.getTexture(master${i}, muv${i} + ${o} / mSize).b`;
+      s += `  let v${i} = mt${i}.b;
+  const full${i} = p.max(p.max(${tap("[1.5, 0.0]")}, ${tap("[-1.5, 0.0]")}), p.max(${tap("[0.0, 1.5]")}, ${tap("[0.0, -1.5]")}));
+  const onPaper${i} = p.smoothstep(0.9, 0.98, p.max(full${i}, v${i}));
+`;
+      s += screenSource(i, screen, fx, { edges: false, pos: "px" });
+      s += `  a${i} = p.mix(a${i}, mt${i}.r, onPaper${i});
+`;
+      if (solid) s += `  const solid${i} = p.smoothstep(0.72, 0.98, v${i});
+`;
+      return s + inkSource(i, fx);
+    }
     if (solid) {
       const tap = (o) => `p.getTexture(drum${i}, uv${i} ${o}).r`;
       s += `  const reach${i} = (6.0 + 6.0 * ${baked.get(`reach${i}`)}) * tu;
@@ -676,15 +727,22 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
     }
     s += `  v${i} = p.clamp(v${i} + spread * 4.0 * v${i} * (1.0 - v${i}), 0.0, 1.0);
 `;
-    const rag = (k) => fx.has("edges") ? ` + rag${i} * ${lit2(k)}` : "";
     if (fx.has("edges")) {
       const n = baked.get(`rag${i}`) ?? nz(`su${i} * 0.45 + oEdges${i}`, "r");
       s += `  const rag${i} = (${n} - 0.5) * fxEdges;
 `;
     }
+    s += screenSource(i, screen, fx);
+    return part === "master" ? s : s + inkSource(i, fx);
+  }
+  function screenSource(i, screen, fx, opts = {}) {
+    const edges = opts.edges ?? fx.has("edges");
+    const pos = opts.pos ?? `sp${i}`;
+    const rag = (k) => edges ? ` + rag${i} * ${lit2(k)}` : "";
+    let s = "";
     const rot = (v) => `[p.cos(ang${i}) * ${v}.x - p.sin(ang${i}) * ${v}.y, p.sin(ang${i}) * ${v}.x + p.cos(ang${i}) * ${v}.y] / cell${i} + [ph${i}.x, ph${i}.y]`;
     if (screen === "dot") {
-      s += `  const r${i} = ${rot(`sp${i}`)};
+      s += `  const r${i} = ${rot(`${pos}`)};
   const f${i} = p.fract(r${i}) * 2.0 - 1.0;
   const fa${i} = p.abs(f${i}.x);
   const fb${i} = p.abs(f${i}.y);
@@ -697,10 +755,10 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
   // edges keep the width they had in distance.
   const k${i} = p.max(0.7853982 - cut${i}, 0.02);
   const aa${i} = k${i} * 2.5 / cell${i};
-  let a${i} = p.max(p.smoothstep(0.0 - aa${i}, aa${i}, v${i} - rank${i}${fx.has("edges") ? ` + rag${i} * 0.2 * k${i}` : ""}) * p.step(0.004, v${i}), p.step(0.996, v${i}));
+  let a${i} = p.max(p.smoothstep(0.0 - aa${i}, aa${i}, v${i} - rank${i}${edges ? ` + rag${i} * 0.2 * k${i}` : ""}) * p.step(0.004, v${i}), p.step(0.996, v${i}));
 `;
     } else if (screen === "square" || screen === "elliptical") {
-      s += `  const r${i} = ${rot(`sp${i}`)};
+      s += `  const r${i} = ${rot(`${pos}`)};
   const f${i} = p.fract(r${i}) * 2.0 - 1.0;
   const fa${i} = p.abs(f${i}.x);
   const fb${i} = p.abs(f${i}.y);
@@ -732,15 +790,15 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
 `;
       }
       s += `  const w${i} = slope${i} * 0.7;
-  let a${i} = p.max(p.smoothstep(0.0 - w${i}, w${i}, th${i} - spot${i}${fx.has("edges") ? ` + rag${i} * 0.05 * cell${i} * slope${i}` : ""}) * p.step(0.004, v${i}), p.step(0.996, v${i}));
+  let a${i} = p.max(p.smoothstep(0.0 - w${i}, w${i}, th${i} - spot${i}${edges ? ` + rag${i} * 0.05 * cell${i} * slope${i}` : ""}) * p.step(0.004, v${i}), p.step(0.996, v${i}));
 `;
     } else if (screen === "bayer") {
-      s += `  const bc${i} = p.mod(p.floor(sp${i} / cell${i} + [ph${i}.x, ph${i}.y]) + [ph${i}.z, ph${i}.w] + ${vec(3 * i, 5 * i)}, 8.0);
+      s += `  const bc${i} = p.mod(p.floor(${pos} / cell${i} + [ph${i}.x, ph${i}.y]) + [ph${i}.z, ph${i}.w] + ${vec(3 * i, 5 * i)}, 8.0);
   const th${i} = p.getTexture(bayer, (bc${i} + 0.5) / 8.0).r;
   let a${i} = p.step(th${i}, v${i}) * p.step(0.004, v${i});
 `;
     } else if (screen === "line") {
-      s += `  const r${i} = (p.sin(ang${i}) * sp${i}.x + p.cos(ang${i}) * sp${i}.y) / cell${i} + ph${i}.x;
+      s += `  const r${i} = (p.sin(ang${i}) * ${pos}.x + p.cos(ang${i}) * ${pos}.y) / cell${i} + ph${i}.x;
   const f${i} = p.fract(r${i}) * 2.0 - 1.0;
   const aa${i} = 2.0 / cell${i};
   let a${i} = p.max(p.smoothstep(0.0 - aa${i}, aa${i}, v${i} - p.abs(f${i})${rag(0.12)}) * p.step(0.004, v${i}), p.step(0.996, v${i}));
@@ -756,6 +814,10 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
     }
     if (screen !== "solid") s += `  a${i} = p.mix(v${i}, a${i}, scr${i});
 `;
+    return s;
+  }
+  function inkSource(i, fx) {
+    let s = "";
     if (fx.has("streaks")) {
       s += `  a${i} = a${i} * p.clamp(1.0 - fxStreaks * p.max(${nz(`su${i} * [0.04, 0.0015] + oStreaks${i}`, "b")} - 0.45, 0.0) * 0.9, 0.0, 1.0);
 `;
@@ -838,7 +900,20 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
   // Pixel centers, local to the canvas.
   const px = p.floor(p.filterColor.texCoord * size) + 0.5;
 `;
-    if (pinned) {
+    const printPart = config.part === "print";
+    if (printPart) {
+      s += "  const mAt = p.uniformVector3(() => state.masterAt);\n  const mSize = p.uniformVector2(() => state.masterSize);\n";
+      for (let i = 0; i < drums; i++)
+        s += `  const master${i} = p.uniformTexture(() => state.masters[${i}]);
+`;
+    }
+    if (pinned && printPart) {
+      s += "  let pin = 0.0;\n";
+      for (let i = 0; i < drums; i++)
+        s += `  pin = p.max(pin, p.getTexture(master${i}, (px * mAt.x + [mAt.y, mAt.z]) / mSize).g);
+`;
+      s += "  pin = p.step(0.5, pin);\n";
+    } else if (pinned) {
       s += "  let pin = 0.0;\n";
       for (let i = 0; i < drums; i++) {
         s += `  const pd${i} = p.uniformTexture(() => state.drums[${i}].framebuffer);
@@ -879,7 +954,20 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       s += `  const fine = ${baked.get("fine")};
 `;
     }
-    for (let i = 0; i < drums; i++) s += drumSource(i, screens[i], fx, baked, pinned);
+    const part = config.part ?? "all";
+    if (typeof part === "number") {
+      const i = part;
+      s += drumSource(i, screens[i], fx, baked, pinned, "master");
+      const onCanvas = config.screenAnchor === "canvas" && screens[i] !== "grain" && screens[i] !== "solid";
+      const b = onCanvas ? `v${i}` : fx.has("mottle") ? `solid${i}` : "0.0";
+      s += `  const pmk${i} = p.getTexture(drum${i}, px / size);
+  p.filterColor.set([a${i}, p.clamp(pmk${i}.g - pmk${i}.b, 0.0, 1.0), ${b}, 1.0]);
+  p.filterColor.end();
+}`;
+      return s;
+    }
+    for (let i = 0; i < drums; i++)
+      s += drumSource(i, screens[i], fx, baked, pinned, part, config.screenAnchor);
     for (let i = 0; i < drums; i++) s += `  const b${i} = 1.0 - a${i};
 `;
     s += "  const e = [invN, invN, invN];\n  let acc = [0.0, 0.0, 0.0];\n";
@@ -922,25 +1010,48 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
     return [wrap((c * x - s * y) / cell, 1), wrap((s * x + c * y) / cell, 1), 0, 0];
   }
   function place(state, config, size) {
+    const view = state.view ?? { at: [0, 0], zoom: 1 };
+    const pinView = {
+      at: [0, 0],
+      zoom: 1,
+      zoomedOut: view.zoomedOut,
+      pxPerMm: (view.pxPerMm ?? PX_PER_MM) / view.zoom
+    };
+    placeIn(state, config, size, view, pinView, true, size);
+  }
+  function placeMasters(state, config, printSize) {
+    const view = state.view ?? { at: [0, 0], zoom: 1 };
+    const r = (
+      /** @type {NonNullable<PrintState["region"]>} */
+      state.region
+    );
+    const pd = state.regionDensity ?? 1;
+    const at = [r.at[0] * pd, r.at[1] * pd];
+    const zr = r.scale / pd;
+    const pxPerMm = (view.pxPerMm ?? PX_PER_MM * view.zoom) / view.zoom * r.step;
+    const sheetView = { at, zoom: zr, screenZoom: view.zoom, zoomedOut: view.zoomedOut, pxPerMm };
+    const pinView = {
+      at: [(at[0] - view.at[0]) * view.zoom, (at[1] - view.at[1]) * view.zoom],
+      zoom: zr / view.zoom,
+      screenZoom: 1,
+      zoomedOut: view.zoomedOut,
+      pxPerMm: (view.pxPerMm ?? PX_PER_MM) / view.zoom
+    };
+    placeIn(state, config, [r.w, r.h], sheetView, pinView, false, printSize);
+  }
+  function placeIn(state, config, size, view, pinView, misregister, pinSheet) {
     for (const d of state.drums) {
-      d.misregister = [-2 * Math.sin(d.rotation / 2) ** 2, Math.sin(d.rotation), d.offset[0], d.offset[1]];
+      d.misregister = misregister ? [-2 * Math.sin(d.rotation / 2) ** 2, Math.sin(d.rotation), d.offset[0], d.offset[1]] : [0, 0, 0, 0];
     }
-    const sheet = anchor(state, config, size, state.view ?? { at: [0, 0], zoom: 1 }, state.sheet ?? size);
+    const sheet = anchor(state, config, size, view, state.sheet ?? size);
     state.at = sheet.at;
     state.drums.forEach((d, i) => {
       d.cellShown = sheet.cells[i];
       d.phase = sheet.phases[i];
       d.screenShown = sheet.screens[i];
     });
-    if (!config.pinned) return;
-    const zoom = state.view?.zoom ?? 1;
-    const pinView = {
-      at: [0, 0],
-      zoom: 1,
-      zoomedOut: state.view?.zoomedOut,
-      pxPerMm: (state.view?.pxPerMm ?? PX_PER_MM) / zoom
-    };
-    const pin = anchor(state, config, size, pinView, size);
+    if (!config.pinned && config.screenAnchor !== "canvas") return;
+    const pin = anchor(state, config, size, pinView, pinSheet);
     state.atPin = pin.at;
     state.drums.forEach((d, i) => {
       d.cellPin = pin.cells[i];
@@ -950,6 +1061,7 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
   }
   function anchor(state, config, size, view, sheet) {
     const z = view.zoom;
+    const zs = view.screenZoom ?? z;
     const V = view.at;
     const C = [sheet[0] / 2, sheet[1] / 2];
     const tuS = state.tu ?? 1;
@@ -962,16 +1074,16 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
     const exact = mode === "exact";
     state.drums.forEach((d, i) => {
       let cell = d.cell;
-      if (mode === "coarsen" && cell * z < MIN_CELL) cell *= 2 ** Math.ceil(Math.log2(MIN_CELL / (cell * z)));
+      if (mode === "coarsen" && cell * zs < MIN_CELL) cell *= 2 ** Math.ceil(Math.log2(MIN_CELL / (cell * zs)));
       screens.push(
-        mode === "fade" && config.screens[i] !== "grain" ? smooth(MIN_CELL * 0.55, MIN_CELL * 1.1, cell * z) : 1
+        mode === "fade" && config.screens[i] !== "grain" ? smooth(MIN_CELL * 0.55, MIN_CELL * 1.1, cell * zs) : 1
       );
       cells.push(cell * z);
       phases.push(screenPhase(config.screens[i], d.angle, cell, V));
     });
-    const fade = exact ? 1 : smooth(0.2, 0.6, tuD);
+    const fade = exact ? 1 : smooth(0.2, 0.6, tuS * zs);
     const fxIn = state.fx ?? {};
-    const wobble2 = (fxIn.edges ?? 0) * WOBBLE_FULL * (exact ? 1 : wobbleShown(view.pxPerMm ?? PX_PER_MM * z));
+    const wobble2 = (fxIn.edges ?? 0) * WOBBLE_FULL * (exact ? 1 : wobbleShown(view.pxPerMm ?? PX_PER_MM * zs));
     const fx = state.fx ?? {};
     const f = state.fields ?? {};
     const N = NOISE_TILE;
@@ -1027,27 +1139,86 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
     return t * t * (3 - 2 * t);
   }
   function createPrinter(p, config, state) {
-    const source2 = printSource(config);
+    const split = !!config.masters;
+    const source2 = printSource({ ...config, part: split ? "print" : "all" });
     const shader = p.buildFilterShader(source2, { p, state });
+    const masterShaders = split ? Array.from(
+      { length: config.drums },
+      (_, i) => p.buildFilterShader(printSource({ ...config, part: i }), { p, state })
+    ) : [];
+    const masters = masterShaders.map(
+      () => p.createFramebuffer({ width: 1, height: 1, density: 1, antialias: false, depth: false })
+    );
     const bakeShaders = bakeSources(config).map((src) => p.buildFilterShader(src, { p, state }));
     const bakes = bakeShaders.map(
       () => p.createFramebuffer({ width: 1, height: 1, density: 1, antialias: false, depth: false })
     );
     let baked = null;
+    let mastersKey = "";
     function draw(target) {
       if (state.noise) repeat(p, state.noise);
       const pd = target ? target.density : p.pixelDensity();
       const size = [(target ? target.width : p.width) * pd, (target ? target.height : p.height) * pd];
+      if (split) {
+        const r = (
+          /** @type {NonNullable<PrintState["region"]>} */
+          state.region
+        );
+        placeMasters(state, config, size);
+        const regionView = {
+          at: [r.at[0] * (state.regionDensity ?? 1), r.at[1] * (state.regionDensity ?? 1)],
+          zoom: r.scale / (state.regionDensity ?? 1)
+        };
+        const key = JSON.stringify([
+          r,
+          state.at,
+          config.pinned ? state.atPin : null,
+          state.drums.map((d) => [
+            d.version,
+            d.framebuffer.width,
+            d.cellShown,
+            d.phase,
+            d.screenShown,
+            d.cellPin,
+            d.phasePin,
+            d.screenPin,
+            d.visible,
+            d.invert
+          ]),
+          state.spread,
+          state.bakeShift
+        ]);
+        if (key !== mastersKey) {
+          mastersKey = key;
+          if (bakes.length > 0) bake([r.w, r.h], regionView);
+          masters.forEach((m, i) => {
+            if (m.width !== r.w || m.height !== r.h || m.density !== 1) {
+              m.resize(r.w, r.h);
+              m.pixelDensity(1);
+            }
+            drawFilter(p, masterShaders[i], m, state.drums[0].framebuffer);
+          });
+          state.renders = (state.renders ?? 0) + 1;
+        }
+        state.masters = masters;
+        const view = state.view ?? { at: [0, 0], zoom: 1 };
+        state.masterAt = [
+          regionView.zoom / view.zoom,
+          (view.at[0] - regionView.at[0]) * regionView.zoom,
+          (view.at[1] - regionView.at[1]) * regionView.zoom
+        ];
+        state.masterSize = [r.w, r.h];
+      }
       place(state, config, size);
-      if (bakes.length > 0) bake(size);
+      if (bakes.length > 0) bake(size, state.view ?? { at: [0, 0], zoom: 1 });
       drawFilter(p, shader, target, state.drums[0].framebuffer);
     }
-    function bake(size) {
-      const view = state.view ?? { at: [0, 0], zoom: 1 };
-      const z = view.zoom;
-      const V = view.at;
+    function bake(size, drawn) {
+      const screen = state.view ?? { at: [0, 0], zoom: 1 };
+      const z = drawn.zoom;
+      const V = drawn.at;
       const tuS = state.tu ?? 1;
-      const zb = 2 ** Math.floor(Math.log2(z) + 1e-9);
+      const zb = 2 ** Math.floor(Math.log2(screen.zoom) + 1e-9);
       const span = [size[0] / z, size[1] / z];
       const key = JSON.stringify([zb, tuS, state.bakeShift]);
       const inside = baked && baked.key === key && V[0] >= baked.from[0] && V[1] >= baked.from[1] && (V[0] + span[0] - baked.from[0]) * zb <= baked.w && (V[1] + span[1] - baked.from[1]) * zb <= baked.h;
@@ -1080,6 +1251,7 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
     }
     function remove() {
       for (const b of bakes) b.remove();
+      for (const m of masters) m.remove();
     }
     return { shader, source: source2, draw, remove };
   }
@@ -1175,25 +1347,23 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
     gradientMap(slot) {
       const press = this.press;
       const p = press.p;
-      const W = p.width;
-      const H = p.height;
       const pinned = this.pinned;
       const k = press.pxPerUnit() / press.density();
-      const v = press.view;
-      const Z = pinned ? 1 : v.zoom;
-      const C = pinned ? [W / 2, H / 2] : [(W / 2 - v.x * k) * Z, (H / 2 - v.y * k) * Z];
+      const { W, H, Z, C } = press.drumSpace(pinned);
+      const CW = p.width;
+      const CH = p.height;
       let box;
       const over2 = this.over;
       if (over2 === "drawn") {
         const b = press.composer.drawnBox(slot);
-        box = b ? [(b[0] - C[0]) / Z, (b[1] - C[1]) / Z, (b[2] - b[0]) / Z, (b[3] - b[1]) / Z] : [-W / 2, -H / 2, W, H];
+        box = b ? [(b[0] - C[0]) / Z, (b[1] - C[1]) / Z, (b[2] - b[0]) / Z, (b[3] - b[1]) / Z] : [-CW / 2, -CH / 2, CW, CH];
       } else if (over2) {
         box = over2;
       } else if (pinned) {
-        box = [-W / 2, -H / 2, W, H];
+        box = [-CW / 2, -CH / 2, CW, CH];
       } else {
-        const sheet = press.sheet ?? [W / k, H / k];
-        box = [-W / 2, -H / 2, sheet[0] * k, sheet[1] * k];
+        const sheet = press.sheet ?? [CW / k, CH / k];
+        box = [-CW / 2, -CH / 2, sheet[0] * k, sheet[1] * k];
       }
       const ax = W / Z;
       const bx = -C[0] / Z;
@@ -1388,12 +1558,18 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
         ppi: options.dpi ?? 96,
         antialias: options.antialias ?? 4,
         show: "print",
+        screenAnchor: "paper",
         ...options.display
       };
       this.view = makeView(this.display, options.view);
       this.sheet = options.sheet;
       this.maxDensity = options.maxDensity;
       this.pinnedUsed = false;
+      this._masters = !!/** @type {any} */
+      options._masters;
+      this._masterMargin = 1.5;
+      this._masterFine = 2;
+      this._region = null;
       this.effects = options.effects === false ? Object.fromEntries(EFFECTS.map((e) => [e, false])) : { ...options.effects === true ? {} : options.effects };
       this.boil = {};
       this.seed = options.seed ?? Math.floor(Math.random() * 1e3);
@@ -1461,6 +1637,10 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
      * default view.
      */
     applyView() {
+      if (this._masters) {
+        this.applyDrawing(false);
+        return;
+      }
       const v = this.view;
       if (v.x === 0 && v.y === 0 && v.zoom === 1) return;
       const p = this.p;
@@ -1468,6 +1648,82 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       p.translate(-p.width / 2, -p.height / 2);
       p.scale(v.zoom);
       p.translate(p.width / 2 - v.x * k, p.height / 2 - v.y * k);
+    }
+    /**
+     * Maps drawing coordinates P (WEBGL: origin at the canvas center, in canvas pixels at zoom 1) to
+     * a drum's pixels s from its top-left: s = P·Z + C, for drawing on the sheet or pinned. W × H
+     * is the drum's size (p5 framebuffer units) and d its density.
+     * @param {boolean} pinned
+     * @param {boolean} [choose] Drawing is starting: choose the region again if the view left it.
+     * @returns {{W: number, H: number, Z: number, C: number[], d: number}}
+     */
+    drumSpace(pinned, choose = false) {
+      const p = this.p;
+      const W = p.width;
+      const H = p.height;
+      const v = this.view;
+      const k = this.pxPerUnit() / this.density();
+      if (!this._masters) {
+        const d = this.drumDensity();
+        if (pinned) return { W, H, Z: 1, C: [W / 2, H / 2], d };
+        return { W, H, Z: v.zoom, C: [(W / 2 - v.x * k) * v.zoom, (H / 2 - v.y * k) * v.zoom], d };
+      }
+      const r = this.region(choose);
+      const Zr = r.scale;
+      if (pinned) {
+        const Z = Zr / v.zoom;
+        return {
+          W: r.w,
+          H: r.h,
+          Z,
+          C: [(W / 2 / v.zoom + v.x * k - r.at[0]) * Zr, (H / 2 / v.zoom + v.y * k - r.at[1]) * Zr],
+          d: 1
+        };
+      }
+      return { W: r.w, H: r.h, Z: Zr, C: [(W / 2 - r.at[0]) * Zr, (H / 2 - r.at[1]) * Zr], d: 1 };
+    }
+    /**
+     * Applies drumSpace(pinned) to drawing into a drum: p5's WEBGL origin is the drum's center.
+     * @param {boolean} pinned
+     */
+    applyDrawing(pinned) {
+      const p = this.p;
+      const { W, H, Z, C } = this.drumSpace(pinned, true);
+      p.translate(-W / 2 + C[0], -H / 2 + C[1]);
+      p.scale(Z);
+    }
+    /**
+     * With `_masters`, the region of the paper the drums hold (ADR-0014): the view plus a margin, at
+     * the screen's resolution times the fineness, in half-octave steps of the zoom, snapped to its
+     * pixel grid on the paper so a region drawn again lands on the same pixels. Kept while the view
+     * stays inside it at the same step; else chosen again, but only when drawing starts (`choose`):
+     * the print reads the drums in the region they were drawn in.
+     * @param {boolean} [choose]
+     */
+    region(choose = false) {
+      if (!choose && this._region) return this._region;
+      const p = this.p;
+      const v = this.view;
+      const k = this.pxPerUnit() / this.density();
+      const step = 2 ** (Math.ceil(2 * Math.log2(v.zoom) - 1e-9) / 2);
+      const scale = step * this.drumDensity() * this._masterFine;
+      const at = [v.x * k, v.y * k];
+      const span = [p.width / v.zoom, p.height / v.zoom];
+      const key = JSON.stringify([scale, p.width, p.height, this._masterMargin]);
+      const r = this._region;
+      const inside = r && r.key === key && at[0] >= r.at[0] && at[1] >= r.at[1] && (at[0] + span[0] - r.at[0]) * scale <= r.w && (at[1] + span[1] - r.at[1]) * scale <= r.h;
+      if (inside) return r;
+      const m = this._masterMargin;
+      const from = [0, 1].map((i) => Math.floor((at[i] - span[i] * (m - 1) / 2) * scale) / scale);
+      this._region = {
+        at: from,
+        scale,
+        step,
+        w: Math.ceil(span[0] * m * scale),
+        h: Math.ceil(span[1] * m * scale),
+        key
+      };
+      return this._region;
     }
     /** Print pixels (at the press's density) per unit of `units`. */
     pxPerUnit() {
@@ -1504,13 +1760,24 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
      */
     ensurePrinter(fx, boiling) {
       const effects = EFFECTS.filter((e) => fx[e] !== false);
-      const key = `${effects}|${boiling}|${this.pinnedUsed}`;
+      const anchor2 = this.display.screenAnchor ?? "paper";
+      if (anchor2 !== "paper" && anchor2 !== "canvas")
+        throw new Error(`riso: display.screenAnchor is "paper" or "canvas", got "${anchor2}"`);
+      const key = `${effects}|${boiling}|${this.pinnedUsed}|${this._masters}|${anchor2}`;
       if (this.printer && key === this.printerKey) return;
       if (effects.length > 0) this.state.noise = noiseTexture(this.p);
       this.printer?.remove();
       this.printer = createPrinter(
         this.p,
-        { drums: this.drums.length, screens: this.screens, effects, boiling, pinned: this.pinnedUsed },
+        {
+          drums: this.drums.length,
+          screens: this.screens,
+          effects,
+          boiling,
+          pinned: this.pinnedUsed,
+          masters: this._masters,
+          screenAnchor: this._masters ? anchor2 : "paper"
+        },
         this.state
       );
       this.printerKey = key;
@@ -1712,8 +1979,13 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
           show
         ).index);
       }
+      if (this._masters) {
+        this.state.region = this.region();
+        this.state.regionDensity = pd;
+      }
       const key = JSON.stringify([
         this.printerKey,
+        this._masters ? this.state.region : null,
         [p.width, p.height, pd],
         this.state.view,
         this.state.sheet,
@@ -1877,9 +2149,19 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       this.writes.push(w);
       this.version++;
     }
-    /** Keeps both buffers at the canvas's size and the press's density. */
+    /** Keeps both buffers at the canvas's size and the press's density (or the region's, ADR-0014). */
     fit() {
       const p = this.press.p;
+      if (this.press._masters) {
+        const { W, H } = this.press.drumSpace(false);
+        for (const fb of [this.current, this.other]) {
+          if (fb.width !== W || fb.height !== H || fb.density !== 1) {
+            fb.resize(W, H);
+            fb.pixelDensity(1);
+          }
+        }
+        return;
+      }
       const d = this.press.drumDensity();
       fit(p, this.current, d);
       fit(p, this.other, d);
@@ -1912,6 +2194,7 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       u.cell = this.press.display.ppi * pd / this.screen.lpi;
       u.visible = this.visible ? 1 : 0;
       u.invert = this.invert ? 1 : 0;
+      u.version = this.version;
     }
   };
   function rand(a, b, c) {
@@ -1925,6 +2208,6 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
   var DOT = "dot";
   var LINE = "line";
   var SOLID = "solid";
-  var VERSION = "0.2.0-beta.3";
+  var VERSION = "0.2.0-beta.4";
   return __toCommonJS(index_exports);
 })();
