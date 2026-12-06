@@ -83,9 +83,9 @@ key that updates it at the same link; every published deck is listed.
 - **Tooltips:** tip phrases are underlined (`instructionArt`, `wrapLines`); hovering opens the tip as a card
   in the emptiest, best balanced spot (`tipGeom`, weights in `TIP_WEIGHTS`), with an arrow pinned to the
   phrase that inverts what it crosses (`arrowArt`); hidden while a card is dragged. Two rules always hold
-  (`tipGeom`): the tip never covers the mouse pointer (on touch, the tapped phrase), so zoomed in it is only
-  as big as fits beside the pointer; and it holds its place while the landing zooms, moving only as far as
-  it must to stay on screen and off the pointer.
+  (`tipGeom`): the tip stays in place on the landing as the landing zooms, scaling with the instruction cards
+  (zoomed in, only its edge may be on screen: zoom out to read it); and it never covers the mouse pointer,
+  moving aside by just enough if it would.
 
 ### Workarounds to remember
 
