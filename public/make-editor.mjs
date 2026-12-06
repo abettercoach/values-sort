@@ -562,6 +562,7 @@ function control(c, paths) {
     i.type = "checkbox"; i.checked = !!v;
     i.onchange = () => setOn(c, paths, i.checked);
     row.append(i, el("span", null, c.label));
+    if (c.tip) row.title = c.tip;
     return row;
   }
   if (c.kind === "choice" && c.options.length > 4) {
@@ -574,9 +575,10 @@ function control(c, paths) {
   if (c.kind === "choice") {
     const row = el("div", "echips" + (c.icons ? " icons" : ""));
     if (c.label || c.icons) row.append(el("span", null, c.label));
-    for (const [x, text] of c.options) {
+    for (const [x, text, tip] of c.options) {
       const b = el("button", String(x) === String(v) ? "on" : "", c.icons ? null : text);
       if (c.icons) { b.innerHTML = ICONS[`${c.id}-${x}`] ?? text; b.title = text; b.setAttribute("aria-label", text); }
+      if (tip) b.title = tip;
       b.onclick = () => setOn(c, paths, x);
       row.append(b);
     }

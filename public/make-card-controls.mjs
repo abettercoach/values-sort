@@ -4,8 +4,8 @@
 // range is brought inside it, so a typed number can't make a card the press refuses.
 //
 // A control: { id, section, label, kind: "slider" | "choice" | "toggle" | "text" | "font",
-//   min, max, step (sliders) | options: [[value, label]] (choices; icons: shown as icons, the label
-//   their tooltip),
+//   min, max, step (sliders) | options: [[value, label, tip?]] (choices; icons: shown as icons, the
+//   label their tooltip), tip? (a tooltip that explains it),
 //   applies(o, ctx), get(o, ctx), set(o, v, ctx) }
 // ctx: { card (the whole artwork, for its swatches), drums (how many inks the press has) }
 
@@ -118,8 +118,12 @@ export const CONTROLS = [
     slider(`pattern.${k}`, "pattern", label, min, max, st, (o) => isInked(o) && !!o.pattern, (o) => o.pattern?.[k] ?? dflt, (o, v) => { if (o.pattern) o.pattern[k] = v; })),
 
   // print
-  choice("mode", "print", "inks", [["cover", "cover"], ["add", "add"], ["invert", "invert"]], isInked, (o) => o.mode ?? "cover", (o, v) => setOr(o, "mode", v, "cover")),
-  toggle("knockout", "print", "knock out what's under it", isInked, (o) => !!o.knockout, (o, v) => setOr(o, "knockout", v || null)),
+  choice("mode", "print", "inks", [
+    ["cover", "cover", "Its ink replaces the same ink under it."],
+    ["add", "add", "Its ink adds to the same ink under it: the stronger of the two prints."],
+    ["invert", "invert", "Flips its own ink where that ink is already under it. Other inks aren't touched. No effect while knock out is on."],
+  ], isInked, (o) => o.mode ?? "cover", (o, v) => setOr(o, "mode", v, "cover")),
+  { ...toggle("knockout", "print", "knock out what's under it", isInked, (o) => !!o.knockout, (o, v) => setOr(o, "knockout", v || null)), tip: "Clears the other inks under it, so only its own ink prints there. While it's on, invert has no effect." },
   slider("overlap", "print", "overlap", -8, 8, 0.05, isInked, (o) => o.overlap ?? 0, (o, v) => setOr(o, "overlap", v, 0)),
 
   // the card itself (its root frame)

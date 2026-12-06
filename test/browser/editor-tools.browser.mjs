@@ -179,3 +179,12 @@ test("a word in a group: a click picks the group, ⌘-click the word", async () 
   assert.equal(await page.inputValue("#e-panel textarea"), "ACCOUNTABILITY");
   assert.deepEqual(page.errors, []);
 });
+
+test("knockout and the ink modes have tooltips", async () => {
+  const page = await newPage(app.browser);
+  await open(page);
+  await clickCard(page, 250, 190);
+  assert.match(await page.getAttribute("#e-panel .etoggle:has-text('knock out')", "title"), /Clears the other inks/);
+  assert.match(await page.getAttribute("#e-panel .echips button:text-is('invert')", "title"), /Flips its own ink/);
+  assert.deepEqual(page.errors, []);
+});

@@ -146,3 +146,9 @@ test("a deck with every card edited still saves", () => {
   const { deck: ok, errors } = parseDeck(deck, env);
   assert.ok(ok, JSON.stringify(errors?.slice(0, 3)));
 });
+
+test("knockout and the ink modes explain themselves", () => {
+  const C = Object.fromEntries(CONTROLS.map((c) => [c.id, c]));
+  assert.match(C.knockout.tip, /other inks/);
+  for (const [, , tip] of C.mode.options) assert.ok(tip?.length > 10);
+});
