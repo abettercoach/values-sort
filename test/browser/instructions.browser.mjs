@@ -156,3 +156,59 @@ test("on the band: an instruction card's × deletes it, after asking", async () 
   assert.equal(await page.isVisible("#editor"), false, "the editor didn't open");
   assert.deepEqual(page.errors, []);
 });
+
+/** Drags one tile over another, in steps, as a person would. */
+async function dragOnto(page, from, onto) {
+  const a = await page.locator(from).boundingBox(), b = await page.locator(onto).boundingBox();
+  const p = { x: a.x + a.width / 2, y: a.y + a.height / 2 }, q = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  await page.mouse.move(p.x, p.y); await page.mouse.down();
+  for (let i = 1; i <= 12; i++) await page.mouse.move(p.x + ((q.x - p.x) * i) / 12, p.y + ((q.y - p.y) * i) / 12);
+  await page.mouse.up();
+}
+
+test("the strip: the cover and instruction cards on their own, never with the values", async () => {
+  const page = await newPage(app.browser);
+  await openCard(page, 0);
+  const ts = await page.$$eval(".ecard[data-t]", (b) => b.map((x) => x.dataset.t));
+  assert.deepEqual(ts, ["cover", "ins:0", "ins:1", "ins:2"]);
+  assert.equal(await page.textContent("#e-count"), "2 of 4");
+  await page.click("#e-next"); await page.click("#e-next");
+  assert.equal(await page.textContent("#e-name"), "instruction card 3");
+  assert.ok(await page.isDisabled("#e-next"), "the last instruction card is the end of the row");
+  assert.deepEqual(page.errors, []);
+});
+
+test("drag to reorder: instruction cards on the band", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  await page.waitForSelector('[data-face="ins:2"].printed', { timeout: 30000 });
+  const ins0 = (await savedDeck(page)).instructions;
+  await dragOnto(page, '[data-face="ins:0"]', '[data-face="ins:2"]');
+  await saved(page);
+  assert.deepEqual((await savedDeck(page)).instructions, [ins0[1], ins0[2], ins0[0]]);
+  assert.equal(await page.isVisible("#editor"), false, "a drag doesn't open the card");
+  assert.deepEqual(page.errors, []);
+});
+
+test("drag to reorder in the strip: instruction cards (the one being edited goes with its card), and values", async () => {
+  const page = await newPage(app.browser);
+  await openCard(page, 0);
+  const ins0 = (await savedDeck(page)).instructions;
+  await dragOnto(page, '.ecard[data-t="ins:0"]', '.ecard[data-t="ins:1"]');
+  await saved(page);
+  assert.deepEqual((await savedDeck(page)).instructions, [ins0[1], ins0[0], ins0[2]]);
+  assert.equal(await page.textContent("#e-name"), "instruction card 2", "still editing the card that moved");
+  assert.equal(await page.inputValue('#e-panel textarea[data-block="0"]'), ins0[0].blocks[0].text);
+  await page.click("#e-back");
+  await page.waitForSelector("#editor", { state: "hidden" });
+  await page.dblclick(".vcard >> nth=0");
+  await page.waitForSelector("#editor:not([hidden])");
+  const words0 = (await savedDeck(page)).values.map((v) => v.word);
+  const ids = await page.$$eval(".ecard[data-t]", (b) => b.map((x) => x.dataset.t));
+  await dragOnto(page, `.ecard[data-t="${ids[2]}"]`, `.ecard[data-t="${ids[0]}"]`);
+  await saved(page);
+  const words = (await savedDeck(page)).values.map((v) => v.word);
+  assert.deepEqual(words, [words0[2], words0[0], words0[1], ...words0.slice(3)]);
+  assert.equal(await page.textContent("#e-name"), words0[0], "still editing the same value");
+  assert.deepEqual(page.errors, []);
+});

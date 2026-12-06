@@ -9,6 +9,7 @@ import * as E from "./make-card-edit.mjs";
 import * as C from "./make-card-controls.mjs";
 import { newPress, applyPress, fontsOf, CARD } from "./make-print.mjs";
 import { LIMITS } from "./deck.mjs?v=0.1";
+import { reorderable, justDragged } from "./make-reorder.mjs";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -79,8 +80,12 @@ function go(target) {
   fitView();
   show(); renderTop(); renderStrip(); renderPanel();
 }
+/** The cards the strip and ‹ › go through: the cover and instruction cards, or the values (never
+ *  mixed). */
+const introCard = (t) => t === "cover" || t.startsWith("ins:");
+const groupTargets = () => st.hooks.targets().filter((t) => introCard(t) === introCard(st.target));
 function step(d) {
-  const ts = st.hooks.targets(), i = ts.indexOf(st.target);
+  const ts = groupTargets(), i = ts.indexOf(st.target);
   const j = Math.min(ts.length - 1, Math.max(0, i + d));
   if (j !== i) go(ts[j]);
 }
@@ -603,17 +608,21 @@ function setTool(t) {
 // ---- the top bar and the strip ------------------------------------------------------------------
 
 function renderTop() {
-  const ts = st.hooks.targets(), i = ts.indexOf(st.target);
+  const ts = groupTargets(), i = ts.indexOf(st.target);
   $("e-name").textContent = st.hooks.labelOf(st.target);
   $("e-count").textContent = `${i + 1} of ${ts.length}`;
   $("e-prev").disabled = i <= 0; $("e-next").disabled = i >= ts.length - 1;
   const h = st.history.get(st.target);
   $("e-undo").disabled = !h?.undo.length; $("e-redo").disabled = !h?.redo.length;
 }
+/** Redraws the strip, if the editor is open: the deck screen calls it when new stills are printed. */
+export function refreshStrip() { if (editorOpen() && st.target) renderStrip(); }
 function renderStrip() {
-  const row = $("e-cards");
-  row.replaceChildren(...st.hooks.targets().map((t) => {
+  const row = $("e-cards"), intro = introCard(st.target);
+  $("e-strip").querySelector(".caps").textContent = intro ? "cover + instructions" : "the values";
+  row.replaceChildren(...groupTargets().map((t) => {
     const b = el("button", "ecard" + (t === st.target ? " on" : ""));
+    b.dataset.t = t;
     b.title = st.hooks.labelOf(t);
     const face = st.hooks.faceOf(t);
     if (face) {
@@ -623,12 +632,15 @@ function renderStrip() {
       c.getContext("2d").drawImage(face, 6 * k, 6 * k, 150 * k, 150 * k, 0, 0, 128, 128);
       b.append(c);
     } else b.append(el("span", null, st.hooks.labelOf(t)));
-    b.onclick = () => go(t);
+    b.onclick = () => { if (!justDragged(b)) go(t); };
+    if (t !== "cover") { b.dataset.movable = ""; reorderable(b, { list: () => [...row.querySelectorAll(".ecard[data-movable]")], onDrop: (from, to) => reorderStrip(intro, from, to) }); }
     return b;
   }));
   const add = el("button", "ecard add");
-  add.innerHTML = "<b>+</b><span>new value</span>";
-  add.onclick = () => { const id = st.hooks.addValue(); if (id) { go(id); renderStrip(); } };
+  add.innerHTML = intro ? "<b>+</b><span>instruction</span>" : "<b>+</b><span>new value</span>";
+  add.onclick = intro
+    ? () => deckChange(() => st.hooks.addInstruction(groupTargets().length - 2))
+    : () => { const id = st.hooks.addValue(); if (id) { go(id); renderStrip(); } };
   row.append(add);
   row.querySelector(".on")?.scrollIntoView({ inline: "nearest", block: "nearest" });
 }
@@ -1045,6 +1057,20 @@ function addTip() {
   if (had < 0) edit((c) => c.tips.push({ phrase: words, text: "" }));
   const i = had < 0 ? st.cur.tips.length - 1 : had;
   $("e-panel").querySelector(`textarea[data-tip="${i}"]`)?.focus();
+}
+/** A card dragged along the strip, from place to place among the ones that move. Instruction cards
+ *  are known by their place, so the card being edited, and each card's undo, follow theirs. */
+function reorderStrip(intro, from, to) {
+  settle();
+  st.hooks.reorder(intro ? "ins" : "values", from, to);
+  if (intro) {
+    const at = (k) => (k === from ? to : from < k && k <= to ? k - 1 : to <= k && k < from ? k + 1 : k);
+    const hist = new Map();
+    for (const [t, h] of st.history) hist.set(t.startsWith("ins:") ? "ins:" + at(+t.slice(4)) : t, h);
+    st.history = hist;
+    if (isIns()) { st.target = "ins:" + at(insN()); show(); renderPanel(); }
+  }
+  renderTop(); renderStrip();
 }
 /** A change to the deck's instruction cards (a new one, moved, removed): where to go after it. */
 function deckChange(fn) {

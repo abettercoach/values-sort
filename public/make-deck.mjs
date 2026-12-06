@@ -11,7 +11,8 @@ import { parseDeck, LIMITS } from "./deck.mjs?v=0.1";
 import { renameOnCard, wordRuns } from "./make-word.mjs";
 import { env, findMine, updateMine, addMine, removeMine, plainCard, plainCover, isPlainCard, isPlainCover } from "./make-store.mjs";
 import { setPress, printCard, enqueue, TILE } from "./make-print.mjs";
-import { openEditor, wireEditor } from "./make-editor.mjs";
+import { openEditor, wireEditor, refreshStrip } from "./make-editor.mjs";
+import { reorderable, justDragged } from "./make-reorder.mjs";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -116,7 +117,8 @@ function renderBand() {
     t.dataset.face = "ins:" + i;
     const first = c.blocks[0];
     t.title = (first ? (first.type === "text" ? first.text : first.items.join(" · ")) + "\n" : "") + "double-click to edit";
-    t.addEventListener("dblclick", (e) => { if (!e.target.closest(".del")) editCard("ins:" + i); });
+    t.addEventListener("dblclick", (e) => { if (!e.target.closest(".del") && !justDragged(t)) editCard("ins:" + i); });
+    reorderable(t, { list: () => [...ins.querySelectorAll(".ins-card:not(.add)")], onDrop: (from, to) => moveInstructionTo(from, to) });
     const del = el("button", "del", "×");
     del.title = "delete this instruction card";
     del.setAttribute("aria-label", `Delete instruction card ${i + 1}`);
@@ -197,6 +199,20 @@ function addInstruction(after) {
   changed(); renderBand(); printAll();
   return "ins:" + at;
 }
+/** Instruction card `from` to place `to` (the others shift along). */
+function moveInstructionTo(from, to) {
+  const list = ed.deck.instructions;
+  if (from === to || !list[from] || to < 0 || to >= list.length) return;
+  list.splice(to, 0, ...list.splice(from, 1));
+  changed(); renderBand(); printAll();
+}
+/** Value `from` to place `to`, by their order in the deck. */
+function moveValueTo(from, to) {
+  const list = ed.deck.values;
+  if (from === to || !list[from] || to < 0 || to >= list.length) return;
+  list.splice(to, 0, ...list.splice(from, 1));
+  changed(); renderGrid();
+}
 function moveInstruction(i, d) {
   const list = ed.deck.instructions, j = i + d;
   if (j < 0 || j >= list.length) return "ins:" + i;
@@ -240,6 +256,7 @@ function printAll() {
       ed.faces.set(art, { sig, canvas });
       if (g === ed.gen) put(ed.tiles.get(v.id), canvas);
     }
+    if (g === ed.gen) refreshStrip();
   });
 }
 
@@ -433,6 +450,8 @@ const editorHooks = {
   /** A card's artwork; an instruction card's words ({ blocks, tips }). */
   cardOf: (t) => (t === "cover" ? coverOf() : insIndex(t) >= 0 ? ed.deck.instructions[insIndex(t)] : cardOf(valueOf(t))),
   addInstruction, moveInstruction, removeInstruction,
+  /** Reorders the instruction cards ("ins") or the values ("values"): from place to place. */
+  reorder: (kind, from, to) => (kind === "ins" ? moveInstructionTo(from, to) : moveValueTo(from, to)),
   flush: () => save(),
   /** The card's latest still: printed for its card as it is, or the one on its tile meanwhile. */
   faceOf: (t) => {

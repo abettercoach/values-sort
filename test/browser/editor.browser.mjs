@@ -97,7 +97,12 @@ test("moving between cards, editing the cover, and back to the deck", async () =
   assert.equal(await page.textContent("#e-name"), "adaptability");
   await page.click("#e-next");
   assert.equal(await page.textContent("#e-name"), "adventure");
-  await page.click(".ecard >> nth=0");
+  // The strip holds the values only: the cover is opened from the deck screen.
+  assert.deepEqual(await page.$$eval(".ecard[data-t]", (b) => b.map((x) => x.dataset.t).filter((t) => t === "cover" || t.startsWith("ins:"))), []);
+  await page.click("#e-back");
+  await page.waitForSelector("#editor", { state: "hidden" });
+  await page.dblclick("[data-face=cover]");
+  await page.waitForSelector("#editor:not([hidden])");
   assert.equal(await page.textContent("#e-name"), "the cover");
   await page.click("[data-tool=text]");
   const p = await cardPoint(page, 60, 320);
