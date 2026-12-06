@@ -17,6 +17,9 @@ dev:
 # Lint, typecheck, and test: run before every PR
 check: lint typecheck test test-browser
 
+# What CI runs: `check` without the browser tests (those run locally only)
+check-ci: lint typecheck test
+
 # Run all tests
 test:
     node --test "test/*.test.js" "server/*.test.js"

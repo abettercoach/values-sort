@@ -61,7 +61,7 @@ Every command is a `just` recipe (`justfile`). Tools come from mise (`mise.toml`
 | `just setup` | Install dependencies from `package-lock.json` |
 | `just dev` | Run the server (`server/index.js`) at http://localhost:8000 |
 | `just check` | Lint + typecheck + all tests. **Run before calling anything done.** |
-| `just test` / `just test-browser` / `just lint` / `just typecheck` | The parts of `check`. `test-browser` runs the maker in headless Chromium (`test/browser/`). Lint (`tools/check.mjs`): JSON parses, JS and `index.html` scripts compile, Node pins match. No typecheck yet. |
+| `just test` / `just test-browser` / `just lint` / `just typecheck` | The parts of `check`. `test-browser` runs the maker in headless Chromium (`test/browser/`), locally only: CI runs `just check-ci` (everything else). Lint (`tools/check.mjs`): JSON parses, JS and `index.html` scripts compile, Node pins match. No typecheck yet. |
 | `just labels` | Create or update the GitHub labels |
 
 New dependencies: pin exact versions, and only versions published at least 7 days ago.
