@@ -47,7 +47,7 @@ const G2 = {
   ins: null, // the instruction pile on the landing: [{ j, x, y, rot, home }] in the landing's units, bottom to top
   insW: 0, insHome: [0, 0], // its cards' size and its home, in the landing's units
   lcam: null, // the landing's own camera: { x, y, z, z0 } (z0: where it started)
-  tipAt: null, // where the open tip's card was put when it opened: { tip, lx, ly }, its centre on the landing
+  tipAt: null, // where the open tip's card was put when it opened: { tip, lx, ly, turn }, from its card's centre (tipSpot)
   itip: null, // the open tip on the landing: { c, tip, lx, ly } (where on its card it was opened, card units)
   lit: new Set(), // card instances put down during the landing: at full ink while the black is still thinning
   turns: new Map(), // value index -> { from, at }: cards easing into their turn after being put down
@@ -999,88 +999,52 @@ function phraseBox(t) {
   }
   return [x0, y0, x1, y1];
 }
-/** The spot on a card where a tip was opened, on screen: its card's place now (dragged, panned or zoomed). */
-function tipAnchor(t) {
-  const p = insPos(t.c), k = (insGeom().s / CARD) * p.k;
-  return rotPt(p.x + (t.lx - CARD / 2) * k, p.y + (t.ly - CARD / 2) * k, p.x, p.y, p.rot);
-}
-/** Where the tip card lies: the instruction cards' size, a little turned. It's placed once, when the tip
- *  opens, and then stays in place on the landing: it never moves with the pointer, and it pans and
- *  zooms with the instruction cards (zoomed in, most of it may be off screen: zoom out to read it).
- *  It's never under the pointer, because it's placed clear of the box around its phrase, and the tip
- *  is only open while the pointer is on the phrase.
- *  Where it opens: the nearest empty spot to its phrase. Spots on a grid are scored (lower is better) by:
- *    overlap: how much it would cover (the instruction cards, the deck, the button; the card it explains
- *             counts four times),
- *    pull:    how far it is from its phrase, in card widths, so it opens beside the cards, not across the screen,
- *    balance: a light tie-break: how far everything's centre of weight would sit from the screen's centre. */
-const TIP_WEIGHTS = { overlap: 10, pull: 2, balance: 1 };
-const TIP_GAP = 14, TIP_TURN = 1.07; // clear of the phrase by this much; a card turned 4° reaches this much wider than its side
+/** Where the tip card lies: tucked under the card it explains, as if slipped out from beneath it. It's
+ *  the instruction cards' size, a little more turned than its card, and drawn just under it in the pile.
+ *  It tries the card's sides in one order (right, left, below, above), lined up with its phrase, and
+ *  takes the first that's clear (on screen, not under the cards above it in the pile); along that side it
+ *  slides as far as it must to be clear, and no further. It's placed once, when the tip opens, relative to
+ *  its card: it pans and zooms with the cards. */
+const TIP_SIDES = [[1, 0, 4], [-1, 0, -4], [0, 1, 3], [0, -1, -3]]; // right, left, below, above: the way out, and the extra turn
+const TIP_TUCK = 0.035; // how much of the tip stays under its card, of its side: within its blank margin
 function tipGeom(t) {
-  const side = insGeom().s, h = side / 2, m = 16, rot = -4, L = G2.lcam, z = L.z;
-  if (!t) return { x: W / 2, y: H / 2, side, rot };
-  const put = G2.tipAt;
-  if (put && put.tip === t.tip) return { x: (put.lx - L.x) * z, y: (put.ly - L.y) * z, side, rot };
-  // The phrase's box, and how far the tip's centre must be from its centre to clear it.
-  const [px0, py0, px1, py1] = phraseBox(t), pcx = (px0 + px1) / 2, pcy = (py0 + py1) / 2;
-  const rx = (px1 - px0) / 2 + h * TIP_TURN + TIP_GAP, ry = (py1 - py0) / 2 + h * TIP_TURN + TIP_GAP;
-  const covers = (x, y) => Math.abs(x - pcx) < rx && Math.abs(y - pcy) < ry;
-  // What's on screen: boxes (centre, half-size) with how much they weigh against covering them.
-  const box = (x, y, hw, hh, w) => ({ x, y, hw, hh, w });
-  const things = [];
-  for (const c of G2.ins) { const p = insPos(c), half = (insGeom().s * p.k) / 2; things.push(box(p.x, p.y, half, half, c === t.c ? 4 : 1)); }
+  const T = insGeom().s, p = insPos(t.c), S = insGeom().s * p.k;
+  if (!G2.tipAt || G2.tipAt.tip !== t.tip) G2.tipAt = { tip: t.tip, ...tipSpot(t, p, S, T) };
+  const put = G2.tipAt, [x, y] = rotPt(p.x + put.lx, p.y + put.ly, p.x, p.y, p.rot);
+  return { x, y, side: T, rot: p.rot + put.turn };
+}
+/** The spot for a tip: { lx, ly } its centre from its card's centre in the card's own frame (unturned),
+ *  and turn, its extra turn. */
+function tipSpot(t, p, S, T) {
+  // The phrase's centre, in the card's frame.
+  const [px0, py0, px1, py1] = phraseBox(t), [fx, fy] = rotPt((px0 + px1) / 2, (py0 + py1) / 2, p.x, p.y, -p.rot).map((v, i) => v - (i ? p.y : p.x));
+  // What it shouldn't go under (the cards above its card in the pile, the deck, the button) or over (the
+  // cards below; less), as screen boxes: centre, half-size, weight.
+  const above = G2.ins.indexOf(t.c), things = [];
+  G2.ins.forEach((c, j) => { if (c === t.c) return; const q = insPos(c), h = (insGeom().s * q.k) / 2; things.push({ x: q.x, y: q.y, hw: h, hh: h, w: j > above ? 1 : 0.4 }); });
   const pile = pileGeom(), hb = helpGeom();
-  things.push(box(pile.cx, pile.cy, pile.s / 2, pile.s / 2, 1), box(hb.cx, hb.cy, hb.r, hb.r, 1));
-  // Area on screen (for weight) and overlap with a spot.
+  things.push({ x: pile.cx, y: pile.cy, hw: pile.s / 2, hh: pile.s / 2, w: 1 }, { x: hb.cx, y: hb.cy, hw: hb.r, hh: hb.r, w: 1 });
   const span = (a0, a1, lo, hi) => Math.max(0, Math.min(a1, hi) - Math.max(a0, lo));
-  const visible = (b) => span(b.x - b.hw, b.x + b.hw, 0, W) * span(b.y - b.hh, b.y + b.hh, 0, H);
-  let mass = 0, mx = 0, my = 0;
-  for (const b of things) { const a = visible(b); mass += a; mx += a * b.x; my += a * b.y; }
-  const diag = Math.hypot(W, H), area = side * side;
-  const score = (x, y) => {
-    let cover = 0;
-    for (const b of things) cover += b.w * span(x - h, x + h, b.x - b.hw, b.x + b.hw) * span(y - h, y + h, b.y - b.hh, b.y + b.hh);
-    const cx = (mx + area * x) / (mass + area), cy = (my + area * y) / (mass + area);
-    return TIP_WEIGHTS.overlap * (cover / area) + TIP_WEIGHTS.balance * (Math.hypot(cx - W / 2, cy - H / 2) / diag) + TIP_WEIGHTS.pull * (Math.hypot(x - pcx, y - pcy) / side);
+  const m = 12, h = T / 2, area = T * T;
+  const cost = (x, y) => {
+    let c = (area - span(x - h, x + h, m, W - m) * span(y - h, y + h, m, H - m)) / area * 2; // off screen
+    for (const b of things) c += (b.w * span(x - h, x + h, b.x - b.hw, b.x + b.hw) * span(y - h, y + h, b.y - b.hh, b.y + b.hh)) / area;
+    return c;
   };
-  const lo = [h + m, h + m], hi = [Math.max(h + m, W - h - m), Math.max(h + m, H - h - m)], step = Math.max(24, side / 4);
-  const inX = (v) => Math.min(hi[0], Math.max(lo[0], v)), inY = (v) => Math.min(hi[1], Math.max(lo[1], v));
-  // The spots: the grid, and the four right beside the phrase (the grid can step over them).
-  const spots = [];
-  for (let y = lo[1]; y <= hi[1] + 0.5; y += step) for (let x = lo[0]; x <= hi[0] + 0.5; x += step) spots.push([x, y]);
-  spots.push([inX(pcx - rx - 0.5), inY(pcy)], [inX(pcx + rx + 0.5), inY(pcy)], [inX(pcx), inY(pcy - ry - 0.5)], [inX(pcx), inY(pcy + ry + 0.5)]);
-  const free = spots.filter(([x, y]) => !covers(x, y));
+  const out = S / 2 + T / 2 - T * TIP_TUCK, reach = S / 2 + T / 2 - T * 0.45; // along its side it keeps at least 45% against the card
   let best = null;
-  for (const [x, y] of free.length ? free : spots) { const v = score(x, y); if (!best || v < best.v) best = { x, y, v }; }
-  let { x, y } = best;
-  // No room on screen clear of the phrase (zoomed far in): beside it anyway, the shorter way, partly off screen.
-  if (covers(x, y)) {
-    const dx = x - pcx, dy = y - pcy;
-    if (rx - Math.abs(dx) <= ry - Math.abs(dy)) x = pcx + (dx < 0 ? -1 : 1) * (rx + 0.5); else y = pcy + (dy < 0 ? -1 : 1) * (ry + 0.5);
-  }
-  G2.tipAt = { tip: t.tip, lx: L.x + x / z, ly: L.y + y / z };
-  return { x, y, side, rot };
-}
-/** The open tip's card, and an arrow from the phrase that opened it (wherever its card is now) to the tip
- *  card's nearest side. The arrow inverts the landing (white over the black, black over a card). */
-function tipArt(t) {
-  const g = tipGeom(t), q = (v) => Math.round(v * 10) / 10;
-  const s = insGeom().s, p = insPos(t.c), [ax, ay] = tipAnchor(t);
-  // The tip card's side facing the phrase: the middle of that side.
-  const [lx, ly] = rotPt(ax, ay, g.x, g.y, -g.rot), dx = lx - g.x, dy = ly - g.y, h = g.side / 2;
-  const local = Math.abs(dx) > Math.abs(dy) ? [g.x + Math.sign(dx) * h, g.y] : [g.x, g.y + Math.sign(dy) * h];
-  const [ex, ey] = rotPt(local[0], local[1], g.x, g.y, g.rot);
-  return { arrow: [...arrowArt([q(ax), q(ay), q(ex), q(ey)], q(Math.max(2, 3 * (g.side / CARD))), p, s * p.k)] };
-}
-/** An arrow that inverts what it crosses: white over the landing's black, and on the instruction card
- *  (centre p, side `side`, turned p.rot) black over paper and white over the card's type. */
-function arrowArt(points, weight, p, side) {
-  const landing = S.press.drums.length, line = { type: "line", points, weight, arrow: "end", mode: "invert" };
-  const card = { type: "rect", x: p.x - side / 2, y: p.y - side / 2, w: side, h: side, rotate: p.rot };
-  return [
-    { ...line, inks: { [landing]: 1 } },
-    { type: "group", mask: [card], items: [{ ...line, inks: { [landing]: 1 } }, { ...line, inks: { 1: 1 } }] },
-  ];
+  TIP_SIDES.forEach(([dx, dy, turn], rank) => {
+    // Lined up with the phrase: its top a little above the phrase's line (or its left edge, below and above).
+    const want = dx ? fy + T * 0.3 : fx + T * 0.25;
+    for (let s = 0; s <= 8; s++) for (const sign of s ? [1, -1] : [1]) {
+      const along = Math.max(-reach, Math.min(reach, want + sign * s * T * 0.08));
+      const lx = dx ? dx * out : along, ly = dx ? along : dy * out;
+      const [x, y] = rotPt(p.x + lx, p.y + ly, p.x, p.y, p.rot);
+      const v = cost(x, y) + rank * 0.06 + (Math.abs(along - want) / T) * 0.1;
+      if (!best || v < best.v - 1e-9) best = { v, lx, ly, turn };
+    }
+  });
+  return best;
 }
 /** The black, the instruction pile and the button, in screen pixels. */
 function placeLanding(order, used) {
@@ -1091,17 +1055,18 @@ function placeLanding(order, used) {
   if (a > 0.004) put("black", { ...ARTWORK, items: [{ type: "rect", x: 0, y: 0, w: W, h: H, inks: { [S.press.drums.length]: Math.round(a * 1000) / 1000 } }] }, { x: 0, y: 0 }, `${W}x${H}:${a.toFixed(3)}`);
   if (G2.ins && G2.intro > 0.02) {
     const s = insGeom().s;
+    // The open tip, tucked just under its card (hidden while a card is being dragged; back on release,
+    // placed afresh for where things are then).
+    const dragging = G2.drag && G2.drag.kind !== "pan" && G2.drag.kind !== "pinch";
+    const tip = G2.itip && G2.intro > 0.5 && !dragging ? G2.itip : null;
     for (const c of G2.ins) {
+      if (tip && c === tip.c) {
+        const g = tipGeom(tip), k = g.side / CARD;
+        put("tip", tipCard(tip.tip), { x: g.x - (CARD / 2) * k, y: g.y - (CARD / 2) * k, scale: k, rotate: g.rot }, tip.tip.text);
+      }
       const p = insPos(c), k = (s / CARD) * p.k;
       put("ins:" + c.j, AB.ins[c.j], { x: p.x - (CARD / 2) * k, y: p.y - (CARD / 2) * k, scale: k, rotate: p.rot });
     }
-  }
-  // Hidden while a card is being dragged; back on release, in the best spot for where things are then.
-  const dragging = G2.drag && G2.drag.kind !== "pan" && G2.drag.kind !== "pinch";
-  if (G2.itip && G2.intro > 0.5 && !dragging) {
-    const g = tipGeom(G2.itip), k = g.side / CARD, a = tipArt(G2.itip), arrow = { ...ARTWORK, items: a.arrow };
-    put("tip", tipCard(G2.itip.tip), { x: g.x - (CARD / 2) * k, y: g.y - (CARD / 2) * k, scale: k, rotate: g.rot }, G2.itip.tip.text);
-    put("tipArrow", arrow, { x: 0, y: 0 }, JSON.stringify(arrow));
   }
   const art = buttonArt(G2.intro);
   put("button", art, { x: 0, y: 0 }, JSON.stringify(art));
