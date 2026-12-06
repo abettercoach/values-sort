@@ -40,7 +40,7 @@ const G2 = {
   hud: [], // landing page, pile, help button and end card, rebuilt as the view changes
   ins: null, // the instruction pile on the landing: [{ j, x, y, rot, home }] in board units, bottom to top
   insW: 0, insHome: [0, 0], // its cards' size and its home, in board units
-  itip: null, // the open tip on the landing: { c, tip, px, py }
+  itip: null, // the open tip on the landing: { c, tip, lx, ly } (where on its card it was opened, card units)
   lit: new Set(), // card instances put down during the landing: at full ink while the black is still thinning
   turns: new Map(), // value index -> { from, at }: cards easing into their turn after being put down
   deckUp: 0, deckUpTo: 0, // how far the deck has risen out of the corner on the landing (0 peeking, 1 up)
@@ -373,7 +373,7 @@ ov.addEventListener("pointerdown", (e) => {
   if (ART && G2.intro > 0.5 && e.pointerType === "touch") {
     // On touch there's no hover: a tap on a tip phrase opens it, a tap anywhere else closes it.
     const t = !(G2.top && onPile(sx, sy)) ? tipUnder(sx, sy) : null;
-    if (t) { G2.itip = { ...t, px: sx, py: sy, at: sy }; assemble(); return; }
+    if (t) { G2.itip = t; assemble(); return; }
     if (G2.itip) { G2.itip = null; assemble(); }
   }
   if (ART && G2.intro > 0.5 && !(G2.top && onPile(sx, sy))) {
@@ -453,7 +453,7 @@ ov.addEventListener("pointermove", (e) => {
     // On the landing, a tip phrase under the pointer opens its tip; the arrow follows the pointer.
     if (ART && G2.intro > 0.5) {
       const t = !(G2.top && onPile(sx, sy)) ? tipUnder(sx, sy) : null;
-      if (t || G2.itip) { G2.itip = t ? { ...t, px: sx, py: sy, at: t.tip === G2.itip?.tip ? G2.itip.at : sy } : null; assemble(); }
+      if (t || G2.itip) { G2.itip = t; assemble(); }
     }
     const onIns = ART && G2.intro > 0.5 && !(G2.top && onPile(sx, sy)) && insAt(sx, sy) !== null;
     ov.style.cursor = tip ? "default" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
@@ -951,30 +951,42 @@ function tipUnder(sx, sy) {
     const lx = (rx - p.x) / k + CARD / 2, ly = (ry - p.y) / k + CARD / 2;
     if (lx < 0 || ly < 0 || lx > CARD || ly > CARD) continue;
     const tip = AB.insTips[c.j].find((t) => t.boxes.some((b) => lx >= b.x && lx <= b.x + b.w && ly >= b.y && ly <= b.y + b.h));
-    return tip ? { c, tip } : null; // the topmost card answers, tip or not
+    return tip ? { c, tip, lx, ly } : null; // the topmost card answers, tip or not
   }
   return null;
 }
-/** The open tip, beside its card: a paper box with a black edge and the tip's text, and an arrow from
- *  the pointer to it, inverting the landing (white over the black, black over a card). */
+/** A tip as a card: the instruction cards' stock, its text shrunk to fit if it's long. Cached per tip. */
+const TIP_CARDS = new Map();
+function tipCard(tip) {
+  let a = TIP_CARDS.get(tip);
+  if (a) return a;
+  const INSET = 28;
+  let size = 22;
+  while (size > 13 && wrapLines(tip.text, size, CARD - 2 * INSET, "Space Grotesk").lines.length * size * 1.3 > CARD - 2 * INSET) size -= 1;
+  const art = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: CARD, h: CARD, corner: 8, items: [
+    { type: "text", x: 0, y: 0, w: CARD, h: CARD, text: tip.text, font: "Space Grotesk", weight: 400, size, leading: 1.3, inks: { 1: 1 }, inset: INSET },
+  ] }] };
+  a = riso.artwork.parse(insStock(art)).artwork;
+  TIP_CARDS.set(tip, a);
+  return a;
+}
+/** Where the tip card lies: above the deck in the corner, whichever card opened it, a little turned. */
+function tipGeom() {
+  const u = screenUnit(), pile = pileGeom(), side = 330 * u, top = H - 178 * u - pile.s / 2; // the deck's top, raised
+  return { x: Math.min(W - side / 2 - 24 * u, pile.cx - 30 * u), y: Math.max(side / 2 + 16, top - 24 * u - side / 2), side, rot: -4 };
+}
+/** The open tip's card, and an arrow from the phrase that opened it (wherever its card is now) to the tip
+ *  card's nearest side. The arrow inverts the landing (white over the black, black over a card). */
 function tipArt(t) {
-  // A companion beside its card, as in the original landing: the same box for every phrase on a card (at
-  // least the card's height, its top level with the card's), so every arrow ends at the same point, the
-  // middle of the box's near side, wherever the phrase is.
-  const s = insGeom().s, p = insPos(t.c), side = s * p.k, k = side / CARD, q = (v) => Math.round(v * 10) / 10;
-  const size = 22 * k, pad = 28 * k, bw = side, gap = 40 * k;
-  const n = wrapLines(t.tip.text, size, bw - 2 * pad, "Space Grotesk").lines.length, bh = Math.max(side, n * size * 1.3 + 2 * pad);
-  let bx = p.x + side / 2 + gap;
-  if (bx + bw > W - 16) bx = p.x - side / 2 - gap - bw;
-  const by = Math.max(16, Math.min(H - bh - 16, p.y - side / 2));
-  const box = { x: q(bx), y: q(by), w: q(bw), h: q(bh), corner: q(8 * k) };
-  const end = bx > p.x ? [bx, by + bh / 2] : [bx + bw, by + bh / 2];
-  return { ...ARTWORK, items: [
-    { type: "rect", ...box, swatch: "paper", knockout: true },
-    { type: "rect", ...box, stroke: q(2.5 * k), inks: { 0: 1 } },
-    { type: "text", x: q(bx), y: q(by), w: q(bw), h: q(bh), text: t.tip.text, font: "Space Grotesk", weight: 400, size: q(size), leading: 1.3, inks: { 1: 1 }, inset: q(pad) },
-    ...arrowArt([q(t.px), q(t.py), q(end[0]), q(end[1])], q(Math.max(2, 3 * k)), p, side),
-  ] };
+  const g = tipGeom(), q = (v) => Math.round(v * 10) / 10;
+  // The phrase, on screen: its card's place now (dragged, panned or zoomed), from the card's units.
+  const s = insGeom().s, p = insPos(t.c), k = (s / CARD) * p.k;
+  const [ax, ay] = rotPt(p.x + (t.lx - CARD / 2) * k, p.y + (t.ly - CARD / 2) * k, p.x, p.y, p.rot);
+  // The tip card's side facing the phrase: the middle of that side.
+  const [lx, ly] = rotPt(ax, ay, g.x, g.y, -g.rot), dx = lx - g.x, dy = ly - g.y, h = g.side / 2;
+  const local = Math.abs(dx) > Math.abs(dy) ? [g.x + Math.sign(dx) * h, g.y] : [g.x, g.y + Math.sign(dy) * h];
+  const [ex, ey] = rotPt(local[0], local[1], g.x, g.y, g.rot);
+  return { arrow: [...arrowArt([q(ax), q(ay), q(ex), q(ey)], q(Math.max(2, 3 * (g.side / CARD))), p, s * p.k)] };
 }
 /** An arrow that inverts what it crosses: white over the landing's black, and on the instruction card
  *  (centre p, side `side`, turned p.rot) black over paper and white over the card's type. */
@@ -1000,7 +1012,11 @@ function placeLanding(order, used) {
       put("ins:" + c.j, AB.ins[c.j], { x: p.x - (CARD / 2) * k, y: p.y - (CARD / 2) * k, scale: k, rotate: p.rot });
     }
   }
-  if (G2.itip && G2.intro > 0.5) { const t = tipArt(G2.itip); put("tip", t, { x: 0, y: 0 }, JSON.stringify(t)); }
+  if (G2.itip && G2.intro > 0.5) {
+    const g = tipGeom(), k = g.side / CARD, a = tipArt(G2.itip), arrow = { ...ARTWORK, items: a.arrow };
+    put("tip", tipCard(G2.itip.tip), { x: g.x - (CARD / 2) * k, y: g.y - (CARD / 2) * k, scale: k, rotate: g.rot }, G2.itip.tip.text);
+    put("tipArrow", arrow, { x: 0, y: 0 }, JSON.stringify(arrow));
+  }
   const art = buttonArt(G2.intro);
   put("button", art, { x: 0, y: 0 }, JSON.stringify(art));
 }
