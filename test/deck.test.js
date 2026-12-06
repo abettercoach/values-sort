@@ -1,0 +1,109 @@
+// The deck file: what parseDeck accepts, refuses and cleans up.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createContext, runInContext } from "node:vm";
+import { parseDeck, newDeck, dealt, LIMITS } from "../public/deck.mjs";
+
+const pub = new URL("../public/", import.meta.url);
+const read = (f) => readFileSync(new URL(f, pub), "utf8");
+const ctx = {};
+ctx.globalThis = ctx;
+createContext(ctx);
+runInContext(read("riso-strands.js"), ctx);
+runInContext(read("riso-strands-artwork.js"), ctx);
+const env = { artwork: ctx.riso.artwork, inks: Object.keys(ctx.riso.inks), papers: Object.keys(ctx.riso.papers) };
+const def = () => JSON.parse(read("decks/default.json"));
+const paths = (r) => r.errors.map((e) => e.path);
+
+test("the default deck parses, trusted and untrusted, from an object or its text", () => {
+  for (const untrusted of [false, true]) {
+    const r = parseDeck(def(), env, { untrusted });
+    assert.deepEqual(r.errors, []);
+    assert.equal(r.deck.values.length, 11);
+    assert.equal(r.deck.instructions.length, 3);
+  }
+  assert.deepEqual(parseDeck(read("decks/default.json"), env).errors, []);
+});
+
+test("a new deck parses", () => {
+  assert.deepEqual(parseDeck(newDeck("Mine"), env).errors, []);
+});
+
+test("not a deck, another schema or another version is refused", () => {
+  assert.deepEqual(paths(parseDeck("{", env)), [""]);
+  assert.deepEqual(paths(parseDeck([], env)), [""]);
+  assert.deepEqual(paths(parseDeck({ ...def(), schema: "x" }, env)), ["schema"]);
+  assert.deepEqual(paths(parseDeck({ ...def(), version: 1 }, env)), ["version"]);
+});
+
+test("press names must be the app's", () => {
+  const d = def();
+  d.press.inks[2] = "glitter";
+  d.press.paper = "vellum";
+  assert.deepEqual(paths(parseDeck(d, env)), ["press.inks[2]", "press.paper"]);
+});
+
+test("press numbers are clamped, boil is checked", () => {
+  const d = def();
+  d.press.drums[0].lpi = 500;
+  d.press.texture.edges = -3;
+  const r = parseDeck(d, env);
+  assert.equal(r.deck.press.drums[0].lpi, 80);
+  assert.equal(r.deck.press.texture.edges, 0);
+  d.press.texture.boil = "wild";
+  assert.deepEqual(paths(parseDeck(d, env)), ["press.texture.boil"]);
+});
+
+test("value ids are required, well formed and unique", () => {
+  const d = def();
+  d.values[1].id = d.values[0].id;
+  d.values[2].id = "has space";
+  delete d.values[3].id;
+  assert.deepEqual(paths(parseDeck(d, env)), ["values[1].id", "values[2].id", "values[3].id"]);
+});
+
+test("a value needs a word; hidden values are kept but not dealt", () => {
+  const d = def();
+  d.values[0].word = "";
+  assert.deepEqual(paths(parseDeck(d, env)), ["values[0].word"]);
+  const e = def();
+  e.values[4].hidden = true;
+  const r = parseDeck(e, env);
+  assert.equal(r.deck.values.length, 11);
+  assert.equal(dealt(r.deck).length, 10);
+  assert.ok(!dealt(r.deck).some((v) => v.id === e.values[4].id));
+});
+
+test("bad artwork on a card is reported under that card", () => {
+  const d = def();
+  d.values[0].card = { schema: "something-else", items: "none" };
+  const r = parseDeck(d, env, { untrusted: true });
+  assert.equal(r.deck, null);
+  assert.ok(r.errors.every((e) => e.path.startsWith("values[0].card")));
+});
+
+test("instruction cards: text and list blocks, tips with a phrase and text", () => {
+  const d = def();
+  d.instructions[0].blocks.push({ type: "list", items: ["one", "two"] });
+  assert.deepEqual(parseDeck(d, env).errors, []);
+  d.instructions[0].blocks.push({ type: "image", src: "x" });
+  d.instructions[1].tips[0].phrase = "";
+  assert.deepEqual(paths(parseDeck(d, env)), ["instructions[0].blocks[2].type", "instructions[1].tips[0].phrase"]);
+});
+
+test("limits: too many values, too long a word, too big a file", () => {
+  const d = def();
+  d.values = Array.from({ length: LIMITS.values + 1 }, (_, i) => ({ id: "v" + i, word: "w" }));
+  assert.deepEqual(paths(parseDeck(d, env)), ["values"]);
+  const e = def();
+  e.values[0].word = "x".repeat(LIMITS.name + 1);
+  assert.deepEqual(paths(parseDeck(e, env)), ["values[0].word"]);
+  assert.deepEqual(paths(parseDeck(" ".repeat(LIMITS.bytes + 1), env)), [""]);
+});
+
+test("unknown fields: kept from our own files, dropped from someone else's", () => {
+  const d = { ...def(), notes: "draft" };
+  assert.equal(parseDeck(d, env).deck.notes, "draft");
+  assert.equal(parseDeck(d, env, { untrusted: true }).deck.notes, undefined);
+});

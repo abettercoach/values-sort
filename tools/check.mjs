@@ -29,6 +29,11 @@ for (const f of files("public", ".js")) {
   count++;
   try { new vm.Script(readFileSync(f, "utf8"), { filename: f }); } catch (e) { fail(f, e); }
 }
+// public/*.mjs are ES modules shared by the browser and the server (the deck file's checker).
+for (const f of files("public", ".mjs")) {
+  count++;
+  try { execFileSync(process.execPath, ["--check", f], { stdio: "pipe" }); } catch (e) { fail(f, e.stderr?.toString() || e); }
+}
 
 const html = readFileSync("public/index.html", "utf8");
 const inline = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)];
