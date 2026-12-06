@@ -1,0 +1,84 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as E from "../public/make-card-edit.mjs";
+
+const card = (...items) => ({ schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: 360, h: 360, items }] });
+const box = (x, y, w = 20, h = 20, type = "rect") => ({ type, x, y, w, h });
+
+test("align: one object lines up with the card; several with each other", () => {
+  const c = card(box(10, 10), box(100, 50, 40, 40));
+  E.align(c, [[0, 0]], "center", false);
+  assert.equal(c.items[0].items[0].x, 170);
+  E.align(c, [[0, 0], [0, 1]], "top", false);
+  assert.deepEqual(c.items[0].items.map((o) => o.y), [10, 10]);
+  E.align(c, [[0, 0], [0, 1]], "bottom", true);
+  assert.deepEqual(c.items[0].items.map((o) => o.y + o.h), [360, 360]);
+});
+
+test("spread: equal gaps between the outermost two", () => {
+  const c = card(box(0, 0), box(30, 0), box(200, 0));
+  E.spread(c, [[0, 0], [0, 1], [0, 2]], true);
+  assert.deepEqual(c.items[0].items.map((o) => o.x), [0, 100, 200]);
+});
+
+test("order: front, back, to front, to back", () => {
+  const a = box(0, 0), b = box(1, 0), d = box(2, 0);
+  const c = card(a, b, d);
+  assert.deepEqual(E.reorder(c, [[0, 0]], "front"), [[0, 1]]);
+  assert.deepEqual(c.items[0].items, [b, a, d]);
+  E.reorder(c, [[0, 1]], "toFront");
+  assert.deepEqual(c.items[0].items, [b, d, a]);
+  E.reorder(c, [[0, 2]], "toBack");
+  assert.deepEqual(c.items[0].items, [a, b, d]);
+});
+
+test("group and ungroup keep the order and where things are", () => {
+  const a = box(0, 0), b = box(1, 0), d = box(2, 0);
+  const c = card(a, b, d);
+  const g = E.group(c, [[0, 0], [0, 2]]);
+  assert.deepEqual(g, [0, 1]);
+  assert.deepEqual(c.items[0].items[0], b);
+  assert.deepEqual(c.items[0].items[1].items, [a, d]);
+  E.moveBy(E.at(c, g), 5, 5);
+  assert.equal(a.x, 5);
+  const back = E.ungroup(c, g);
+  assert.equal(back.length, 2);
+  assert.deepEqual(c.items[0].items, [b, a, d]);
+});
+
+test("a shape in a group becomes its mask, and back", () => {
+  const circle = box(10, 10, 100, 100, "ellipse"), rings = box(0, 0, 200, 200, "ellipse");
+  const c = card({ type: "group", items: [rings, circle] });
+  assert.equal(E.makeMask(c, [0, 0, 1]), true);
+  const g = c.items[0].items[0];
+  assert.equal(g.items.length, 1);
+  assert.deepEqual(g.mask, [{ type: "ellipse", x: 10, y: 10, w: 100, h: 100 }]);
+  assert.equal(E.makeMask(c, [0, 0]), false); // a group isn't a shape
+  assert.equal(E.unmask(c, [0, 0], 0), true);
+  assert.equal(g.mask, undefined);
+  assert.equal(g.items.length, 2);
+});
+
+test("only shapes in a group can be a mask", () => {
+  const c = card(box(0, 0), { type: "text", x: 0, y: 0, w: 10, h: 10, text: "hi" });
+  assert.equal(E.makeMask(c, [0, 0]), false);
+  const g = card({ type: "group", items: [{ type: "text", x: 0, y: 0, w: 10, h: 10, text: "hi" }, box(0, 0)] });
+  assert.equal(E.makeMask(g, [0, 0, 0]), false);
+});
+
+test("a turned box is measured as it prints", () => {
+  const b = E.boxOf({ type: "rect", x: 0, y: 0, w: 100, h: 0, rotate: 90 });
+  assert.ok(Math.abs(b.w) < 1e-9 && Math.abs(b.h - 100) < 1e-9);
+});
+
+test("layers: top first, groups opened", () => {
+  const c = card(box(0, 0), { type: "group", items: [box(1, 0), box(2, 0)] });
+  assert.deepEqual(E.layers(c).map((l) => [l.path.join("."), l.depth]), [["0.1", 0], ["0.1.1", 1], ["0.1.0", 1], ["0.0", 0]]);
+});
+
+test("remove takes several objects out, deepest and last first", () => {
+  const c = card(box(0, 0), { type: "group", items: [box(1, 0), box(2, 0)] }, box(3, 0));
+  E.remove(c, [[0, 0], [0, 1, 0], [0, 2]]);
+  assert.equal(c.items[0].items.length, 1);
+  assert.equal(c.items[0].items[0].items.length, 1);
+});

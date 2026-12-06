@@ -14,27 +14,36 @@ let base; // the room's press settings (cards.json), under what a deck's press n
 const printer = { sk: null, press: null, art: null, screens: "" };
 const backs = new Map(); // back artwork by ink, parsed once
 
-/** Loads the room's press settings and starts the hidden press in `host`. */
+/** Loads the room's press settings and fonts, and starts the hidden press in `host`. */
 export async function startPrinter(host) {
-  base = (await (await fetch("cards.json")).json()).press;
+  const room = await (await fetch("cards.json")).json();
+  base = room.press;
+  await Promise.all((room.fonts ?? []).map(addFont));
   await new Promise((ok) => new p5((sk) => {
     sk.setup = () => { sk.createCanvas(SQUARE, SQUARE, sk.WEBGL); sk.noLoop(); printer.sk = sk; ok(); };
   }, host));
 }
 
-/** The press set to a deck's: its inks, paper, screens, drums and texture over the room's settings
- *  (as play.js prints a deck). A new press only when the screens change. */
-export function setPress(p) {
-  if (!printer.press || printer.screens !== p.screens.join()) {
-    printer.art?.remove(); printer.press?.remove();
-    printer.press = riso.createPress(printer.sk, {
-      inks: p.inks, paper: p.paper, screens: p.screens, seed: base.seed,
-      sheet: [(SQUARE * 25.4) / 96, (SQUARE * 25.4) / 96], display: { quality: base.quality, ppi: 96 },
-    });
-    printer.art = riso.artwork(printer.press, { defaultFont: "Space Grotesk" });
-    printer.screens = p.screens.join();
-  }
-  const press = printer.press, slop = p.texture.registration;
+/** The site's own fonts that aren't in a stylesheet (Zorzal, Sato), from cards.json's list. */
+async function addFont(f) {
+  try {
+    const face = new FontFace(f.family, `url(${f.url})`, { weight: String(f.weight || 400), style: f.italic ? "italic" : "normal" });
+    document.fonts.add(await face.load());
+  } catch (e) { console.warn("font", f.family, e); }
+}
+
+/** A new press on sketch `sk` for a deck's press `p`, its sheet `side` CSS px square. */
+export function newPress(sk, p, side) {
+  return riso.createPress(sk, {
+    inks: p.inks, paper: p.paper, screens: p.screens, seed: base.seed,
+    sheet: [(side * 25.4) / 96, (side * 25.4) / 96], display: { quality: base.quality, ppi: 96 },
+  });
+}
+
+/** Sets any press to a deck's: its inks, paper, drums and texture over the room's settings (as
+ *  play.js prints a deck). Still: nothing boils. */
+export function applyPress(press, p) {
+  const slop = p.texture.registration;
   press.drums.forEach((d, i) => {
     const b = base.drums[i], s = p.drums[i];
     d.ink = p.inks[i]; d.screen.lpi = s.lpi; d.screen.angle = s.angle; d.density = s.density;
@@ -45,6 +54,17 @@ export function setPress(p) {
   press.effects = { ...base.fx, edges: p.texture.edges, tooth: p.texture.tooth, mottle: base.fx.mottle > 0 ? base.fx.mottle : false };
   press.boil = {}; // a still: nothing boils
   press.updateColors();
+}
+
+/** The hidden press set to a deck's press. A new press only when the screens change. */
+export function setPress(p) {
+  if (!printer.press || printer.screens !== p.screens.join()) {
+    printer.art?.remove(); printer.press?.remove();
+    printer.press = newPress(printer.sk, p, SQUARE);
+    printer.art = riso.artwork(printer.press, { defaultFont: "Space Grotesk" });
+    printer.screens = p.screens.join();
+  }
+  applyPress(printer.press, p);
 }
 
 /** A card back: a pattern in one of the deck's inks, like the pile's. */

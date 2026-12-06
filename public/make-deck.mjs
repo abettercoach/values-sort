@@ -11,6 +11,7 @@ import { parseDeck, LIMITS } from "./deck.mjs?v=0.1";
 import { renameOnCard, wordRuns } from "./make-word.mjs";
 import { env, findMine, updateMine, addMine, removeMine, plainCard, plainCover, isPlainCard, isPlainCover } from "./make-store.mjs";
 import { setPress, printCard, enqueue, TILE } from "./make-print.mjs";
+import { openEditor, wireEditor } from "./make-editor.mjs";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -53,6 +54,7 @@ export async function openDeck(route, ui) {
 }
 export function closeDeck() {
   ed.gen++;
+  $("editor").hidden = true; document.body.classList.remove("in-editor");
   closePanels();
   $("deck").hidden = true;
   $("home").hidden = false;
@@ -104,6 +106,8 @@ function renderBand() {
   band.replaceChildren();
   const cover = el("div", "cover-tile");
   cover.dataset.face = "cover";
+  cover.title = "the cover · double-click to edit";
+  cover.addEventListener("dblclick", () => editCard("cover"));
   band.append(cover);
   const ins = el("div", "ins");
   ed.deck.instructions.forEach((c, i) => {
@@ -313,24 +317,58 @@ $("s-design").onclick = () => ed.sel && editCard(ed.sel);
 let reprintTimer = 0;
 const reprintSoon = () => { clearTimeout(reprintTimer); reprintTimer = setTimeout(printAll, 250); };
 
-function newValue() {
+/** Adds a value with a plain card of its word. Returns its id. */
+function addValue() {
+  if (ed.deck.values.length >= LIMITS.values) return null;
   const ids = new Set(ed.deck.values.map((v) => v.id));
   let n = ed.deck.values.length + 1, id;
   do id = "v" + String(n++).padStart(3, "0"); while (ids.has(id));
   const word = "new value";
   ed.deck.values.push({ id, word, meaning: "", hidden: false, card: plainCard(word) });
   renderGrid(); changed(); printAll();
+  return id;
+}
+function newValue() {
+  const id = addValue();
+  if (!id) return;
   select(id);
   ed.tiles.get(id)?.scrollIntoView({ block: "nearest" });
   $("s-word").select(); $("s-word").focus();
 }
 
-/** Where the card editor will open. It isn't built yet: for now this says so. */
+// ---- the card editor (make-editor.mjs) ---------------------------------------------------------
+
+const coverOf = () => ed.deck.cover ?? plainCover(ed.deck.name, ed.deck.line);
+const valueOf = (id) => ed.deck.values.find((x) => x.id === id);
+const editorHooks = {
+  get deck() { return ed.deck; },
+  targets: () => ["cover", ...ed.deck.values.map((v) => v.id)],
+  labelOf: (t) => (t === "cover" ? "the cover" : valueOf(t)?.word ?? ""),
+  cardOf: (t) => (t === "cover" ? coverOf() : cardOf(valueOf(t))),
+  /** The card's latest still: printed for its card as it is, or the one on its tile meanwhile. */
+  faceOf: (t) => {
+    if (t === "cover") return document.querySelector("[data-face=cover] canvas");
+    const v = valueOf(t), f = v && ed.faces.get(cardOf(v));
+    return f?.sig === pressSig() ? f.canvas : ed.tiles.get(t)?.querySelector("canvas") ?? null;
+  },
+  save: (t, card) => {
+    if (t === "cover") ed.deck.cover = card;
+    else { const v = valueOf(t); if (!v) return; v.card = card; }
+    changed(); reprintSoon();
+  },
+  addValue: () => addValue(),
+  close: (t) => {
+    renderGrid(); printAll();
+    if (t && t !== "cover") { select(t); ed.tiles.get(t)?.scrollIntoView({ block: "nearest" }); }
+  },
+};
+wireEditor();
+
+/** Opens the card editor on a value's card (or "cover"). */
 function editCard(id) {
-  const v = ed.deck.values.find((x) => x.id === id);
-  if (!v) return;
-  select(id);
-  ed.ui.notice("The card editor comes next.", `Double-click a card, or “edit card” in the strip, to design “${v.word}”.`);
+  if (id !== "cover" && !valueOf(id)) return;
+  closePanels();
+  openEditor(editorHooks, id);
 }
 
 // ---- top bar: …, press, public, play -----------------------------------------------------------
@@ -347,7 +385,7 @@ $("deck-back").onclick = (e) => { e.preventDefault(); save(); ed.ui.home(); };
 $("deck-more").onclick = (e) => { e.stopPropagation(); $("deck-menu").hidden = !$("deck-menu").hidden; };
 document.addEventListener("pointerdown", (e) => { if (!$("deck-menu").hidden && !e.target.closest("#deck-menu, #deck-more")) $("deck-menu").hidden = true; });
 addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || $("deck").hidden || document.querySelector(".popup:not([hidden])")) return;
+  if (e.key !== "Escape" || e.defaultPrevented || $("deck").hidden || !$("editor").hidden || document.querySelector(".popup:not([hidden])")) return;
   if (!$("deck-menu").hidden) $("deck-menu").hidden = true;
   else if (!$("strip").hidden) closeStrip();
   else if (!$("panel").hidden) togglePress();

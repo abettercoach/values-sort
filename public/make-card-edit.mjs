@@ -1,0 +1,192 @@
+// Changes to a card's artwork in the card editor: plain functions on the artwork JSON (riso-artwork:
+// a root frame, card.items[0], with the card's objects in it). An object is named by its path:
+// [0, i] for the root frame's i-th object, [0, i, j] for the j-th object in group i, and so on.
+// Each function changes the card it's given; the editor keeps a copy for undo.
+
+export const MASKABLE = new Set(["rect", "ellipse", "triangle"]);
+const D2R = Math.PI / 180;
+
+/** The object at a path, or null. */
+export function at(card, path) {
+  let o = { items: card.items };
+  for (const i of path) { o = o?.items?.[i]; if (!o) return null; }
+  return o;
+}
+/** The list an object is in, and its index there. */
+export function slot(card, path) {
+  const parent = at(card, path.slice(0, -1)) ?? (path.length === 1 ? { items: card.items } : null);
+  return { list: parent?.items ?? null, i: path[path.length - 1], parent };
+}
+const samePath = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+const parentKey = (p) => p.slice(0, -1).join(",");
+
+/** Moves an object (a group: everything in it, masks too) by dx, dy card units. */
+export function moveBy(o, dx, dy) {
+  if (!o || (!dx && !dy)) return;
+  if (o.type === "group") {
+    for (const c of o.items ?? []) moveBy(c, dx, dy);
+    for (const m of o.mask ?? []) { m.x = (m.x ?? 0) + dx; m.y = (m.y ?? 0) + dy; }
+  } else if (o.type === "line") {
+    o.points = o.points.map((v, k) => v + (k % 2 ? dy : dx));
+  } else { o.x = (o.x ?? 0) + dx; o.y = (o.y ?? 0) + dy; }
+}
+
+/** An object's box on the card, turned as it prints: { x, y, w, h } around it. */
+export function boxOf(o) {
+  if (!o) return null;
+  if (o.type === "group") {
+    const boxes = (o.items ?? []).map(boxOf).filter(Boolean);
+    return boxes.length ? union(boxes) : null;
+  }
+  if (o.type === "line") {
+    const xs = o.points.filter((_, k) => k % 2 === 0), ys = o.points.filter((_, k) => k % 2 === 1);
+    return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+  }
+  const x = o.x ?? 0, y = o.y ?? 0, w = o.w ?? 0, h = o.h ?? 0, a = (o.rotate ?? 0) * D2R;
+  if (!a) return { x, y, w, h };
+  const cx = x + w / 2, cy = y + h / 2, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+  const W = w * c + h * s, H = w * s + h * c;
+  return { x: cx - W / 2, y: cy - H / 2, w: W, h: H };
+}
+export function union(boxes) {
+  const x0 = Math.min(...boxes.map((b) => b.x)), y0 = Math.min(...boxes.map((b) => b.y));
+  const x1 = Math.max(...boxes.map((b) => b.x + b.w)), y1 = Math.max(...boxes.map((b) => b.y + b.h));
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+/** The card's own box: its root frame. */
+export const cardBox = (card) => ({ x: 0, y: 0, w: card.items[0].w, h: card.items[0].h });
+
+/** Lines objects up: how is left, center, right, top, middle or bottom; with each other, or with
+ *  the card (one object always lines up with the card). */
+export function align(card, paths, how, withCard) {
+  const objs = paths.map((p) => at(card, p)).filter(Boolean);
+  if (!objs.length) return;
+  const ref = withCard || objs.length === 1 ? cardBox(card) : union(objs.map(boxOf));
+  for (const o of objs) {
+    const b = boxOf(o);
+    const dx = how === "left" ? ref.x - b.x : how === "center" ? ref.x + ref.w / 2 - (b.x + b.w / 2) : how === "right" ? ref.x + ref.w - (b.x + b.w) : 0;
+    const dy = how === "top" ? ref.y - b.y : how === "middle" ? ref.y + ref.h / 2 - (b.y + b.h / 2) : how === "bottom" ? ref.y + ref.h - (b.y + b.h) : 0;
+    moveBy(o, dx, dy);
+  }
+}
+
+/** Spreads three or more objects out evenly, across or down, between the outermost two. */
+export function spread(card, paths, across) {
+  const objs = paths.map((p) => at(card, p)).filter(Boolean);
+  if (objs.length < 3) return;
+  const k = across ? "x" : "y", d = across ? "w" : "h";
+  const items = objs.map((o) => ({ o, b: boxOf(o) })).sort((a, b) => a.b[k] - b.b[k]);
+  const first = items[0].b, last = items[items.length - 1].b;
+  const total = items.reduce((s, it) => s + it.b[d], 0);
+  const gap = (last[k] + last[d] - first[k] - total) / (items.length - 1);
+  let pos = first[k];
+  for (const it of items) {
+    const delta = pos - it.b[k];
+    moveBy(it.o, across ? delta : 0, across ? 0 : delta);
+    pos += it.b[d] + gap;
+  }
+}
+
+/** Moves objects in their list: "front" and "back" one step, "toFront" and "toBack" all the way. The
+ *  last object in a list prints on top. Returns the objects' new paths. */
+export function reorder(card, paths, where) {
+  const byParent = new Map();
+  for (const p of paths) (byParent.get(parentKey(p)) ?? byParent.set(parentKey(p), []).get(parentKey(p))).push(p);
+  const out = [];
+  for (const group of byParent.values()) {
+    const { list } = slot(card, group[0]);
+    const chosen = new Set(group.map((p) => list[p[p.length - 1]]));
+    let next;
+    if (where === "toFront") next = [...list.filter((o) => !chosen.has(o)), ...list.filter((o) => chosen.has(o))];
+    else if (where === "toBack") next = [...list.filter((o) => chosen.has(o)), ...list.filter((o) => !chosen.has(o))];
+    else {
+      next = [...list];
+      const step = where === "front" ? 1 : -1;
+      const idx = next.map((o, i) => (chosen.has(o) ? i : -1)).filter((i) => i >= 0);
+      for (const i of step > 0 ? idx.reverse() : idx) {
+        const j = i + step;
+        if (j < 0 || j >= next.length || chosen.has(next[j])) continue;
+        [next[i], next[j]] = [next[j], next[i]];
+      }
+    }
+    list.splice(0, list.length, ...next);
+    const base = group[0].slice(0, -1);
+    for (const o of chosen) out.push([...base, list.indexOf(o)]);
+  }
+  return out;
+}
+
+/** Puts objects in one list into a new group, where the topmost of them was. Returns its path. */
+export function group(card, paths) {
+  if (paths.length < 2 || new Set(paths.map(parentKey)).size > 1) return null;
+  const { list } = slot(card, paths[0]);
+  const idx = paths.map((p) => p[p.length - 1]).sort((a, b) => a - b);
+  const items = idx.map((i) => list[i]);
+  const g = { type: "group", items };
+  for (const i of [...idx].reverse()) list.splice(i, 1);
+  const where = idx[idx.length - 1] - (idx.length - 1);
+  list.splice(where, 0, g);
+  return [...paths[0].slice(0, -1), where];
+}
+
+/** Takes a group's objects out into its list, where it was; its mask shapes come back as shapes on
+ *  top. Returns the objects' paths. */
+export function ungroup(card, path) {
+  const g = at(card, path);
+  if (g?.type !== "group") return [path];
+  const { list, i } = slot(card, path);
+  const back = (g.mask ?? []).map(fromMaskShape);
+  const items = [...(g.items ?? []), ...back];
+  list.splice(i, 1, ...items);
+  return items.map((_, k) => [...path.slice(0, -1), i + k]);
+}
+
+/** Makes a box, oval or triangle in a group that group's mask: only what's inside it prints. */
+export function makeMask(card, path) {
+  const o = at(card, path), { list, i, parent } = slot(card, path);
+  if (!o || !MASKABLE.has(o.type) || parent?.type !== "group") return false;
+  const m = { type: o.type, x: o.x ?? 0, y: o.y ?? 0, w: o.w, h: o.h };
+  if (o.corner) m.corner = o.corner;
+  if (o.rotate) m.rotate = o.rotate;
+  if (o.points) m.points = o.points;
+  list.splice(i, 1);
+  (parent.mask ??= []).push(m);
+  return true;
+}
+const fromMaskShape = (m) => ({ ...m, inks: { 0: 1 } });
+/** Turns a group's k-th mask shape back into a shape, on top of the group. */
+export function unmask(card, groupPath, k) {
+  const g = at(card, groupPath);
+  if (!g?.mask?.[k]) return false;
+  const [m] = g.mask.splice(k, 1);
+  if (!g.mask.length) delete g.mask;
+  (g.items ??= []).push(fromMaskShape(m));
+  return true;
+}
+
+/** Removes objects. */
+export function remove(card, paths) {
+  const sorted = [...paths].sort((a, b) => (samePath(a.slice(0, -1), b.slice(0, -1)) ? b[b.length - 1] - a[a.length - 1] : b.length - a.length));
+  for (const p of sorted) { const { list, i } = slot(card, p); list?.splice(i, 1); }
+}
+
+/** Adds an object on top of the card. Returns its path. */
+export function add(card, o) {
+  const list = card.items[0].items;
+  list.push(o);
+  return [0, list.length - 1];
+}
+
+/** Every object's path, top first as the layers list shows them, with its depth. */
+export function layers(card) {
+  const out = [];
+  const walk = (items, path, depth) => {
+    for (let i = items.length - 1; i >= 0; i--) {
+      const p = [...path, i], o = items[i];
+      out.push({ path: p, o, depth });
+      if (o.type === "group") walk(o.items ?? [], p, depth + 1);
+    }
+  };
+  walk(card.items[0].items ?? [], [0], 0);
+  return out;
+}
