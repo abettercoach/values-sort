@@ -1,0 +1,160 @@
+{
+  "schema": "values-sort-deck",
+  "version": 0,
+  "name": "built-in cards",
+  "line": "the instruction cards every deck ends with",
+  "language": "en",
+  "press": {
+    "inks": [
+      "black",
+      "black",
+      "black",
+      "black"
+    ],
+    "paper": "natural",
+    "screens": [
+      "dot",
+      "line",
+      "grain",
+      "dot"
+    ],
+    "drums": [
+      {
+        "lpi": 28,
+        "angle": 45,
+        "density": 1
+      },
+      {
+        "lpi": 28,
+        "angle": 15,
+        "density": 1
+      },
+      {
+        "lpi": 28,
+        "angle": 0,
+        "density": 1
+      },
+      {
+        "lpi": 28,
+        "angle": 75,
+        "density": 1
+      }
+    ],
+    "texture": {
+      "edges": 1,
+      "tooth": 0.35,
+      "registration": 0.25,
+      "boil": "subtle"
+    }
+  },
+  "cover": null,
+  "instructions": [
+    {
+      "heading": "~",
+      "headingSize": "small",
+      "headingAlign": "center",
+      "place": "center",
+      "blocks": [
+        {
+          "type": "text",
+          "text": "this deck was custom-made with",
+          "size": "small",
+          "align": "center"
+        },
+        {
+          "type": "text",
+          "text": "\"what matters\"",
+          "size": "small",
+          "align": "center",
+          "space": "none",
+          "bold": [
+            [
+              0,
+              14
+            ]
+          ]
+        },
+        {
+          "type": "text",
+          "text": "an interactive coaching tool by",
+          "size": "small",
+          "align": "center"
+        },
+        {
+          "type": "text",
+          "text": "iris e. fernández valdés",
+          "size": "small",
+          "align": "center",
+          "space": "none",
+          "italic": [
+            [
+              0,
+              24
+            ]
+          ]
+        },
+        {
+          "type": "text",
+          "text": "- click to make your own - ",
+          "size": "small",
+          "align": "center"
+        }
+      ],
+      "tips": [],
+      "links": [
+        {
+          "phrase": "click to make your own",
+          "url": "/make"
+        }
+      ]
+    },
+    {
+      "heading": "acknowledgements",
+      "headingSize": "small",
+      "blocks": [
+        {
+          "type": "text",
+          "text": "content: \niris was first exposed to values card sorting exercises through health and wellness coaching, but they have an interesting history...\n\nform:\naesthetics draw heavily from the traditions of risograph printing, screen printing, and block printing, and they are lightly inspired by lineages of Puerto Rican and Caribbean graphic design.",
+          "size": "xsmall",
+          "bold": [
+            [
+              0,
+              9
+            ],
+            [
+              145,
+              150
+            ]
+          ],
+          "italic": [
+            [
+              10,
+              14
+            ]
+          ]
+        },
+        {
+          "type": "text",
+          "text": "to learn more about this project \nand how and why it was made\nclick here",
+          "size": "xsmall",
+          "align": "right",
+          "bold": [
+            [
+              62,
+              72
+            ]
+          ],
+          "italic": [
+            [
+              62,
+              72
+            ]
+          ]
+        }
+      ],
+      "tips": [],
+      "links": []
+    }
+  ],
+  "values": []
+}

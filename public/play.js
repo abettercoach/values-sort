@@ -49,6 +49,8 @@ const G2 = {
   lcam: null, // the landing's own camera: { x, y, z, z0 } (z0: where it started)
   tipAt: null, // where the open tip's card was put when it opened: { tip, lx, ly, turn }, from its card's centre (tipSpot)
   pins: new Map(), // tips kept on the landing (clicked): tip → its card in G2.ins
+  ilink: null, // the link under the pointer on the landing: { c, link, lx, ly }
+  linkArm: null, // a link elsewhere clicked once: the next click opens it
   muted: null, // a tip just taken off the landing: it doesn't open again until the pointer leaves its phrase
   itip: null, // the open tip on the landing: { c, tip, lx, ly } (where on its card it was opened, card units)
   lit: new Set(), // card instances put down during the landing: at full ink while the black is still thinning
@@ -383,6 +385,8 @@ ov.addEventListener("pointerdown", (e) => {
   if (onHelp(sx, sy)) { showIntro(G2.introTo < 0.5); return; }
   if (ART && G2.intro > 0.5 && e.pointerType === "touch") {
     // On touch there's no hover: a tap on a tip phrase opens it, a tap anywhere else closes it.
+    const l = !(G2.top && onPile(sx, sy)) ? linkUnder(sx, sy) : null;
+    if (l) { followLink(l); return; }
     const t = !(G2.top && onPile(sx, sy)) ? tipUnder(sx, sy) : null;
     if (t && (G2.pins.has(t.tip) || (G2.itip?.tip === t.tip && G2.itip.c === t.c))) { togglePin(G2.itip?.tip === t.tip ? G2.itip : t); return; }
     if (t) { setTip(t); assemble(); return; }
@@ -391,10 +395,10 @@ ov.addEventListener("pointerdown", (e) => {
   if (ART && G2.intro > 0.5 && !(G2.top && onPile(sx, sy))) {
     const j = insAt(sx, sy);
     if (j !== null) {
-      const tip = tipUnder(sx, sy); // pressed on a tip's phrase: a click (no drag) keeps or takes off its tip
+      const tip = tipUnder(sx, sy); // pressed on a tip's phrase: a click (no drag) keeps or takes off its tip; on a link, follows it
       const c = G2.ins.splice(j, 1)[0]; G2.ins.push(c); // brought to the top
       const [lx, ly] = toLanding(sx, sy);
-      G2.drag = { kind: "ins", ic: c, off: [c.x - lx, c.y - ly], sx, sy, moved: false, tip };
+      G2.drag = { kind: "ins", ic: c, off: [c.x - lx, c.y - ly], sx, sy, moved: false, tip, link: tip ? null : linkUnder(sx, sy) };
       assemble(); return;
     }
   }
@@ -479,6 +483,10 @@ ov.addEventListener("pointermove", (e) => {
       if (G2.muted && phrase?.tip !== G2.muted) G2.muted = null;
       const t = phrase && phrase.tip !== G2.muted ? phrase : null;
       if (t || G2.itip) { setTip(t); assemble(); }
+      // A link under the pointer: its label shows where it goes (and stops asking once left).
+      const l = !phrase && !(G2.top && onPile(sx, sy)) ? linkUnder(sx, sy) : null;
+      if (l?.link !== G2.ilink?.link) { G2.ilink = l; if (G2.linkArm && l?.link !== G2.linkArm) G2.linkArm = null; assemble(); }
+      if (l) phrase = l;
     }
     const onIns = ART && G2.intro > 0.5 && !(G2.top && onPile(sx, sy)) && insAt(sx, sy) !== null;
     ov.style.cursor = tip ? "default" : phrase ? "pointer" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
@@ -501,6 +509,7 @@ ov.addEventListener("pointerup", (e) => {
   if (e.pointerType === "touch") G2.primary = null;
   const d = G2.drag; G2.drag = null; ov.style.cursor = "default";
   if (!d) return;
+  if (d.kind === "ins" && !d.moved && d.link) { followLink(d.link); return; }
   if (d.kind === "ins" && !d.moved && d.tip) { togglePin(G2.itip?.tip === d.tip.tip ? G2.itip : d.tip); return; }
   if (d.kind === "ins") { G2.tipAt = null; assemble(); return; } // the tip comes back, placed afresh
   if (d.kind === "new" && ART && d.intro0 > 0.5 && !((d.progress || 0) >= 0.5 && !onPile(e.clientX, e.clientY))) {
@@ -964,6 +973,49 @@ function insAt(sx, sy) {
   }
   return null;
 }
+/** The link under a point on screen, on the topmost instruction card there: { c, link, lx, ly } or null. */
+function linkUnder(sx, sy) {
+  if (!G2.ins || !AB.insLinks) return null;
+  const s = insGeom().s;
+  for (let j = G2.ins.length - 1; j >= 0; j--) {
+    const c = G2.ins[j], p = insPos(c), k = (s / CARD) * p.k, [rx, ry] = rotPt(sx, sy, p.x, p.y, -p.rot);
+    const lx = (rx - p.x) / k + CARD / 2, ly = (ry - p.y) / k + CARD / 2;
+    if (lx < 0 || ly < 0 || lx > CARD || ly > CARD) continue;
+    const link = AB.insLinks[c.j].find((l) => l.boxes.some((b) => lx >= b.x && lx <= b.x + b.w && ly >= b.y && ly <= b.y + b.h));
+    return link ? { c, link, lx, ly } : null; // the topmost card answers
+  }
+  return null;
+}
+/** Where a link goes, if it may: a page of this site, or an https:// address (the deck checker allows
+ *  only these; checked again here, before anything opens). */
+function linkTarget(url) {
+  if (typeof url !== "string") return null;
+  if (url.startsWith("/") && !url.startsWith("//") && !url.startsWith("/\\")) return { url, here: true, shown: location.host + url };
+  try { const u = new URL(url); return u.protocol === "https:" && !u.username && !u.password ? { url: u.href, here: false, shown: u.host + (u.pathname === "/" ? "" : u.pathname) } : null; } catch { return null; }
+}
+/** A click on a link: a page of this site opens; an address elsewhere asks first (the label under the
+ *  words says where, and a second click opens it). Always in a new tab: the sort stays as it is. */
+function followLink(m) {
+  const to = linkTarget(m.link.url);
+  if (!to) return;
+  if (!to.here && G2.linkArm !== m.link) { G2.linkArm = m.link; G2.ilink = m; assemble(); return; }
+  G2.linkArm = null;
+  window.open(to.url, "_blank", "noopener,noreferrer");
+  assemble();
+}
+/** The label under a link's words: where it goes, or, asked, whether to leave for it. */
+function linkLabel(m) {
+  const to = linkTarget(m.link.url);
+  if (!to) return null;
+  const where = to.shown.length > 48 ? to.shown.slice(0, 47) + "…" : to.shown;
+  const text = G2.linkArm === m.link ? `leave for ${where}? click again` : `${where} ↗`;
+  const size = 14, pad = 8, w = wrapLines(text, size, 1e9, "Space Grotesk", 500).width(text) + 2 * pad, h = size * 1.3 + 2 * pad - 4;
+  const [x0, , x1, y1] = phraseBox(m), x = Math.max(8, Math.min(W - w - 8, (x0 + x1) / 2 - w / 2)), y = Math.min(H - h - 8, y1 + 6);
+  return { ...ARTWORK, items: [
+    { type: "rect", x, y, w, h, corner: 4, inks: { 1: 1 } },
+    { type: "text", x, y: y + 1, w, h, text, font: "Space Grotesk", weight: 500, size, align: "center", inset: pad - 2, swatch: "paper", knockout: true },
+  ] };
+}
 /** The tip under a point on screen, on the topmost instruction card there: { c, tip } or null. */
 function tipUnder(sx, sy) {
   if (!G2.ins || !AB.insTips) return null;
@@ -1008,7 +1060,7 @@ function togglePin(t) {
   }
   const g = tipGeom(t), [lx, ly] = toLanding(g.x, g.y);
   let j = PIN_ART.get(t.tip);
-  if (j === undefined) { j = AB.ins.length; AB.ins.push(tipCard(t.tip)); AB.insTips.push([]); PIN_ART.set(t.tip, j); }
+  if (j === undefined) { j = AB.ins.length; AB.ins.push(tipCard(t.tip)); AB.insTips.push([]); AB.insLinks.push([]); PIN_ART.set(t.tip, j); }
   const c = { j, x: lx, y: ly, rot: g.rot, home: false };
   G2.ins.push(c); // on top, where it was showing
   G2.pins.set(t.tip, c);
@@ -1046,7 +1098,7 @@ function arrowArt(points, weight, p, side) {
 function phraseBox(t) {
   const p = insPos(t.c), k = (insGeom().s / CARD) * p.k;
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const b of t.tip.boxes) for (const [bx, by] of [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h]]) {
+  for (const b of (t.tip ?? t.link).boxes) for (const [bx, by] of [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h]]) {
     const [x, y] = rotPt(p.x + (bx - CARD / 2) * k, p.y + (by - CARD / 2) * k, p.x, p.y, p.rot);
     x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
   }
@@ -1124,6 +1176,9 @@ function placeLanding(order, used) {
     const at = pin ? insPos(pin) : null;
     const arrow = tip && tipArrow(tip, pin ? { x: at.x, y: at.y, side: insGeom().s * at.k, rot: at.rot } : tipGeom(tip));
     if (arrow) { const a = { ...ARTWORK, items: arrow }; put("tipArrow", a, { x: 0, y: 0 }, JSON.stringify(a)); }
+    // A link under the pointer: where it goes.
+    const label = G2.ilink && G2.intro > 0.5 && !dragging ? linkLabel(G2.ilink) : null;
+    if (label) put("linkLabel", label, { x: 0, y: 0 }, JSON.stringify(label));
   }
   const art = buttonArt(G2.intro);
   put("button", art, { x: 0, y: 0 }, JSON.stringify(art));
@@ -1199,9 +1254,13 @@ async function startArt(deck) {
   await document.fonts.ready;
   // The instruction pile: the cover on top, then the instruction cards in order beneath it. Built once
   // the fonts are in, so the tips' underlines are measured as the type prints.
-  const built = deck.instructions.map((c, n) => instructionArt(c, n + 1));
-  const cover = deck.cover ? [{ art: deck.cover, tips: [] }] : [];
+  // The deck's own instruction cards, then the ones every deck ends with.
+  await instructionCards.ready;
+  const own = deck.instructions.filter((c) => !instructionCards.isStandard(c)); // a copy of a built-in card shows once
+  const built = [...own, ...instructionCards.STANDARD].map((c, n) => instructionArt(c, n + 1));
+  const cover = deck.cover ? [{ art: deck.cover, tips: [], links: [] }] : [];
   AB.insTips = [...cover, ...built].map((b) => b.tips);
+  AB.insLinks = [...cover, ...built].map((b) => b.links);
   AB.ins = [...cover, ...built].map((b) => riso.artwork.parse(insStock(b.art)).artwork);
   const tilt = [1.5, -2, 3, -1, 2.5, -3, 1, -2.5];
   G2.ins = AB.ins.map((_, j) => ({ j, x: 0, y: 0, rot: tilt[j % tilt.length], home: true })).reverse(); // drawn bottom to top

@@ -8,7 +8,7 @@
 import * as E from "./make-card-edit.mjs";
 import * as C from "./make-card-controls.mjs";
 import { newPress, applyPress, fontsOf, CARD } from "./make-print.mjs";
-import { LIMITS } from "./deck.mjs?v=0.1";
+import { LIMITS, linkOk } from "./deck.mjs?v=0.1";
 import { reorderable, justDragged } from "./make-reorder.mjs";
 import { renameOnCard, wordRuns } from "./make-word.mjs";
 import { plainCard } from "./make-store.mjs";
@@ -668,7 +668,7 @@ function setTab(t) {
 }
 function renderPanel() {
   const box = $("e-panel");
-  if (box.contains(document.activeElement) && document.activeElement.matches("textarea, input[type=number], input.eheading, input.eword") && st.pending != null) return; // mid-typing: leave the fields be
+  if (box.contains(document.activeElement) && document.activeElement.matches("textarea, input[type=number], input.eheading, input.eword, input.eurl") && st.pending != null) return; // mid-typing: leave the fields be
   box.replaceChildren(...(isIns() ? insPanel() : st.tab === "layers" ? layersTab() : styleTab()));
   nameFirstTab();
   renderTop();
@@ -1117,12 +1117,13 @@ function insTools() {
     sp.append(...[2, 3, 1, 4].map((i) => sp.children[i])); // – S M L
     const words = el("div", "echips");
     words.append(el("span", null, "words"));
-    for (const [k, label, title, fn] of [["bold", "B", "bold (⌘B)", () => markWords("bold")], ["italic", "I", "italic (⌘I)", () => markWords("italic")], ["tip", "+ tip", "a tip on the selected words", addTip]]) {
+    for (const [k, label, title, fn] of [["bold", "B", "bold (⌘B)", () => markWords("bold")], ["italic", "I", "italic (⌘I)", () => markWords("italic")], ["tip", "+ tip", "a tip on the selected words", addTip], ["link", "+ link", "a link on the selected words", addLink]]) {
       const b = el("button", "m-" + k, label);
       b.dataset.mark = k; b.title = title;
       b.addEventListener("pointerdown", (e) => e.preventDefault()); // the selection stays
       b.onclick = fn;
       if (k === "tip") b.disabled = st.cur.tips.length >= LIMITS.tips;
+      if (k === "link") b.disabled = (st.cur.links ?? []).length >= LIMITS.links;
       words.append(b);
     }
     bar.append(sp, words);
@@ -1210,6 +1211,24 @@ function insPanel() {
   });
   out.push(section("tips", c.tips.length ? null : el("div", "hint", "Select words in a block, then + tip: on the board, they're underlined and open it."), tips));
 
+  // Its links: words on the card that go to a page.
+  const links = (c.links ?? []).map((l, i) => {
+    const box = el("div", "etip"), head = el("div", "eblockhead");
+    head.append(el("span", "ephrase", `“${l.phrase}”`), smallButton("×", "delete this link", () => edit((c) => { c.links.splice(i, 1); if (!c.links.length) delete c.links; })));
+    box.append(head);
+    if (!all.includes(l.phrase)) box.append(el("div", "hint", "These words aren't on the card any more, so the link doesn't show."));
+    const url = el("input", "eurl"), note = el("div", "hint");
+    url.type = "url"; url.dataset.link = i; url.value = l.url; url.maxLength = LIMITS.url;
+    url.placeholder = "https://… or /make"; url.setAttribute("aria-label", "Where the link goes");
+    const check = () => { note.hidden = !url.value || linkOk(url.value.trim()); note.textContent = "An https:// address, or a page of this site starting with / (like /make)."; };
+    url.oninput = () => { edit((c) => { c.links[i].url = url.value.trim(); }, true); check(); };
+    url.onchange = () => settle();
+    check();
+    box.append(url, note);
+    return box;
+  });
+  out.push(section("links", c.links?.length ? el("div", "hint", "On the board, a link to another site asks before it opens.") : el("div", "hint", "Select words in a block, then + link: on the board, they open the page."), links));
+
   // The card: where its words sit, a new one, its place, removing it.
   const place = el("div", "echips icons");
   place.append(el("span", null, "words sit"));
@@ -1232,6 +1251,18 @@ function insPanel() {
   );
   out.push(section("card", place, row, smallButton("+ new card after this one", "a new instruction card after this one", () => deckChange(() => st.hooks.addInstruction(n)), count >= LIMITS.instructions)));
   return out;
+}
+/** A link on the words selected in one of the card's blocks: its address is typed next. */
+function addLink() {
+  const a = document.activeElement;
+  const words = a?.dataset?.block != null ? a.value.slice(a.selectionStart, a.selectionEnd).trim() : "";
+  if (!words) return status("Select words in the card's text first, then add a link.");
+  if (words.includes("\n")) return status("A link goes on words in one line.");
+  if (words.length > LIMITS.name) return status(`A link goes on a few words: up to ${LIMITS.name} letters.`);
+  const had = (st.cur.links ?? []).findIndex((l) => l.phrase === words);
+  if (had < 0) edit((c) => { (c.links ??= []).push({ phrase: words, url: "" }); });
+  const i = had < 0 ? st.cur.links.length - 1 : had;
+  $("e-panel").querySelector(`input[data-link="${i}"]`)?.focus();
 }
 /** A tip on the words selected in one of the card's blocks. */
 function addTip() {

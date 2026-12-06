@@ -17,12 +17,22 @@ export const ALIGNS = ["left", "center", "right"];
 export const SPACES = ["normal", "none", "small", "large"];
 export const PLACES = ["top", "center", "bottom"];
 
+/** Whether a link may go on an instruction card: an https:// address, or a page of this site ("/make").
+ *  Nothing else: no javascript:, data:, mailto: or plain http. */
+export function linkOk(url) {
+  if (typeof url !== "string" || /\s/.test(url)) return false;
+  if (url.startsWith("/")) return !url.startsWith("//") && !url.startsWith("/\\");
+  try { const u = new URL(url); return u.protocol === "https:" && !!u.hostname && !u.username && !u.password; } catch { return false; }
+}
+
 export const LIMITS = {
   values: 300, // values in a deck, hidden ones included
   instructions: 12, // instruction cards
   blocks: 12, // blocks on one instruction card
   listItems: 20,
   tips: 20, // tooltips on one instruction card
+  links: 10, // links on one instruction card
+  url: 500, // characters in a link's address
   marks: 50, // bold, or italic, stretches in one block
   text: 2000, // characters in one text field
   name: 80, // deck name, line, word
@@ -149,6 +159,8 @@ export function parseDeck(json, env, options = {}) {
     if (blocks.length > LIMITS.blocks) return fail(`${P}.blocks`, `more than ${LIMITS.blocks} blocks`);
     const tips = c.tips === undefined ? [] : Array.isArray(c.tips) ? c.tips : fail(`${P}.tips`, "not a list") ?? [];
     if (tips.length > LIMITS.tips) return fail(`${P}.tips`, `more than ${LIMITS.tips} tips`);
+    const links = c.links === undefined ? [] : Array.isArray(c.links) ? c.links : fail(`${P}.links`, "not a list") ?? [];
+    if (links.length > LIMITS.links) return fail(`${P}.links`, `more than ${LIMITS.links} links`);
     const heading = str(`${P}.heading`, c.heading, LIMITS.name);
     const kept = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
     deck.instructions.push(kept({
@@ -172,6 +184,10 @@ export function parseDeck(json, env, options = {}) {
         });
       }),
       tips: tips.map((t, j) => ({ phrase: str(`${P}.tips[${j}].phrase`, t?.phrase, LIMITS.name, true), text: str(`${P}.tips[${j}].text`, t?.text, LIMITS.text, true) })),
+      links: links.length ? links.map((l, j) => {
+        const url = str(`${P}.links[${j}].url`, l?.url, LIMITS.url, true);
+        return { phrase: str(`${P}.links[${j}].phrase`, l?.phrase, LIMITS.name, true), url: !url || linkOk(url) ? url : fail(`${P}.links[${j}].url`, "an https:// address, or a page of this site (/…)") };
+      }) : undefined,
     }));
   });
 

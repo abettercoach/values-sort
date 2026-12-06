@@ -1,11 +1,15 @@
 // Instruction cards as artwork: shared by the board (play.js) and the deck maker, so a card prints the
 // same in both. A plain script (no module), like riso-strands.js: it sets globalThis.instructionCards.
-//   instructionCards.art(card, n) → { art, tips, boxes, over }: card n's artwork (its heading, or its
+//   instructionCards.art(card, n) → { art, tips, links, boxes, over }: card n's artwork (its heading, or its
 //     number if it has none, then its blocks of text and lists, each with its size, alignment, space
 //     above and bold and italic words; all of it at the card's top, middle or bottom) and its tips, each
 //     phrase underlined, with the boxes (card units) it's found by; boxes: the heading's and each
 //     block's (card units); over: true if the words don't fit even made smaller.
+//     links: like tips, { url, phrase, boxes }, their words underlined in full ink.
 //   instructionCards.FACES: the fonts it prints with, to load first.
+//   instructionCards.STANDARD: the instruction cards every deck ends with, built in (built-in-cards.json,
+//     loaded once instructionCards.ready settles): not in deck files, and not edited, moved or deleted in
+//     a deck. isStandard(card): whether a deck's card is a copy of one.
 //   instructionCards.wrapLines(text, size, maxW, family, weight?) → { lines: [{ s, start }], width }
 (() => {
   const CARD = 360, UI_FONT = "Space Grotesk";
@@ -121,6 +125,7 @@
     const items = [{ type: "text", x: 0, y: TOP - INSET + off, w: CARD, h: headH + 2 * INSET, text: head, font: "Fraunces", weight: 900, italic: true, size: hs, leading: 1.1, inks: { 0: 1 }, inset: INSET, ...(c.headingAlign && c.headingAlign !== "left" && { align: c.headingAlign }) }];
     const boxes = { heading: { x: INSET - 6, y: TOP + off - 3, w: W + 12, h: headH + 4 }, blocks: [] };
     const tips = c.tips.map((t) => ({ text: t.text, phrase: t.phrase, boxes: [] }));
+    const links = (c.links ?? []).map((l) => ({ url: l.url, phrase: l.phrase, boxes: [] }));
     let y = TOP + off + headH;
     laid.forEach((x, i) => {
       y += gapOf(x, i);
@@ -144,16 +149,17 @@
           a = e;
         }
       });
-      for (const tip of tips) {
-        const at = text.indexOf(tip.phrase);
-        if (at < 0 || !tip.phrase) continue;
-        const end = at + tip.phrase.length;
+      // A tip's words are underlined lightly, a link's in full ink.
+      for (const [list, line] of [[tips, { weight: 2, inks: { 1: 0.4 } }], [links, { weight: 1.5, inks: { 1: 1 } }]]) for (const m of list) {
+        const at = text.indexOf(m.phrase);
+        if (at < 0 || !m.phrase) continue;
+        const end = at + m.phrase.length;
         lines.forEach((l, li) => {
           const a = Math.max(at, l.start), e = Math.min(end, l.end);
           if (e <= a) return;
           const x0 = lefts[li] + measure(text, style, l.start, a, size), w = measure(text, style, a, e, size), top = y + li * pitch;
-          items.push({ type: "line", points: [x0, top + size * 1.12, x0 + w, top + size * 1.12], weight: 2, inks: { 1: 0.4 } });
-          tip.boxes.push({ x: x0 - 4, y: top - 2, w: w + 8, h: pitch + 4 });
+          items.push({ type: "line", points: [x0, top + size * 1.12, x0 + w, top + size * 1.12], ...line });
+          m.boxes.push({ x: x0 - 4, y: top - 2, w: w + 8, h: pitch + 4 });
         });
       }
       boxes.blocks.push({ x: INSET - 6, y: y - 3, w: W + 12, h: lines.length * pitch + 4 });
@@ -161,8 +167,21 @@
     });
     return { art: { schema: "riso-artwork", version: 1, units: "px", swatches: { ink: { inks: { 0: 1 } } },
       items: [{ type: "frame", w: CARD, h: CARD, corner: 8, border: { width: 2.5, swatch: "ink" }, items }] },
-      tips: tips.filter((t) => t.boxes.length), boxes, over: height() > BOTTOM - TOP };
+      tips: tips.filter((t) => t.boxes.length), links: links.filter((l) => l.boxes.length), boxes, over: height() > BOTTOM - TOP };
   }
 
-  globalThis.instructionCards = { art, wrapLines, FACES };
+  // The instruction cards every deck ends with (the deck's own come first): built-in-cards.json, a deck
+  // file of its own (edited in the maker at /make#built-in). Loaded once; `ready` says when.
+  const STANDARD = [];
+  // A deck's own copy of a built-in card (a deck saved before they were built in): known by its words.
+  const words = (c) => [c.heading ?? "", ...(c.blocks ?? []).map((b) => (b.type === "list" ? (b.items ?? []).join("\n") : b.text ?? ""))].join("\u0000");
+  const STANDARD_WORDS = new Set();
+  const isStandard = (c) => STANDARD_WORDS.has(words(c));
+  const ready = typeof fetch === "function"
+    ? fetch("/built-in-cards.json").then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => {
+      for (const c of Array.isArray(d?.instructions) ? d.instructions : []) { STANDARD.push(c); STANDARD_WORDS.add(words(c)); }
+    })
+    : Promise.resolve();
+
+  globalThis.instructionCards = { art, wrapLines, FACES, STANDARD, isStandard, ready };
 })();

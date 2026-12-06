@@ -137,3 +137,24 @@ test("unknown fields: kept from our own files, dropped from someone else's", () 
   assert.equal(parseDeck(d, env).deck.notes, "draft");
   assert.equal(parseDeck(d, env, { untrusted: true }).deck.notes, undefined);
 });
+
+test("instruction cards: links on words, to https:// or a page of this site only", () => {
+  const d = def();
+  d.instructions[0].links = [{ phrase: "piles", url: "https://example.org/about" }, { phrase: "Yes", url: "/make" }];
+  assert.deepEqual(parseDeck(d, env).deck.instructions[0].links, d.instructions[0].links);
+  assert.equal("links" in parseDeck(def(), env).deck.instructions[0], false, "none: no links field");
+  for (const url of ["javascript:alert(1)", "http://example.org", "//evil.example", "mailto:a@b.c", "data:text/html,x", "https://user:pw@example.org", "/ma ke"]) {
+    const b = def();
+    b.instructions[0].links = [{ phrase: "piles", url }];
+    assert.deepEqual(paths(parseDeck(b, env)), ["instructions[0].links[0].url"], url);
+  }
+});
+
+test("the built-in instruction cards: a deck file of their own that the checker takes as it is", () => {
+  const src = JSON.parse(read("built-in-cards.json"));
+  const { deck, errors } = parseDeck(src, env, { untrusted: true });
+  assert.deepEqual(errors, []);
+  assert.equal(deck.instructions.length, src.instructions.length);
+  assert.ok(deck.instructions.every((c) => c.heading), "each has its heading");
+  assert.deepEqual(deck.instructions[0].links, [{ phrase: "click to make your own", url: "/make" }]);
+});

@@ -81,6 +81,7 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 | `public/fonts-ofl/` | Free fonts the cards use, self-hosted (SIL OFL; licenses in each folder) |
 | `public/instruction-art.js` | Instruction cards as artwork (heading, blocks with their size, alignment, spacing and bold and italic words, underlined tips; made smaller when there is too much): one file for the board and the maker, so they print the same |
 | `public/riso-strands-artwork.js` | riso.strands' artwork package, vendored with the press |
+| `public/built-in-cards.json` | The instruction cards every deck ends with, as a deck file; edited in the maker at `/make#built-in`, then saved as a file here |
 | `public/deck.mjs` / `public/decks/` | The deck file format and checker (browser and Node) / decks, the stand-in default |
 | `public/make.html` / `public/make*.mjs` | The deck maker (`/make`): home (`make.mjs`), the deck screen (`make-deck.mjs`), its press (`make-print.mjs`), your decks in the browser (`make-store.mjs`), the card editor (`make-editor.mjs`, its changes to a card in `make-card-edit.mjs`), the word on a card (`make-word.mjs`), drag to reorder (`make-reorder.mjs`), bold and italic words on instruction cards (`make-marks.mjs`) |
 | `public/compare.html` | Development page: the room's renderer and riso.artwork side by side |

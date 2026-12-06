@@ -4,7 +4,7 @@
 // for yours, #public/<id> for a public one.
 
 import { parseDeck, newDeck } from "./deck.mjs?v=0.1";
-import { env, loadMine, addMine, plainCover } from "./make-store.mjs";
+import { env, loadMine, addMine, updateMine, plainCover } from "./make-store.mjs";
 import { startPrinter, printSquare, enqueue, COVER, BLEED } from "./make-print.mjs";
 import { openDeck, closeDeck } from "./make-deck.mjs";
 
@@ -147,7 +147,23 @@ $("file").onchange = async () => {
 // ---- where you are: home or a deck -------------------------------------------------------------
 
 const ui = { notice, ask, home: () => { location.hash = ""; } };
+// The built-in instruction cards (every deck ends with them), edited as a deck of their own: a copy in
+// this browser, from built-in-cards.json the first time. "save a deck file" gives the file to ship.
+async function builtInDeck() {
+  const had = loadMine().find((m) => m.builtIn);
+  if (had) return had.lid;
+  let deck = null;
+  try { const r = await fetch("built-in-cards.json"); if (r.ok) deck = parseDeck(await r.text(), env).deck; } catch {}
+  const lid = deck && addMine(deck);
+  if (lid) updateMine(lid, (m) => { m.builtIn = true; });
+  return lid;
+}
 async function route() {
+  if (location.hash === "#built-in") {
+    const lid = await builtInDeck();
+    if (lid) { location.replace("#deck/" + encodeURIComponent(lid)); return; }
+    notice("The built-in cards didn't load.", "");
+  }
   const m = /^#(deck|public)\/(.+)$/.exec(location.hash);
   if (m) {
     const id = decodeURIComponent(m[2]);

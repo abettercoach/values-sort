@@ -88,10 +88,14 @@
   .ins-card:nth-child(4n+3) { transform: rotate(2deg); } .ins-card:nth-child(4n) { transform: rotate(-1deg); }
   /* On hover, the cover and the instruction cards lift, like the values. */
   .cover-tile, .ins-card { transition: transform 0.15s ease-out; }
-  .cover-tile, .ins-card:not(.add) { cursor: pointer; }
+  .cover-tile, .ins-card:not(.add):not(.std) { cursor: pointer; }
+  /* The built-in cards: no lift, and a note that they're built in. */
+  .ins-card.std { cursor: default; }
+  body.built-in #deck-play, body.built-in #deck-public { display: none; }
+  .ins-card.std::after { content: "built in"; position: absolute; left: 0; right: 0; bottom: -15px; text-align: center; font: 400 9px/1 "IBM Plex Mono", monospace; letter-spacing: 0.5px; color: #f4efe399; }
   @media (hover: hover) {
     .cover-tile:hover { transform: translateY(-8px) rotate(-4deg); }
-    .ins-card:not(.add):hover { transform: translateY(-6px) rotate(-3deg); }
+    .ins-card:not(.add):not(.std):hover { transform: translateY(-6px) rotate(-3deg); }
     .ins-card.add:hover { border-color: var(--paper); }
   }
   .ins-card .del { position: absolute; right: -8px; top: -8px; z-index: 1; width: 22px; height: 22px; border-radius: 50%; border: 0; background: var(--paper); color: var(--black); font: 400 15px/22px "IBM Plex Mono", monospace; padding: 0; cursor: pointer; box-shadow: 0 0 0 1.5px var(--black); opacity: 0; transition: opacity 0.12s; }
@@ -248,6 +252,7 @@
   #e-panel input.eword { width: 100%; font: 400 22px/1.2 "Fraunces", serif; color: var(--paper); background: transparent; border: 1.5px solid #f5f0e466; border-radius: 5px; padding: 6px 8px; margin-bottom: 4px; }
   #e-panel textarea.emeaning { font: italic 400 16px/1.35 "Fraunces", serif; }
   #e-panel .hint[hidden] { display: none; }
+  #e-panel input.eurl { width: 100%; font: 400 14px/1.3 "IBM Plex Mono", monospace; color: var(--paper); background: transparent; border: 1.5px solid #f5f0e466; border-radius: 5px; padding: 6px 8px; margin-bottom: 4px; }
   #e-panel input.eheading { width: 100%; font: italic 900 22px/1.2 "Fraunces", serif; color: var(--paper); background: transparent; border: 1.5px solid #f5f0e466; border-radius: 5px; padding: 6px 8px; margin-bottom: 12px; }
   #e-panel input.eheading::placeholder { color: #f5f0e466; }
   #e-panel .eblockhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }

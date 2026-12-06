@@ -7,7 +7,7 @@
 // Cards are stills from the one hidden press (make-print.mjs), kept per card and press, so a drag or
 // a selection never reprints; a change to the press reprints them all.
 
-import { parseDeck, LIMITS } from "./deck.mjs?v=0.1";
+import { parseDeck, LIMITS, linkOk } from "./deck.mjs?v=0.1";
 import { env, findMine, updateMine, addMine, removeMine, plainCard, plainCover, isPlainCover } from "./make-store.mjs";
 import { setPress, printCard, enqueue, TILE } from "./make-print.mjs";
 import { openEditor, wireEditor, refreshStrip } from "./make-editor.mjs";
@@ -33,10 +33,11 @@ const ed = {
 /** Opens a deck: { mine: lid } or { public: id }. False if it can't be found or read. */
 export async function openDeck(route, ui) {
   ed.ui = ui;
+  await instructionCards.ready;
   if (route.mine) {
     const m = findMine(route.mine);
     if (!m) return false;
-    Object.assign(ed, { lid: m.lid, publicId: m.publicId ?? null, deck: m.deck, mine: true });
+    Object.assign(ed, { lid: m.lid, publicId: m.publicId ?? null, deck: m.deck, mine: true, builtIn: !!m.builtIn });
   } else {
     let deck = null;
     try {
@@ -44,13 +45,19 @@ export async function openDeck(route, ui) {
       if (r.ok) deck = parseDeck(await r.text(), env, { untrusted: route.public !== "default" }).deck;
     } catch {}
     if (!deck) return false;
-    Object.assign(ed, { lid: null, publicId: route.public, deck, mine: false });
+    Object.assign(ed, { lid: null, publicId: route.public, deck, mine: false, builtIn: false });
   }
+  // Copies of the built-in instruction cards (saved before they were built in) go: they're added anyway.
+  const own = ed.deck.instructions.filter((c) => !instructionCards.isStandard(c));
+  const hadCopies = own.length !== ed.deck.instructions.length;
+  if (hadCopies && ed.mine && !ed.builtIn) ed.deck.instructions = own;
+  document.body.classList.toggle("built-in", ed.builtIn); // the built-in cards themselves: nothing to play or publish
   document.body.classList.add("in-deck");
   $("deck").hidden = false;
   $("home").hidden = true;
   closePanels();
   renderAll();
+  if (hadCopies && ed.mine && !ed.builtIn) changed();
   return true;
 }
 export function closeDeck() {
@@ -139,6 +146,15 @@ function renderBand() {
     add.onclick = () => { const t = addInstruction(ed.deck.instructions.length - 1); if (t) editCard(t); };
     ins.append(add);
   }
+  // The cards every deck ends with: built in, not edited, moved or deleted (but for the built-in cards themselves).
+  if (!ed.builtIn) instructionCards.STANDARD.forEach((c, k) => {
+    const t = el("div", "ins-card std");
+    t.dataset.face = "std:" + k;
+    t.title = "built in: every deck ends with this card";
+    const face = ed.insFaces.get(insKey(c, "std" + k));
+    if (face) { t.append(face); t.classList.add("printed"); }
+    ins.append(t);
+  });
   band.append(ins);
 }
 
@@ -194,8 +210,9 @@ function finished(c) {
     })
     .map((b) => { const out = { ...b }; for (const k of ["bold", "italic"]) if (!out[k]?.length) delete out[k]; return out; })
     .filter((b) => (b.type === "list" ? b.items.length : b.text.trim()));
-  const { heading: h, tips, blocks: _, ...look } = c, heading = h?.trim();
-  return { ...(heading && { heading }), ...look, blocks, tips: tips.filter((t) => t.phrase.trim() && t.text.trim()) };
+  const { heading: h, tips, links: l, blocks: _, ...look } = c, heading = h?.trim();
+  const links = (l ?? []).filter((x) => x.phrase.trim() && linkOk(x.url)); // an address still being typed stays in the editor
+  return { ...(heading && { heading }), ...look, blocks, tips: tips.filter((t) => t.phrase.trim() && t.text.trim()), ...(links.length && { links }) };
 }
 /** A new instruction card (nothing on it yet) after card `after`. Returns its target. */
 function addInstruction(after) {
@@ -253,6 +270,12 @@ function printAll() {
       if (ed.insFaces.size > 120) ed.insFaces.clear(); // stills of earlier wordings
       if (!ed.insFaces.has(k)) ed.insFaces.set(k, await printCard(instructionCards.art(c, i + 1).art, TILE));
       if (g === ed.gen) put(document.querySelector(`[data-face="ins:${i}"]`), ed.insFaces.get(k));
+    }
+    for (const [i, c] of ed.builtIn ? [] : instructionCards.STANDARD.entries()) {
+      if (g !== ed.gen) return;
+      const k = insKey(c, "std" + i);
+      if (!ed.insFaces.has(k)) ed.insFaces.set(k, await printCard(instructionCards.art(c, 0).art, TILE));
+      if (g === ed.gen) put(document.querySelector(`[data-face="std:${i}"]`), ed.insFaces.get(k));
     }
     for (const v of deck.values) {
       if (g !== ed.gen) return;
