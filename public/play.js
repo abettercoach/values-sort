@@ -44,8 +44,7 @@ const G2 = {
   ins: null, // the instruction pile on the landing: [{ j, x, y, rot, home }] in the landing's units, bottom to top
   insW: 0, insHome: [0, 0], // its cards' size and its home, in the landing's units
   lcam: null, // the landing's own camera: { x, y, z, z0 } (z0: where it started)
-  tipAt: null, // where the open tip's card was last put: { tip, x, y, z0, lx, ly } (z0: the landing's zoom when it was put there; lx, ly: its place on the landing)
-  pointer: null, // where the pointer last was on screen: { x, y, mouse }
+  tipAt: null, // where the open tip's card was put when it opened: { tip, lx, ly }, its centre on the landing
   itip: null, // the open tip on the landing: { c, tip, lx, ly } (where on its card it was opened, card units)
   lit: new Set(), // card instances put down during the landing: at full ink while the black is still thinning
   turns: new Map(), // value index -> { from, at }: cards easing into their turn after being put down
@@ -344,7 +343,7 @@ function turning(i, pl) {
 function turnSoon() { requestAnimationFrame(() => { assemble(); if (G2.turns.size) turnSoon(); }); }
 const topZ = () => Math.max(0, ...Object.values(G2.me.placed).map((p) => p.z || 0)) + 1;
 
-function showIntro(on) { G2.introTo = on ? 1 : 0; if (on) G2.lit.clear(); else G2.itip = null; animate(); }
+function showIntro(on) { G2.introTo = on ? 1 : 0; if (on) G2.lit.clear(); else setTip(null); animate(); }
 
 // ---- pinch-zoom on touchscreens (#26) ------------------------------------------------------------
 
@@ -376,13 +375,12 @@ ov.addEventListener("pointerdown", (e) => {
   if (e.button !== 0) return;
   ov.setPointerCapture(e.pointerId);
   const sx = e.clientX, sy = e.clientY, [wx, wy] = toWorld(sx, sy);
-  G2.pointer = { x: sx, y: sy, mouse: e.pointerType === "mouse" };
   if (onHelp(sx, sy)) { showIntro(G2.introTo < 0.5); return; }
   if (ART && G2.intro > 0.5 && e.pointerType === "touch") {
     // On touch there's no hover: a tap on a tip phrase opens it, a tap anywhere else closes it.
     const t = !(G2.top && onPile(sx, sy)) ? tipUnder(sx, sy) : null;
-    if (t) { G2.itip = t; assemble(); return; }
-    if (G2.itip) { G2.itip = null; assemble(); }
+    if (t) { setTip(t); assemble(); return; }
+    if (G2.itip) { setTip(null); assemble(); }
   }
   if (ART && G2.intro > 0.5 && !(G2.top && onPile(sx, sy))) {
     const j = insAt(sx, sy);
@@ -460,7 +458,6 @@ ov.addEventListener("pointermove", (e) => {
   if (e.pointerType === "touch" && e.pointerId !== G2.primary) return; // an extra finger
   const [wx, wy] = toWorld(e.clientX, e.clientY);
   G2.cursor = [Math.round(wx), Math.round(wy)];
-  G2.pointer = { x: e.clientX, y: e.clientY, mouse: e.pointerType === "mouse" };
   if (G2.drag) dragTo(e.clientX, e.clientY);
   else {
     const sx = e.clientX, sy = e.clientY;
@@ -471,7 +468,7 @@ ov.addEventListener("pointermove", (e) => {
     // On the landing, a tip phrase under the pointer opens its tip; the arrow follows the pointer.
     if (ART && G2.intro > 0.5) {
       const t = !(G2.top && onPile(sx, sy)) ? tipUnder(sx, sy) : null;
-      if (t || G2.itip) { G2.itip = t; assemble(); }
+      if (t || G2.itip) { setTip(t); assemble(); }
     }
     const onIns = ART && G2.intro > 0.5 && !(G2.top && onPile(sx, sy)) && insAt(sx, sy) !== null;
     ov.style.cursor = tip ? "default" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
@@ -1028,76 +1025,81 @@ function tipCard(tip) {
   TIP_CARDS.set(tip, a);
   return a;
 }
-/** The phrase that opened a tip, on screen: its card's place now (dragged, panned or zoomed). */
+/** Opens a tip (or closes it, with null). A tip that opens is placed afresh; while it stays open it keeps its place. */
+function setTip(t) {
+  if (!t || t.tip !== G2.itip?.tip || t.c !== G2.itip?.c) G2.tipAt = null;
+  G2.itip = t;
+}
+/** A tip's phrase on screen, underline and all: the box around it, [x0, y0, x1, y1]. */
+function phraseBox(t) {
+  const p = insPos(t.c), k = (insGeom().s / CARD) * p.k;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const b of t.tip.boxes) for (const [bx, by] of [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h]]) {
+    const [x, y] = rotPt(p.x + (bx - CARD / 2) * k, p.y + (by - CARD / 2) * k, p.x, p.y, p.rot);
+    x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+  }
+  return [x0, y0, x1, y1];
+}
+/** The spot on a card where a tip was opened, on screen: its card's place now (dragged, panned or zoomed). */
 function tipAnchor(t) {
   const p = insPos(t.c), k = (insGeom().s / CARD) * p.k;
   return rotPt(p.x + (t.lx - CARD / 2) * k, p.y + (t.ly - CARD / 2) * k, p.x, p.y, p.rot);
 }
-/** Where the tip card lies: the instruction cards' size, a little turned, in the emptiest, best balanced
- *  spot on screen. Two things always hold:
- *    it stays in place on the landing as the landing zooms: it scales with the instruction cards, about
- *      the same point, so zoomed in most of it may be off screen (zoom out to read it).
- *    it never covers the mouse pointer: if zooming or anything else would put it there, it moves aside
- *      by just enough.
- *  Before any zooming, spots on a grid are scored (lower is better) by:
+/** Where the tip card lies: the instruction cards' size, a little turned. It's placed once, when the tip
+ *  opens, and then stays in place on the landing: it never moves with the pointer, and it pans and
+ *  zooms with the instruction cards (zoomed in, most of it may be off screen: zoom out to read it).
+ *  It's never under the pointer, because it's placed clear of the box around its phrase, and the tip
+ *  is only open while the pointer is on the phrase.
+ *  Where it opens: the emptiest, best balanced spot on screen. Spots on a grid are scored (lower is better) by:
  *    overlap: how much it would cover (the instruction cards, the deck, the button; the card it explains
  *             counts four times),
  *    balance: how far everything's centre of weight would sit from the screen's centre with it there,
- *    pull:    a light pull towards the card it explains, so the arrow stays short.
- *  It only moves when a new spot is clearly better, so it doesn't jitter while cards move. */
+ *    pull:    a light pull towards the card it explains, so the arrow stays short. */
 const TIP_WEIGHTS = { overlap: 10, balance: 3, pull: 1 };
-const TIP_GAP = 14, TIP_TURN = 1.07; // clear of the pointer by this much; a card turned 4° reaches this much wider than its side
+const TIP_GAP = 14, TIP_TURN = 1.07; // clear of the phrase by this much; a card turned 4° reaches this much wider than its side
 function tipGeom(t) {
-  const side = insGeom().s, h = side / 2, m = 16, rot = -4;
+  const side = insGeom().s, h = side / 2, m = 16, rot = -4, L = G2.lcam, z = L.z;
   if (!t) return { x: W / 2, y: H / 2, side, rot };
-  // The point it never covers: the mouse pointer (on touch, the phrase that was tapped, where it can).
-  const mouse = !!G2.pointer?.mouse, off = mouse ? [G2.pointer.x, G2.pointer.y] : tipAnchor(t);
-  const reach = h * TIP_TURN + TIP_GAP;
-  const covers = (x, y) => Math.abs(x - off[0]) < reach && Math.abs(y - off[1]) < reach;
-  const L = G2.lcam, z = L.z, last = G2.tipAt && G2.tipAt.tip === t.tip ? G2.tipAt : null;
-  let x, y;
-  if (last && z !== last.z0) {
-    // Zoomed since it was put down: it's where it was on the landing, at the landing's scale.
-    x = (last.lx - L.x) * z; y = (last.ly - L.y) * z;
-  } else {
-    // What's on screen: boxes (centre, half-size) with how much they weigh against covering them.
-    const box = (bx, by, hw, hh, w) => ({ x: bx, y: by, hw, hh, w });
-    const things = [];
-    for (const c of G2.ins) { const p = insPos(c), half = (insGeom().s * p.k) / 2; things.push(box(p.x, p.y, half, half, c === t.c ? 4 : 1)); }
-    const pile = pileGeom(), hb = helpGeom();
-    things.push(box(pile.cx, pile.cy, pile.s / 2, pile.s / 2, 1), box(hb.cx, hb.cy, hb.r, hb.r, 1));
-    // Area on screen (for weight) and overlap with a spot.
-    const span = (a0, a1, lo, hi) => Math.max(0, Math.min(a1, hi) - Math.max(a0, lo));
-    const visible = (b) => span(b.x - b.hw, b.x + b.hw, 0, W) * span(b.y - b.hh, b.y + b.hh, 0, H);
-    let mass = 0, mx = 0, my = 0;
-    for (const b of things) { const a = visible(b); mass += a; mx += a * b.x; my += a * b.y; }
-    const src = insPos(t.c), diag = Math.hypot(W, H), area = side * side;
-    const score = (sx, sy) => {
-      let cover = 0;
-      for (const b of things) cover += b.w * span(sx - h, sx + h, b.x - b.hw, b.x + b.hw) * span(sy - h, sy + h, b.y - b.hh, b.y + b.hh);
-      const cx = (mx + area * sx) / (mass + area), cy = (my + area * sy) / (mass + area);
-      return TIP_WEIGHTS.overlap * (cover / area) + TIP_WEIGHTS.balance * (Math.hypot(cx - W / 2, cy - H / 2) / diag) + TIP_WEIGHTS.pull * (Math.hypot(sx - src.x, sy - src.y) / diag);
-    };
-    const lo = [h + m, h + m], hi = [Math.max(h + m, W - h - m), Math.max(h + m, H - h - m)], step = Math.max(24, side / 4);
-    const inX = (v) => Math.min(hi[0], Math.max(lo[0], v)), inY = (v) => Math.min(hi[1], Math.max(lo[1], v));
-    // The spots: the grid, and the four right beside the point it keeps off (the grid can step over them).
-    const spots = [];
-    for (let sy = lo[1]; sy <= hi[1] + 0.5; sy += step) for (let sx = lo[0]; sx <= hi[0] + 0.5; sx += step) spots.push([sx, sy]);
-    const r = reach + 0.5;
-    spots.push([inX(off[0] - r), inY(off[1])], [inX(off[0] + r), inY(off[1])], [inX(off[0]), inY(off[1] - r)], [inX(off[0]), inY(off[1] + r)]);
-    const free = spots.filter(([sx, sy]) => !covers(sx, sy));
-    let best = null;
-    for (const [sx, sy] of free.length ? free : spots) { const v = score(sx, sy); if (!best || v < best.v) best = { x: sx, y: sy, v }; }
-    // Steady: keep the last spot for this tip unless the best is clearly better.
-    if (last && last.x >= lo[0] - 1 && last.x <= hi[0] + 1 && last.y >= lo[1] - 1 && last.y <= hi[1] + 1 && !covers(last.x, last.y) && score(last.x, last.y) <= best.v + 0.08) best = last;
-    x = best.x; y = best.y;
+  const put = G2.tipAt;
+  if (put && put.tip === t.tip) return { x: (put.lx - L.x) * z, y: (put.ly - L.y) * z, side, rot };
+  // The phrase's box, and how far the tip's centre must be from its centre to clear it.
+  const [px0, py0, px1, py1] = phraseBox(t), pcx = (px0 + px1) / 2, pcy = (py0 + py1) / 2;
+  const rx = (px1 - px0) / 2 + h * TIP_TURN + TIP_GAP, ry = (py1 - py0) / 2 + h * TIP_TURN + TIP_GAP;
+  const covers = (x, y) => Math.abs(x - pcx) < rx && Math.abs(y - pcy) < ry;
+  // What's on screen: boxes (centre, half-size) with how much they weigh against covering them.
+  const box = (x, y, hw, hh, w) => ({ x, y, hw, hh, w });
+  const things = [];
+  for (const c of G2.ins) { const p = insPos(c), half = (insGeom().s * p.k) / 2; things.push(box(p.x, p.y, half, half, c === t.c ? 4 : 1)); }
+  const pile = pileGeom(), hb = helpGeom();
+  things.push(box(pile.cx, pile.cy, pile.s / 2, pile.s / 2, 1), box(hb.cx, hb.cy, hb.r, hb.r, 1));
+  // Area on screen (for weight) and overlap with a spot.
+  const span = (a0, a1, lo, hi) => Math.max(0, Math.min(a1, hi) - Math.max(a0, lo));
+  const visible = (b) => span(b.x - b.hw, b.x + b.hw, 0, W) * span(b.y - b.hh, b.y + b.hh, 0, H);
+  let mass = 0, mx = 0, my = 0;
+  for (const b of things) { const a = visible(b); mass += a; mx += a * b.x; my += a * b.y; }
+  const src = insPos(t.c), diag = Math.hypot(W, H), area = side * side;
+  const score = (x, y) => {
+    let cover = 0;
+    for (const b of things) cover += b.w * span(x - h, x + h, b.x - b.hw, b.x + b.hw) * span(y - h, y + h, b.y - b.hh, b.y + b.hh);
+    const cx = (mx + area * x) / (mass + area), cy = (my + area * y) / (mass + area);
+    return TIP_WEIGHTS.overlap * (cover / area) + TIP_WEIGHTS.balance * (Math.hypot(cx - W / 2, cy - H / 2) / diag) + TIP_WEIGHTS.pull * (Math.hypot(x - src.x, y - src.y) / diag);
+  };
+  const lo = [h + m, h + m], hi = [Math.max(h + m, W - h - m), Math.max(h + m, H - h - m)], step = Math.max(24, side / 4);
+  const inX = (v) => Math.min(hi[0], Math.max(lo[0], v)), inY = (v) => Math.min(hi[1], Math.max(lo[1], v));
+  // The spots: the grid, and the four right beside the phrase (the grid can step over them).
+  const spots = [];
+  for (let y = lo[1]; y <= hi[1] + 0.5; y += step) for (let x = lo[0]; x <= hi[0] + 0.5; x += step) spots.push([x, y]);
+  spots.push([inX(pcx - rx - 0.5), inY(pcy)], [inX(pcx + rx + 0.5), inY(pcy)], [inX(pcx), inY(pcy - ry - 0.5)], [inX(pcx), inY(pcy + ry + 0.5)]);
+  const free = spots.filter(([x, y]) => !covers(x, y));
+  let best = null;
+  for (const [x, y] of free.length ? free : spots) { const v = score(x, y); if (!best || v < best.v) best = { x, y, v }; }
+  let { x, y } = best;
+  // No room on screen clear of the phrase (zoomed far in): beside it anyway, the shorter way, partly off screen.
+  if (covers(x, y)) {
+    const dx = x - pcx, dy = y - pcy;
+    if (rx - Math.abs(dx) <= ry - Math.abs(dy)) x = pcx + (dx < 0 ? -1 : 1) * (rx + 0.5); else y = pcy + (dy < 0 ? -1 : 1) * (ry + 0.5);
   }
-  // Never over the mouse: moved aside by just enough, the shorter way, even if that's off the screen.
-  if (mouse && covers(x, y)) {
-    const dx = x - off[0], dy = y - off[1];
-    if (reach - Math.abs(dx) <= reach - Math.abs(dy)) x = off[0] + (dx < 0 ? -1 : 1) * (reach + 0.5); else y = off[1] + (dy < 0 ? -1 : 1) * (reach + 0.5);
-  }
-  G2.tipAt = { tip: t.tip, x, y, z0: last ? last.z0 : z, lx: L.x + x / z, ly: L.y + y / z };
+  G2.tipAt = { tip: t.tip, lx: L.x + x / z, ly: L.y + y / z };
   return { x, y, side, rot };
 }
 /** The open tip's card, and an arrow from the phrase that opened it (wherever its card is now) to the tip
