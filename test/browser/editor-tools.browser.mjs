@@ -232,43 +232,77 @@ test("a click anywhere inside a word's letters picks it, between letters too", a
   assert.deepEqual(page.errors, []);
 });
 
-test("option-drag a text's corner: the type follows the box", async () => {
+// A text: one box, round its letters, and its corners scale the type.
+const centre = async (h) => { const b = await h.boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
+const dragTo = async (page, from, to) => {
+  await page.mouse.move(from.x, from.y); await page.mouse.down();
+  for (let i = 1; i <= 8; i++) await page.mouse.move(from.x + ((to.x - from.x) * i) / 8, from.y + ((to.y - from.y) * i) / 8);
+  await page.mouse.up();
+};
+
+test("a text has one box, round its letters, with the corners on it", async () => {
+  const page = await newPage(app.browser);
+  await open(page);
+  await clickCard(page, 250, 190);
+  assert.equal((await page.$$("#e-over polygon")).length, 1, "one box");
+  const sheet = await page.locator("#e-sheet").boundingBox();
+  const box = (await page.getAttribute("#e-over polygon.sel", "points")).split(" ").map((p) => p.split(",").map(Number));
+  const hs = await page.$$("#e-over .handle");
+  assert.equal(hs.length, 4);
+  for (const [i, h] of hs.entries()) {
+    const c = await centre(h);
+    assert.ok(Math.hypot(c.x - sheet.x - box[i][0], c.y - sheet.y - box[i][1]) < 1, `corner ${i} is on the box`);
+  }
+  assert.deepEqual(page.errors, []);
+});
+
+test("shift-drag a text's corner: the type scales evenly, the opposite corner stays", async () => {
   const page = await newPage(app.browser);
   await open(page);
   await clickCard(page, 250, 190);
   const a0 = (await itemsOf(page)).find((o) => o.text === "ability");
-  const handles = await page.$$("#e-over .handle");
-  // The bottom-left corner, halfway up: half the height (its right side runs off the view).
-  const bl = await handles[3].boundingBox(), tl = await handles[0].boundingBox();
-  const from = { x: bl.x + bl.width / 2, y: bl.y + bl.height / 2 };
-  const to = { x: from.x, y: from.y + (tl.y - from.y) * 0.5 };
-  await page.keyboard.down("Alt");
-  await page.mouse.move(from.x, from.y); await page.mouse.down();
-  for (let i = 1; i <= 8; i++) await page.mouse.move(from.x + ((to.x - from.x) * i) / 8, from.y + ((to.y - from.y) * i) / 8);
-  await page.mouse.up();
-  await page.keyboard.up("Alt");
+  const hs = await page.$$("#e-over .handle");
+  const tl = await centre(hs[0]), br = await centre(hs[2]);
+  await page.keyboard.down("Shift");
+  await dragTo(page, br, { x: (tl.x + br.x) / 2, y: (tl.y + br.y) / 2 }); // to half the size
+  await page.keyboard.up("Shift");
   await saved(page);
   const a1 = (await itemsOf(page)).find((o) => o.text === "ability");
   const k = a1.size / a0.size;
   assert.ok(k > 0.4 && k < 0.6, `the type about halved (${k})`);
-  assert.ok(Math.abs(a1.h / a0.h - k) < 0.1, "with its box");
+  assert.equal(a1.stretch, a0.stretch, "not stretched");
+  const tl1 = await centre((await page.$$("#e-over .handle"))[0]);
+  assert.ok(Math.hypot(tl1.x - tl.x, tl1.y - tl.y) < 3, "the top-left corner stayed");
   assert.equal(await notice(page), null);
   assert.deepEqual(page.errors, []);
 });
 
-test("a plain drag of a text's corner keeps its type size", async () => {
+test("drag a text's corner sideways: the letters widen, their size stays", async () => {
   const page = await newPage(app.browser);
   await open(page);
   await clickCard(page, 250, 190);
   const a0 = (await itemsOf(page)).find((o) => o.text === "ability");
-  const bl = await (await page.$$("#e-over .handle"))[3].boundingBox(); // its right side runs off the view
-  const from = { x: bl.x + bl.width / 2, y: bl.y + bl.height / 2 };
-  await page.mouse.move(from.x, from.y); await page.mouse.down();
-  for (let i = 1; i <= 4; i++) await page.mouse.move(from.x - 10 * i, from.y + 6 * i);
-  await page.mouse.up();
+  const hs = await page.$$("#e-over .handle");
+  const tr = await centre(hs[1]), bl = await centre(hs[3]);
+  await dragTo(page, bl, { x: bl.x - (tr.x - bl.x) * 0.3, y: bl.y }); // 30% wider, to the left
   await saved(page);
   const a1 = (await itemsOf(page)).find((o) => o.text === "ability");
-  assert.equal(a1.size, a0.size);
-  assert.ok(a1.w > a0.w + 20, "the box grew");
+  assert.ok(Math.abs(a1.size - a0.size) <= 0.5, "same size");
+  assert.ok(a1.stretch?.[0] > 1.2 && a1.stretch[0] < 1.4, `stretched across (${a1.stretch})`);
+  const tr1 = await centre((await page.$$("#e-over .handle"))[1]);
+  assert.ok(Math.hypot(tr1.x - tr.x, tr1.y - tr.y) < 3, "the top-right corner stayed");
+  assert.deepEqual(page.errors, []);
+});
+
+test("a text's width, from the panel: where its lines wrap", async () => {
+  const page = await newPage(app.browser);
+  await open(page);
+  await clickCard(page, 250, 190);
+  const a0 = (await itemsOf(page)).find((o) => o.text === "ability");
+  const width = page.locator("#e-panel .eslider:has-text('width') input[type=number]");
+  await width.fill("80"); await width.press("Tab");
+  await saved(page);
+  const a1 = (await itemsOf(page)).find((o) => o.text === "ability");
+  assert.deepEqual([a1.w, a1.size], [80, a0.size]);
   assert.deepEqual(page.errors, []);
 });

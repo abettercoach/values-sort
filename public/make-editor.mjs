@@ -331,7 +331,6 @@ function overlay() {
   } else for (const p of st.sel) {
     const cs = corners(p);
     if (cs) poly(cs, "sel");
-    if (E.at(st.cur, p)?.type === "text") { const tb = pressCorners(p); if (tb) poly(tb, "textbox"); }
   }
   const rot = rotateKnob();
   if (rot) {
@@ -351,7 +350,8 @@ function handles() {
   if (!o) return [];
   if (o.type === "line" && o.points.length === 4) return [0, 1].map((i) => ({ id: "p" + i, x: X(o.points[i * 2]), y: Y(o.points[i * 2 + 1]) }));
   if (!["rect", "ellipse", "triangle", "text"].includes(o.type)) return [];
-  const cs = pressCorners(st.sel[0]); // a text's box, not its letters: the box is what resizes
+  // A text's corners are its letters' (they scale the type); other shapes', their box.
+  const cs = o.type === "text" ? corners(st.sel[0]) : pressCorners(st.sel[0]);
   return cs ? cs.map((c, i) => ({ id: "c" + i, x: c[0], y: c[1] })) : [];
 }
 /** The turning knob: above the middle of the selection's top edge (one object: its own, turned). */
@@ -419,7 +419,8 @@ function move(e) {
   }
   if (drag.kind === "rotate") { rotateTo(drag, p, e.shiftKey); return; }
   if (drag.kind === "scale") { scaleTo(drag, p); return; }
-  if (drag.kind === "resize") resizeTo(drag, p, e.shiftKey, e.altKey);
+  if (drag.kind === "fit") { fitTo(drag, p, e.shiftKey); return; }
+  if (drag.kind === "resize") resizeTo(drag, p, e.shiftKey);
 }
 function up() {
   const d = drag;
@@ -488,12 +489,13 @@ function snap(b, dx, dy, t) {
 function startResize(h) {
   const path = st.sel[0];
   if (h[0] === "p") return { kind: "resize", path, end: +h[1] };
-  // From the box the handles are on (a text's text box, not its letters).
+  const o = E.at(st.cur, path), ink = o?.type === "text" && inkRect(o);
+  if (ink) return { kind: "fit", path, i: +h[1], ink, from: structuredClone(o) };
   const cs = pressCorners(path).map((c) => unit({ x: c[0], y: c[1] }));
   return { kind: "resize", path, fixed: cs[(+h[1] + 2) % 4], from: structuredClone(E.at(st.cur, path)) };
 }
-/** Resizing one object; shift keeps its shape; option on a text scales its type with the box. */
-function resizeTo(d, p, keepRatio, fit) {
+/** Resizing one shape; shift keeps its shape. */
+function resizeTo(d, p, keepRatio) {
   const u = unit(p);
   u.x = r2(u.x); u.y = r2(u.y);
   edit(() => {
@@ -501,10 +503,34 @@ function resizeTo(d, p, keepRatio, fit) {
     if (!o) return;
     if (d.end != null) { o.points[d.end * 2] = u.x; o.points[d.end * 2 + 1] = u.y; return; }
     E.resize(o, d.fixed, u, keepRatio);
-    for (const k of ["size", "stretch", "tracking", "outline"]) { if (d.from[k] === undefined) delete o[k]; else o[k] = structuredClone(d.from[k]); }
-    if (fit) E.fitText(o, d.from);
   }, true);
-  if (fit && d.from.type === "text") angleNote = { x: p.x, y: p.y, text: `${E.at(st.cur, d.path)?.size ?? ""} pt` };
+}
+/** Dragging a corner of a text's letters: the type scales so its letters reach the pointer, from the
+ *  opposite corner (which stays put); shift keeps their proportions, else they stretch to fit. */
+function fitTo(d, p, keepRatio) {
+  const f = d.from, r = d.ink, u = unit(p);
+  const a = ((f.rotate ?? 0) * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+  const cx = f.x + f.w / 2, cy = f.y + f.h / 2;
+  const cs = [[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]], g = cs[d.i], fx = cs[(d.i + 2) % 4];
+  // The fixed corner on the card, and the pointer from it in the text's own axes.
+  const px = cx + (fx[0] - f.w / 2) * cos - (fx[1] - f.h / 2) * sin, py = cy + (fx[0] - f.w / 2) * sin + (fx[1] - f.h / 2) * cos;
+  const lx = (u.x - px) * cos + (u.y - py) * sin, ly = -(u.x - px) * sin + (u.y - py) * cos;
+  let kx = Math.max(0.05, lx / (g[0] - fx[0] || 1)), ky = Math.max(0.05, ly / (g[1] - fx[1] || 1));
+  if (keepRatio) kx = ky = Math.max(kx, ky);
+  edit(() => {
+    const o = E.at(st.cur, d.path);
+    if (!o) return;
+    Object.assign(o, structuredClone(f));
+    o.w = f.w * kx; o.h = f.h * ky;
+    E.fitText(o, f);
+    // Keep the opposite corner of the letters where it was: where do they print now?
+    const nr = inkRect(o) ?? { x0: r.x0 * kx, y0: r.y0 * ky, x1: r.x1 * kx, y1: r.y1 * ky };
+    const nf = [[nr.x0, nr.y0], [nr.x1, nr.y0], [nr.x1, nr.y1], [nr.x0, nr.y1]][(d.i + 2) % 4];
+    const nx = nf[0] - o.w / 2, ny = nf[1] - o.h / 2;
+    const ncx = px - (nx * cos - ny * sin), ncy = py - (nx * sin + ny * cos);
+    o.x = r2(ncx - o.w / 2); o.y = r2(ncy - o.h / 2); o.w = r2(o.w); o.h = r2(o.h);
+  }, true);
+  angleNote = { x: p.x, y: p.y, text: `${E.at(st.cur, d.path)?.size ?? ""} pt` };
 }
 /** Scaling a group or several objects, from the corner opposite the handle, keeping their shape. */
 function startScale(i) {

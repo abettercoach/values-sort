@@ -313,10 +313,13 @@ export function fitText(o, from) {
   if (o?.type !== "text" || !from?.w || !from?.h) return;
   const r2 = (v) => Math.round(v * 1000) / 1000, kx = o.w / from.w, ky = o.h / from.h;
   const size0 = from.size ?? 16, size = Math.min(400, Math.max(4, Math.round(size0 * ky * 2) / 2));
-  const sy = from.stretch?.[1] ?? 1, sx = Math.min(4, Math.max(0.1, r2(((from.stretch?.[0] ?? 1) * kx * size0) / size)));
+  const sx0 = from.stretch?.[0] ?? 1, sy = from.stretch?.[1] ?? 1;
+  // Evenly: the letters keep their shape (the size's rounding isn't made up in stretch).
+  const sx = Math.abs(kx - ky) < 1e-9 ? sx0 : Math.min(4, Math.max(0.1, r2((sx0 * kx * size0) / size)));
   o.size = size;
   if (Math.abs(sx - 1) < 0.005 && sy === 1) delete o.stretch; else o.stretch = [Math.abs(sx - 1) < 0.005 ? 1 : sx, sy];
   if (from.tracking) o.tracking = Math.round(from.tracking * kx * 100) / 100;
+  if (from.inset) o.inset = Math.round(from.inset * Math.min(kx, ky) * 100) / 100; // so the lines wrap as before
   if (from.outline?.width) o.outline = { ...from.outline, width: Math.round((from.outline.width * size) / size0 * 100) / 100 };
 }
 

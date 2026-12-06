@@ -87,6 +87,7 @@ export const CONTROLS = [
   { ...choice("align", "text", "align", [["left", "align left"], ["center", "align center"], ["right", "align right"]], isText, (o) => o.align ?? "left", (o, v) => setOr(o, "align", v, "left")), icons: true },
   { ...choice("verticalAlign", "text", "", [["top", "at the top"], ["middle", "in the middle"]], isText, (o) => o.verticalAlign ?? "top", (o, v) => setOr(o, "verticalAlign", v, "top")), icons: true },
   slider("tracking", "text", "letter spacing", -20, 80, 0.5, isText, (o) => o.tracking ?? 0, (o, v) => setOr(o, "tracking", v, 0)),
+  slider("width", "text", "width", 10, 2000, 1, isText, (o) => o.w, (o, v) => { o.w = v; }),
   slider("leading", "text", "line spacing", 0.5, 3, 0.05, isText, (o) => o.leading ?? 1.25, (o, v) => setOr(o, "leading", v, 1.25)),
   slider("stretchX", "text", "stretch across", 0.1, 4, 0.01, isText, (o) => o.stretch?.[0] ?? 1, stretch(0)),
   slider("stretchY", "text", "stretch down", 0.1, 4, 0.01, isText, (o) => o.stretch?.[1] ?? 1, stretch(1)),

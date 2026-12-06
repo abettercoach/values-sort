@@ -146,6 +146,9 @@ test("option-resize: a text's type follows its box", () => {
   const wide = { ...structuredClone(from), w: 300, h: 40 };
   E.fitText(wide, from);
   assert.deepEqual([wide.size, wide.stretch, wide.tracking], [20, [3, 1], 6], "wider only: the letters widen");
+  const odd = { ...structuredClone(from), stretch: [1.2, 1], w: 133, h: 53.2 };
+  E.fitText(odd, { ...from, stretch: [1.2, 1] });
+  assert.deepEqual(odd.stretch, [1.2, 1], "evenly: the stretch stays, though the size rounds");
   const huge = { ...structuredClone(from), w: 100, h: 4000 };
   E.fitText(huge, from);
   assert.equal(huge.size, 400, "no bigger than a card allows");
