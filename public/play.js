@@ -48,6 +48,8 @@ const G2 = {
   insW: 0, insHome: [0, 0], // its cards' size and its home, in the landing's units
   lcam: null, // the landing's own camera: { x, y, z, z0 } (z0: where it started)
   tipAt: null, // where the open tip's card was put when it opened: { tip, lx, ly, turn }, from its card's centre (tipSpot)
+  pins: new Map(), // tips kept on the landing (clicked): tip → its card in G2.ins
+  muted: null, // a tip just taken off the landing: it doesn't open again until the pointer leaves its phrase
   itip: null, // the open tip on the landing: { c, tip, lx, ly } (where on its card it was opened, card units)
   lit: new Set(), // card instances put down during the landing: at full ink while the black is still thinning
   turns: new Map(), // value index -> { from, at }: cards easing into their turn after being put down
@@ -382,15 +384,17 @@ ov.addEventListener("pointerdown", (e) => {
   if (ART && G2.intro > 0.5 && e.pointerType === "touch") {
     // On touch there's no hover: a tap on a tip phrase opens it, a tap anywhere else closes it.
     const t = !(G2.top && onPile(sx, sy)) ? tipUnder(sx, sy) : null;
+    if (t && (G2.pins.has(t.tip) || (G2.itip?.tip === t.tip && G2.itip.c === t.c))) { togglePin(G2.itip?.tip === t.tip ? G2.itip : t); return; }
     if (t) { setTip(t); assemble(); return; }
     if (G2.itip) { setTip(null); assemble(); }
   }
   if (ART && G2.intro > 0.5 && !(G2.top && onPile(sx, sy))) {
     const j = insAt(sx, sy);
     if (j !== null) {
+      const tip = tipUnder(sx, sy); // pressed on a tip's phrase: a click (no drag) keeps or takes off its tip
       const c = G2.ins.splice(j, 1)[0]; G2.ins.push(c); // brought to the top
       const [lx, ly] = toLanding(sx, sy);
-      G2.drag = { kind: "ins", ic: c, off: [c.x - lx, c.y - ly], sx, sy, moved: false };
+      G2.drag = { kind: "ins", ic: c, off: [c.x - lx, c.y - ly], sx, sy, moved: false, tip };
       assemble(); return;
     }
   }
@@ -469,12 +473,15 @@ ov.addEventListener("pointermove", (e) => {
     // On the landing, hovering the deck brings it up out of the corner.
     if (ART && G2.intro > 0.5) { const up = onPile(sx, sy) ? 1 : 0; if (up !== G2.deckUpTo) { G2.deckUpTo = up; animate(); } }
     // On the landing, a tip phrase under the pointer opens its tip; the arrow follows the pointer.
+    let phrase = null;
     if (ART && G2.intro > 0.5) {
-      const t = !(G2.top && onPile(sx, sy)) ? tipUnder(sx, sy) : null;
+      phrase = !(G2.top && onPile(sx, sy)) ? tipUnder(sx, sy) : null;
+      if (G2.muted && phrase?.tip !== G2.muted) G2.muted = null;
+      const t = phrase && phrase.tip !== G2.muted ? phrase : null;
       if (t || G2.itip) { setTip(t); assemble(); }
     }
     const onIns = ART && G2.intro > 0.5 && !(G2.top && onPile(sx, sy)) && insAt(sx, sy) !== null;
-    ov.style.cursor = tip ? "default" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
+    ov.style.cursor = tip ? "default" : phrase ? "pointer" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
   }
   sendMove();
 }, true);
@@ -494,6 +501,7 @@ ov.addEventListener("pointerup", (e) => {
   if (e.pointerType === "touch") G2.primary = null;
   const d = G2.drag; G2.drag = null; ov.style.cursor = "default";
   if (!d) return;
+  if (d.kind === "ins" && !d.moved && d.tip) { togglePin(G2.itip?.tip === d.tip.tip ? G2.itip : d.tip); return; }
   if (d.kind === "ins") { G2.tipAt = null; assemble(); return; } // the tip comes back, placed afresh
   if (d.kind === "new" && ART && d.intro0 > 0.5 && !((d.progress || 0) >= 0.5 && !onPile(e.clientX, e.clientY))) {
     showIntro(true); assemble(); return; // not far enough: the card goes back, the black comes back
@@ -989,6 +997,51 @@ function setTip(t) {
   if (!t || t.tip !== G2.itip?.tip || t.c !== G2.itip?.c) G2.tipAt = null;
   G2.itip = t;
 }
+// A tip kept on the landing: a click on its phrase leaves the open tip where it is, as one more card in
+// the pile (it drags, stacks and goes into the button with the others); a click again takes it off.
+const PIN_ART = new Map(); // tip → its index in AB.ins (one per tip, kept for when it's pinned again)
+function togglePin(t) {
+  const had = G2.pins.get(t.tip);
+  if (had) {
+    G2.ins.splice(G2.ins.indexOf(had), 1); G2.pins.delete(t.tip);
+    G2.muted = t.tip; setTip(null); assemble(); return;
+  }
+  const g = tipGeom(t), [lx, ly] = toLanding(g.x, g.y);
+  let j = PIN_ART.get(t.tip);
+  if (j === undefined) { j = AB.ins.length; AB.ins.push(tipCard(t.tip)); AB.insTips.push([]); PIN_ART.set(t.tip, j); }
+  const c = { j, x: lx, y: ly, rot: g.rot, home: false };
+  G2.ins.push(c); // on top, where it was showing
+  G2.pins.set(t.tip, c);
+  assemble();
+}
+/** The spot on a card where a tip was opened, on screen: its card's place now (dragged, panned or zoomed). */
+function tipAnchor(t) {
+  const p = insPos(t.c), k = (insGeom().s / CARD) * p.k;
+  return rotPt(p.x + (t.lx - CARD / 2) * k, p.y + (t.ly - CARD / 2) * k, p.x, p.y, p.rot);
+}
+/** An arrow from a phrase to its tip's card (open beside it, or kept and put anywhere; g: its centre,
+ *  side and turn): none when the tip's card lies over the pointer. It inverts the landing (white over
+ *  the black, black over a card). */
+function tipArrow(t, g) {
+  const p = insPos(t.c), S = insGeom().s * p.k, T = g.side, q = (v) => Math.round(v * 10) / 10;
+  const [ax, ay] = tipAnchor(t);
+  const [lx, ly] = rotPt(ax, ay, g.x, g.y, -g.rot), dx = lx - g.x, dy = ly - g.y, h = T / 2;
+  if (Math.abs(dx) <= h && Math.abs(dy) <= h) return null; // the tip lies over the pointer
+  // The tip card's side facing the phrase: the middle of that side.
+  const local = Math.abs(dx) > Math.abs(dy) ? [g.x + Math.sign(dx) * h, g.y] : [g.x, g.y + Math.sign(dy) * h];
+  const [ex, ey] = rotPt(local[0], local[1], g.x, g.y, g.rot);
+  return arrowArt([q(ax), q(ay), q(ex), q(ey)], q(Math.max(2, 3 * (T / CARD))), p, S);
+}
+/** An arrow that inverts what it crosses: white over the landing's black, and on the instruction card
+ *  (centre p, side `side`, turned p.rot) black over paper and white over the card's type. */
+function arrowArt(points, weight, p, side) {
+  const landing = S.press.drums.length, line = { type: "line", points, weight, arrow: "end", mode: "invert" };
+  const card = { type: "rect", x: p.x - side / 2, y: p.y - side / 2, w: side, h: side, rotate: p.rot };
+  return [
+    { ...line, inks: { [landing]: 1 } },
+    { type: "group", mask: [card], items: [{ ...line, inks: { [landing]: 1 } }, { ...line, inks: { 1: 1 } }] },
+  ];
+}
 /** A tip's phrase on screen, underline and all: the box around it, [x0, y0, x1, y1]. */
 function phraseBox(t) {
   const p = insPos(t.c), k = (insGeom().s / CARD) * p.k;
@@ -999,14 +1052,14 @@ function phraseBox(t) {
   }
   return [x0, y0, x1, y1];
 }
-/** Where the tip card lies: tucked under the card it explains, as if slipped out from beneath it. It's
- *  the instruction cards' size, a little more turned than its card, and drawn just under it in the pile.
- *  It tries the card's sides in one order (right, left, below, above), lined up with its phrase, and
- *  takes the first that's clear (on screen, not under the cards above it in the pile); along that side it
- *  slides as far as it must to be clear, and no further. It's placed once, when the tip opens, relative to
- *  its card: it pans and zooms with the cards. */
+/** Where the tip card lies: against the card it explains, over its edge, as if laid down beside it. It's
+ *  the instruction cards' size, a little more turned than its card, and drawn over the cards. It tries
+ *  the card's sides in one order (right, left, below, above), lined up with its phrase, and takes the
+ *  first that's clear (on screen, not over other cards); along that side it slides as far as it must to
+ *  be clear, and no further. It's placed once, when the tip opens, relative to its card: it pans and
+ *  zooms with the cards. */
 const TIP_SIDES = [[1, 0, 4], [-1, 0, -4], [0, 1, 3], [0, -1, -3]]; // right, left, below, above: the way out, and the extra turn
-const TIP_TUCK = 0.035; // how much of the tip stays under its card, of its side: within its blank margin
+const TIP_TUCK = 0.035; // how far the tip lies over its card's edge, of its side: within the card's blank margin
 function tipGeom(t) {
   const T = insGeom().s, p = insPos(t.c), S = insGeom().s * p.k;
   if (!G2.tipAt || G2.tipAt.tip !== t.tip) G2.tipAt = { tip: t.tip, ...tipSpot(t, p, S, T) };
@@ -1018,10 +1071,9 @@ function tipGeom(t) {
 function tipSpot(t, p, S, T) {
   // The phrase's centre, in the card's frame.
   const [px0, py0, px1, py1] = phraseBox(t), [fx, fy] = rotPt((px0 + px1) / 2, (py0 + py1) / 2, p.x, p.y, -p.rot).map((v, i) => v - (i ? p.y : p.x));
-  // What it shouldn't go under (the cards above its card in the pile, the deck, the button) or over (the
-  // cards below; less), as screen boxes: centre, half-size, weight.
-  const above = G2.ins.indexOf(t.c), things = [];
-  G2.ins.forEach((c, j) => { if (c === t.c) return; const q = insPos(c), h = (insGeom().s * q.k) / 2; things.push({ x: q.x, y: q.y, hw: h, hh: h, w: j > above ? 1 : 0.4 }); });
+  // What it shouldn't cover (the other cards, the deck, the button), as screen boxes: centre, half-size, weight.
+  const things = [];
+  G2.ins.forEach((c) => { if (c === t.c) return; const q = insPos(c), h = (insGeom().s * q.k) / 2; things.push({ x: q.x, y: q.y, hw: h, hh: h, w: 1 }); });
   const pile = pileGeom(), hb = helpGeom();
   things.push({ x: pile.cx, y: pile.cy, hw: pile.s / 2, hh: pile.s / 2, w: 1 }, { x: hb.cx, y: hb.cy, hw: hb.r, hh: hb.r, w: 1 });
   const span = (a0, a1, lo, hi) => Math.max(0, Math.min(a1, hi) - Math.max(a0, lo));
@@ -1055,18 +1107,23 @@ function placeLanding(order, used) {
   if (a > 0.004) put("black", { ...ARTWORK, items: [{ type: "rect", x: 0, y: 0, w: W, h: H, inks: { [S.press.drums.length]: Math.round(a * 1000) / 1000 } }] }, { x: 0, y: 0 }, `${W}x${H}:${a.toFixed(3)}`);
   if (G2.ins && G2.intro > 0.02) {
     const s = insGeom().s;
-    // The open tip, tucked just under its card (hidden while a card is being dragged; back on release,
-    // placed afresh for where things are then).
+    // The open tip (hidden while a card is being dragged; back on release, placed afresh for where
+    // things are then).
     const dragging = G2.drag && G2.drag.kind !== "pan" && G2.drag.kind !== "pinch";
-    const tip = G2.itip && G2.intro > 0.5 && !dragging ? G2.itip : null;
+    const tip = G2.itip && G2.intro > 0.5 && !dragging ? G2.itip : null, pin = tip && G2.pins.get(tip.tip);
     for (const c of G2.ins) {
-      if (tip && c === tip.c) {
-        const g = tipGeom(tip), k = g.side / CARD;
-        put("tip", tipCard(tip.tip), { x: g.x - (CARD / 2) * k, y: g.y - (CARD / 2) * k, scale: k, rotate: g.rot }, tip.tip.text);
-      }
       const p = insPos(c), k = (s / CARD) * p.k;
       put("ins:" + c.j, AB.ins[c.j], { x: p.x - (CARD / 2) * k, y: p.y - (CARD / 2) * k, scale: k, rotate: p.rot });
     }
+    // The open tip, over the cards, against its card's side.
+    if (tip && !pin) {
+      const g = tipGeom(tip), k = g.side / CARD;
+      put("tip", tipCard(tip.tip), { x: g.x - (CARD / 2) * k, y: g.y - (CARD / 2) * k, scale: k, rotate: g.rot }, tip.tip.text);
+    }
+    // An arrow from the phrase under the pointer to its tip, open or kept.
+    const at = pin ? insPos(pin) : null;
+    const arrow = tip && tipArrow(tip, pin ? { x: at.x, y: at.y, side: insGeom().s * at.k, rot: at.rot } : tipGeom(tip));
+    if (arrow) { const a = { ...ARTWORK, items: arrow }; put("tipArrow", a, { x: 0, y: 0 }, JSON.stringify(a)); }
   }
   const art = buttonArt(G2.intro);
   put("button", art, { x: 0, y: 0 }, JSON.stringify(art));
