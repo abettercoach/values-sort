@@ -40,6 +40,7 @@ const G2 = {
   hud: [], // landing page, pile, help button and end card, rebuilt as the view changes
   ins: null, // the instruction pile on the landing: [{ j, x, y, rot, home }] in board units, bottom to top
   insW: 0, insHome: [0, 0], // its cards' size and its home, in board units
+  turns: new Map(), // value index -> { from, at }: cards easing into their turn after being put down
   deckUp: 0, deckUpTo: 0, // how far the deck has risen out of the corner on the landing (0 peeking, 1 up)
   intro: 1, introTo: 1, introOnce: true,
   drag: null,
@@ -286,7 +287,7 @@ function assemble() {
   const mine = Object.entries(G2.me.placed).sort((a, b) => (a[1].z || 0) - (b[1].z || 0));
   for (const [i, pl] of mine) {
     if (G2.drag?.i === Number(i)) continue;
-    const c = instance("me:" + i, Number(i)); placeCard(c, pl.x, pl.y, 1, pl.rot || 0); list.push(...c.all); stack.push(c);
+    const c = instance("me:" + i, Number(i)); placeCard(c, pl.x, pl.y, 1, turning(i, pl)); list.push(...c.all); stack.push(c);
   }
   // Cards no longer shown leave the board.
   const live = new Set(list);
@@ -323,6 +324,16 @@ function onPile(sx, sy) {
   return Math.abs(lx - p.cx) <= p.s / 2 && Math.abs(ly - p.cy) <= p.s / 2;
 }
 function onHelp(sx, sy) { const h = helpGeom(); return Math.hypot(sx - h.cx, sy - h.cy) <= h.r; }
+// A card put down eases into its slight turn over TURN_MS, instead of jumping to it.
+const TURN_MS = 180;
+function turning(i, pl) {
+  const t = G2.turns.get(Number(i));
+  if (!t) return pl.rot || 0;
+  const f = (performance.now() - t.at) / TURN_MS;
+  if (f >= 1) { G2.turns.delete(Number(i)); return pl.rot || 0; }
+  return lerp(t.from, pl.rot || 0, ease(f));
+}
+function turnSoon() { requestAnimationFrame(() => { assemble(); if (G2.turns.size) turnSoon(); }); }
 const topZ = () => Math.max(0, ...Object.values(G2.me.placed).map((p) => p.z || 0)) + 1;
 
 function showIntro(on) { G2.introTo = on ? 1 : 0; animate(); }
@@ -461,6 +472,7 @@ ov.addEventListener("pointerup", (e) => {
     // Lands at its board size with a slight turn, like a card put down by hand.
     const s = CARD, cx = d.x + CARD * d.k / 2, cy = d.y + CARD * d.k / 2;
     G2.me.placed[d.i] = { x: Math.round(cx - s / 2), y: Math.round(cy - s / 2), rot: Math.round((Math.random() * 8 - 4) * 10) / 10, z: topZ() };
+    G2.turns.set(d.i, { from: d.rot || 0, at: performance.now() }); turnSoon();
     G2.inst.set("me:" + d.i, d.c);
     save();
   } else if (d.kind === "move" && d.moved) {
@@ -820,7 +832,8 @@ function insPos(c) {
   const g = insGeom(), h = helpGeom(), t = ease(1 - G2.intro), z = S.cam.z;
   const wx = c.home ? g.cx + ((c.j % 3) - 1) * 6 / z : c.x, wy = c.home ? g.cy + (c.j % 2) * 5 / z : c.y;
   const x = (wx - S.cam.x) * z, y = (wy - S.cam.y) * z; // on screen
-  return { x: lerp(x, h.cx, t), y: lerp(y, h.cy, t), k: lerp(1, (h.r * 1.1) / g.s, t), rot: lerp(c.rot, -8, t) };
+  const slot = BUTTON_CARDS[c.j % BUTTON_CARDS.length], cs = h.r * BUTTON_CARD;
+  return { x: lerp(x, h.cx + slot[0] * h.r, t), y: lerp(y, h.cy + slot[1] * h.r, t), k: lerp(1, cs / g.s, t), rot: lerp(c.rot, slot[2], t) };
 }
 /** The instruction card under a point on screen (the topmost), as its index in G2.ins. */
 function insAt(sx, sy) {
@@ -850,6 +863,8 @@ function placeLanding(order, used) {
   const art = buttonArt(G2.intro);
   put("button", art, { x: 0, y: 0 }, JSON.stringify(art));
 }
+// The button's little cards: [x, y] from its centre in radii, and turn. Instruction cards land on them.
+const BUTTON_CARDS = [[-0.2, 0.12, -12], [0.14, -0.06, 9], [0, 0, -2]], BUTTON_CARD = 0.78;
 /** The button, bottom left: a little pile of instruction cards in a circle. On the black, a paper
  *  circle and dark patterned cards; on paper, a light patterned circle and plain paper cards. */
 function buttonArt(a) {
@@ -857,8 +872,8 @@ function buttonArt(a) {
   const q = (v) => Math.round(v * 1000) / 1000;
   items.push({ type: "ellipse", x: h.cx - r, y: h.cy - r, w: 2 * r, h: 2 * r, swatch: "paper", knockout: true });
   if (a < 0.99) items.push({ type: "ellipse", x: h.cx - r, y: h.cy - r, w: 2 * r, h: 2 * r, inks: { 1: q(0.45 * (1 - a)) }, pattern: { kind: "lines", angle: 45, spacing: 3.2 * u, weight: 0.45, strands: 1, gaps: 0 } });
-  const cs = r * 0.78;
-  for (const [dx, dy, rot] of [[-0.2, 0.12, -12], [0.14, -0.06, 9], [0, 0, -2]]) {
+  const cs = r * BUTTON_CARD;
+  for (const [dx, dy, rot] of BUTTON_CARDS) {
     const box = { x: h.cx + dx * r - cs / 2, y: h.cy + dy * r - cs / 2, w: cs, h: cs, rotate: rot, corner: 3 * u };
     items.push({ type: "rect", ...box, swatch: "paper", knockout: true });
     if (a > 0.01) items.push({ type: "rect", ...box, inks: { 0: q(a) }, pattern: { kind: "crosshatch", angle: 45, spacing: 2.6 * u, weight: 0.35, strands: 1, gaps: 0 } });
