@@ -32,11 +32,11 @@ async function addFont(f) {
   } catch (e) { console.warn("font", f.family, e); }
 }
 
-/** A new press on sketch `sk` for a deck's press `p`, its sheet `side` CSS px square. */
-export function newPress(sk, p, side) {
+/** A new press on sketch `sk` for a deck's press `p`, its sheet `w` by `h` CSS px (square if no h). */
+export function newPress(sk, p, w, h = w) {
   return riso.createPress(sk, {
     inks: p.inks, paper: p.paper, screens: p.screens, seed: base.seed,
-    sheet: [(side * 25.4) / 96, (side * 25.4) / 96], display: { quality: base.quality, ppi: 96 },
+    sheet: [(w * 25.4) / 96, (h * 25.4) / 96], display: { quality: base.quality, ppi: 96 },
   });
 }
 

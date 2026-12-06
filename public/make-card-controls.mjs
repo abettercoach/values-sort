@@ -4,7 +4,8 @@
 // range is brought inside it, so a typed number can't make a card the press refuses.
 //
 // A control: { id, section, label, kind: "slider" | "choice" | "toggle" | "text" | "font",
-//   min, max, step (sliders) | options: [[value, label]] (choices),
+//   min, max, step (sliders) | options: [[value, label]] (choices; icons: shown as icons, the label
+//   their tooltip),
 //   applies(o, ctx), get(o, ctx), set(o, v, ctx) }
 // ctx: { card (the whole artwork, for its swatches), drums (how many inks the press has) }
 
@@ -83,8 +84,8 @@ export const CONTROLS = [
   toggle("italic", "text", "italic", isText, (o) => !!o.italic, (o, v) => setOr(o, "italic", v || null)),
   toggle("caps", "text", "capitals", isText, (o) => !!o.caps, (o, v) => setOr(o, "caps", v || null)),
   slider("size", "text", "size", 4, 400, 0.5, isText, (o) => o.size ?? 16, (o, v) => { o.size = v; }),
-  choice("align", "text", "align", [["left", "left"], ["center", "center"], ["right", "right"]], isText, (o) => o.align ?? "left", (o, v) => setOr(o, "align", v, "left")),
-  choice("verticalAlign", "text", "", [["top", "top"], ["middle", "middle"]], isText, (o) => o.verticalAlign ?? "top", (o, v) => setOr(o, "verticalAlign", v, "top")),
+  { ...choice("align", "text", "align", [["left", "align left"], ["center", "align center"], ["right", "align right"]], isText, (o) => o.align ?? "left", (o, v) => setOr(o, "align", v, "left")), icons: true },
+  { ...choice("verticalAlign", "text", "", [["top", "at the top"], ["middle", "in the middle"]], isText, (o) => o.verticalAlign ?? "top", (o, v) => setOr(o, "verticalAlign", v, "top")), icons: true },
   slider("tracking", "text", "letter spacing", -20, 80, 0.5, isText, (o) => o.tracking ?? 0, (o, v) => setOr(o, "tracking", v, 0)),
   slider("leading", "text", "line spacing", 0.5, 3, 0.05, isText, (o) => o.leading ?? 1.25, (o, v) => setOr(o, "leading", v, 1.25)),
   slider("stretchX", "text", "stretch across", 0.1, 4, 0.01, isText, (o) => o.stretch?.[0] ?? 1, stretch(0)),

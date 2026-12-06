@@ -82,3 +82,39 @@ test("remove takes several objects out, deepest and last first", () => {
   assert.equal(c.items[0].items.length, 1);
   assert.equal(c.items[0].items[0].items.length, 1);
 });
+
+test("turning: a box about its middle, a line's points, a group's objects about the group's middle", () => {
+  const b = box(0, 0, 100, 20);
+  E.rotateBy(b, 90, 50, 10);
+  assert.deepEqual([b.x, b.y, b.rotate], [0, 0, 90]);
+  E.rotateBy(b, 270, 50, 10);
+  assert.equal(b.rotate, undefined); // a full turn: back to none
+  const l = { type: "line", points: [0, 0, 10, 0] };
+  E.rotateBy(l, 90, 0, 0);
+  assert.deepEqual(l.points, [0, 0, 0, 10]);
+  const g = { type: "group", items: [box(0, 0, 10, 10), box(90, 0, 10, 10)], mask: [{ type: "rect", x: 0, y: 0, w: 100, h: 10 }] };
+  const c = E.centerOf(g);
+  E.rotateBy(g, 90, c.x, c.y);
+  assert.deepEqual(g.items.map((o) => [o.x, o.y, o.rotate]), [[45, -45, 90], [45, 45, 90]]);
+  assert.equal(g.mask[0].rotate, 90);
+});
+
+test("moving layers: within a list, into a group, out of it; never into itself", () => {
+  const a = box(0, 0), b = box(1, 0), d = box(2, 0), g = { type: "group", items: [box(3, 0)] };
+  const c = card(a, b, d, g);
+  assert.deepEqual(E.moveTo(c, [[0, 0]], [0], 3), [[0, 2]]); // a goes below the group
+  assert.deepEqual(c.items[0].items, [b, d, a, g]);
+  assert.deepEqual(E.moveTo(c, [[0, 0], [0, 1]], [0, 3], 1), [[0, 1, 1], [0, 1, 2]]); // b and d into the group, on top
+  assert.deepEqual(c.items[0].items, [a, g]);
+  assert.deepEqual(g.items.slice(1), [b, d]);
+  assert.deepEqual(E.moveTo(c, [[0, 1, 2]], [0], 2), [[0, 2]]); // d out, on top of the card
+  assert.deepEqual(E.moveTo(c, [[0, 1]], [0, 1], 0), []); // a group into itself: no
+});
+
+test("renaming a layer; an empty name takes it off", () => {
+  const o = box(0, 0);
+  E.rename(o, "  the   sun ");
+  assert.equal(o.name, "the sun");
+  E.rename(o, " ");
+  assert.equal(o.name, undefined);
+});

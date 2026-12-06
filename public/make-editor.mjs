@@ -14,6 +14,16 @@ const SVG = "http://www.w3.org/2000/svg";
 const svg = (tag, attrs) => { const e = document.createElementNS(SVG, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
 const r2 = (v) => Math.round(v * 100) / 100;
 
+// Icons for the choices shown as icons (make-card-controls.mjs): lines of text in a box.
+const icon = (lines) => `<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">${lines.map(([x1, x2, y]) => `<line x1="${x1}" x2="${x2}" y1="${y}" y2="${y}"/>`).join("")}</svg>`;
+const boxed = (lines) => icon(lines).replace("<line", `<rect x="2.5" y="2.5" width="15" height="15" rx="1.5"/><line`);
+const ICONS = {
+  "align-left": icon([[3, 17, 5], [3, 12, 9], [3, 15, 13], [3, 10, 17]]),
+  "align-center": icon([[3, 17, 5], [5.5, 14.5, 9], [4, 16, 13], [6.5, 13.5, 17]]),
+  "align-right": icon([[3, 17, 5], [8, 17, 9], [5, 17, 13], [10, 17, 17]]),
+  "verticalAlign-top": boxed([[5.5, 14.5, 6], [5.5, 12, 9]]),
+  "verticalAlign-middle": boxed([[5.5, 14.5, 8.5], [5.5, 12, 11.5]]),
+};
 const KIND = { text: "text", rect: "box", ellipse: "oval", triangle: "triangle", line: "line", group: "group", frame: "card" };
 const PLAIN = new Set(["Plain card", "Plain cover"]);
 
@@ -29,7 +39,9 @@ const st = {
   hidden: new WeakSet(), // objects hidden while editing (not saved)
   history: new Map(), // target → { undo: [], redo: [] }
   pending: null, // the card before a live change (a drag, a slider), until it settles
-  sk: null, press: null, art: null, paper: null, placed: null, screens: "", side: 0, k: 1, off: 0,
+  sk: null, press: null, art: null, paper: null, placed: null, screens: "", W: 0, H: 0,
+  // The view: a card unit u is at ox + u·k, oy + u·k on the sheet (CSS px). Fit is zoom 1.
+  fit: 1, zoom: 1, k: 1, ox: 0, oy: 0,
 };
 
 // ---- opening, closing, moving between cards ---------------------------------------------------
@@ -60,6 +72,7 @@ function go(target) {
   st.sel = []; st.scope = null; st.hidden = new WeakSet();
   if (!st.history.has(target)) st.history.set(target, { undo: [], redo: [] });
   setTool("select");
+  fitView();
   show(); renderTop(); renderStrip(); renderPanel();
 }
 function step(d) {
@@ -68,30 +81,48 @@ function step(d) {
   if (j !== i) go(ts[j]);
 }
 
-// ---- the press ----------------------------------------------------------------------------------
+// ---- the press and the view ---------------------------------------------------------------------
 
-/** The editor's own live press, on a sheet that fits the stage, set to the deck's press. */
+/** The editor's own live press, its sheet the whole stage, set to the deck's press. */
 async function ensurePress() {
   const host = $("e-canvas"), box = $("e-stage").getBoundingClientRect();
-  const side = Math.round(Math.max(360, Math.min(780, Math.min(box.width - 120, box.height - 32))));
-  if (!st.sk) await new Promise((ok) => new p5((sk) => { sk.setup = () => { sk.createCanvas(side, side, sk.WEBGL); sk.noLoop(); st.sk = sk; ok(); }; }, host));
-  else if (st.side !== side) st.sk.resizeCanvas(side, side);
+  const W = Math.round(Math.min(1600, Math.max(400, box.width))), H = Math.round(Math.min(1200, Math.max(360, box.height)));
+  if (!st.sk) await new Promise((ok) => new p5((sk) => { sk.setup = () => { sk.createCanvas(W, H, sk.WEBGL); sk.noLoop(); st.sk = sk; ok(); }; }, host));
+  else if (st.W !== W || st.H !== H) st.sk.resizeCanvas(W, H);
   const p = st.hooks.deck.press;
-  if (!st.press || st.side !== side || st.screens !== p.screens.join()) {
+  if (!st.press || st.W !== W || st.H !== H || st.screens !== p.screens.join()) {
     st.art?.remove(); st.press?.remove();
-    st.press = newPress(st.sk, p, side);
+    st.press = newPress(st.sk, p, W, H);
     st.art = riso.artwork(st.press, { defaultFont: "Space Grotesk" });
     st.screens = p.screens.join();
-    const paper = riso.artwork.parse({ schema: "riso-artwork", version: 1, units: "px", items: [{ type: "rect", x: 0, y: 0, w: side, h: side, swatch: "paper", knockout: true }] }).artwork;
+    const paper = riso.artwork.parse({ schema: "riso-artwork", version: 1, units: "px", items: [{ type: "rect", x: 0, y: 0, w: W, h: H, swatch: "paper", knockout: true }] }).artwork;
     st.paper = st.art.place(paper, { x: 0, y: 0, pinned: true });
     st.placed = null;
   }
   applyPress(st.press, p);
-  st.side = side; st.k = (side * 0.86) / CARD; st.off = (side - CARD * st.k) / 2;
+  st.W = W; st.H = H;
+  st.fit = (Math.min(W, H) * 0.84) / CARD;
   const ov = $("e-over");
-  ov.setAttribute("width", side); ov.setAttribute("height", side); ov.setAttribute("viewBox", `0 0 ${side} ${side}`);
-  $("e-sheet").style.width = $("e-sheet").style.height = side + "px";
+  ov.setAttribute("width", W); ov.setAttribute("height", H); ov.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  $("e-sheet").style.width = W + "px"; $("e-sheet").style.height = H + "px";
 }
+
+/** The whole card, in the middle of the stage. */
+function fitView() { setView(1, (st.W - CARD * st.fit) / 2, (st.H - CARD * st.fit) / 2); }
+function setView(zoom, ox, oy) {
+  st.zoom = zoom; st.k = st.fit * zoom; st.ox = ox; st.oy = oy;
+  st.placed?.move({ x: ox, y: oy, scale: st.k });
+  $("e-zoom").textContent = Math.round(zoom * 100) + "%";
+  $("e-sheet").dataset.view = [ox, oy, st.k].join(" "); // where the card is: for the browser tests
+  paint();
+}
+/** Zooms by `f` keeping the point (px, py) on the sheet where it is. */
+function zoomAt(f, px = st.W / 2, py = st.H / 2) {
+  const z = Math.min(12, Math.max(0.4, st.zoom * f)), g = z / st.zoom;
+  setView(z, px - (px - st.ox) * g, py - (py - st.oy) * g);
+}
+const X = (u) => st.ox + u * st.k, Y = (u) => st.oy + u * st.k;
+const unit = (p) => ({ x: (p.x - st.ox) / st.k, y: (p.y - st.oy) / st.k });
 
 const viewCard = () => E.viewCard(st.cur, (o) => st.hidden.has(o));
 /** Why the press can't print the card as it is, or null. */
@@ -105,7 +136,7 @@ function show() {
   const r = riso.artwork.parse(viewCard());
   if (!r.artwork) { status(`This card can't print: ${r.errors[0]?.message}`); return; }
   fontsOf(st.cur).then(paint);
-  if (!st.placed) st.placed = st.art.place(r.artwork, { x: st.off, y: st.off, scale: st.k, pinned: true });
+  if (!st.placed) st.placed = st.art.place(r.artwork, { x: st.ox, y: st.oy, scale: st.k, pinned: true });
   else st.placed.set(r.artwork);
   paint();
 }
@@ -182,7 +213,18 @@ function select(paths, add = false) {
     const keys = new Set(st.sel.map(key));
     for (const p of paths) keys.has(key(p)) ? (st.sel = st.sel.filter((q) => key(q) !== key(p))) : st.sel.push(p);
   } else st.sel = paths;
-  renderPanel(); overlay();
+  if (st.tab === "layers" && $("e-panel").querySelector(".elayers")) markLayers(); // in place, so a double-click on a row still lands
+  else renderPanel();
+  overlay();
+}
+/** The layers list shows what's selected, without being drawn again. */
+function markLayers() {
+  const keys = new Set(st.sel.map(key)), panel = $("e-panel");
+  for (const r of panel.querySelectorAll(".elayer[data-path]")) r.classList.toggle("on", keys.has(r.dataset.path));
+  const [gb, ub, db] = panel.querySelectorAll(".erow button.t");
+  if (gb) gb.disabled = st.sel.length < 2 || new Set(st.sel.map((p) => p.slice(0, -1).join("."))).size > 1;
+  if (ub) ub.disabled = !(st.sel.length === 1 && E.at(st.cur, st.sel[0])?.type === "group");
+  if (db) db.disabled = !st.sel.length;
 }
 /** What a click at a hit path picks: the object at the top level, or inside the group you're in. */
 function pick(path) {
@@ -192,54 +234,92 @@ function pick(path) {
 }
 const hitAt = (x, y) => (st.placed ? st.art.hit(st.placed, x, y) : null);
 const inSel = (path) => path && st.sel.some((p) => key(path.slice(0, p.length)) === key(p));
+/** The objects a marquee or a click can pick: the list you're in. */
+const pickable = () => { const base = st.scope ?? [0]; return (E.at(st.cur, base)?.items ?? []).map((o, i) => [...base, i]).filter((p) => !st.hidden.has(E.at(st.cur, p))); };
 
 // ---- the overlay: selection, hover, handles, guides --------------------------------------------
 
-let hover = null, guides = [], drawBox = null;
+let hover = null, guides = [], drawBox = null, angleNote = null;
+/** Where an object's corners are on the sheet. A group: around what's in it (the press measures a
+ *  group as nothing). */
 function corners(path) {
-  try { return st.art.bounds(st.placed, path).corners; } catch { return null; }
+  const o = E.at(st.cur, path);
+  if (!o) return null;
+  if (o.type === "group") {
+    const b = E.boxOf(o);
+    return b ? [[X(b.x), Y(b.y)], [X(b.x + b.w), Y(b.y)], [X(b.x + b.w), Y(b.y + b.h)], [X(b.x), Y(b.y + b.h)]] : null;
+  }
+  try { return st.art.bounds(st.placed, path)?.corners.map((c) => [c[0] ?? c.x, c[1] ?? c.y]) ?? null; } catch { return null; }
 }
+const boxOfCorners = (cs) => { const xs = cs.map((c) => c[0]), ys = cs.map((c) => c[1]); return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }; };
 function overlay() {
   const ov = $("e-over");
   ov.replaceChildren();
   if (!st.placed) return;
-  const poly = (cs, cls) => ov.append(svg("polygon", { points: cs.map((c) => `${c[0] ?? c.x},${c[1] ?? c.y}`).join(" "), class: cls }));
+  const poly = (cs, cls) => ov.append(svg("polygon", { points: cs.map((c) => c.join(",")).join(" "), class: cls }));
   if (st.scope) { const cs = corners(st.scope); if (cs) poly(cs, "scope"); }
   if (hover && !inSel(hover)) { const cs = corners(hover); if (cs) poly(cs, "hover"); }
   for (const p of st.sel) { const cs = corners(p); if (cs) poly(cs, "sel"); }
+  const rot = rotateKnob();
+  if (rot) {
+    ov.append(svg("line", { x1: rot.from[0], y1: rot.from[1], x2: rot.x, y2: rot.y, class: "knobline" }));
+    ov.append(svg("circle", { cx: rot.x, cy: rot.y, r: 6, class: "knob", "data-h": "rotate" }));
+  }
   for (const h of handles()) ov.append(svg("rect", { x: h.x - 5, y: h.y - 5, width: 10, height: 10, class: "handle", "data-h": h.id }));
   for (const g of guides) ov.append(svg("line", { ...g, class: "guide" }));
-  if (drawBox) ov.append(svg("rect", { ...drawBox, class: "drawing" }));
+  if (drawBox) ov.append(svg("rect", { ...drawBox, class: drag?.kind === "marquee" ? "marquee" : "drawing" }));
+  if (angleNote) { const t = svg("text", { x: angleNote.x + 14, y: angleNote.y - 10, class: "anglenote" }); t.textContent = angleNote.text; ov.append(t); }
 }
-const toPx = (u) => st.off + u * st.k, toUnit = (px) => (px - st.off) / st.k;
 /** Resize handles on one selected box, oval, triangle or text; a line's two ends. */
 function handles() {
-  if (st.sel.length !== 1 || st.tool !== "select") return [];
+  if (st.sel.length !== 1 || st.tool !== "select" || drag?.kind === "rotate") return [];
   const o = E.at(st.cur, st.sel[0]);
-  if (!o || st.sel[0].length > 2 && !st.scope) return [];
-  if (o.type === "line" && o.points.length === 4) return [0, 1].map((i) => ({ id: "p" + i, x: toPx(o.points[i * 2]), y: toPx(o.points[i * 2 + 1]) }));
+  if (!o) return [];
+  if (o.type === "line" && o.points.length === 4) return [0, 1].map((i) => ({ id: "p" + i, x: X(o.points[i * 2]), y: Y(o.points[i * 2 + 1]) }));
   if (!["rect", "ellipse", "triangle", "text"].includes(o.type)) return [];
   const cs = corners(st.sel[0]);
-  return cs ? cs.map((c, i) => ({ id: "c" + i, x: c[0] ?? c.x, y: c[1] ?? c.y })) : [];
+  return cs ? cs.map((c, i) => ({ id: "c" + i, x: c[0], y: c[1] })) : [];
+}
+/** The turning knob: above the middle of the selection's top edge (one object: its own, turned). */
+function rotateKnob() {
+  if (!st.sel.length || st.tool !== "select") return null;
+  let cs;
+  if (st.sel.length === 1 && E.at(st.cur, st.sel[0])?.type !== "line") cs = corners(st.sel[0]);
+  else { const all = st.sel.map(corners).filter(Boolean).flat(); if (!all.length) return null; const b = boxOfCorners(all); cs = [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]]; }
+  if (!cs) return null;
+  const top = [(cs[0][0] + cs[1][0]) / 2, (cs[0][1] + cs[1][1]) / 2], mid = [(cs[0][0] + cs[2][0]) / 2, (cs[0][1] + cs[2][1]) / 2];
+  let dx = top[0] - mid[0], dy = top[1] - mid[1];
+  const L = Math.hypot(dx, dy) || 1;
+  if (L < 1) { dx = 0; dy = -1; } else { dx /= L; dy /= L; }
+  return { from: top, x: top[0] + dx * 26, y: top[1] + dy * 26 };
 }
 
-// ---- pointer: select, move, resize, draw --------------------------------------------------------
+// ---- pointer: select, move, resize, turn, draw, marquee, pan -------------------------------------
 
-let drag = null;
+let drag = null, space = false;
 function local(e) { const r = $("e-over").getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
 
 function down(e) {
-  if (e.button !== 0) return;
   const p = local(e);
+  if (e.button === 1 || (e.button === 0 && space)) { $("e-over").setPointerCapture(e.pointerId); drag = { kind: "pan", x: p.x, y: p.y }; $("e-over").classList.add("panning"); e.preventDefault(); return; }
+  if (e.button !== 0) return;
   $("e-over").setPointerCapture(e.pointerId);
   if (st.tool !== "select") { drag = { kind: "draw", x0: p.x, y0: p.y, x: p.x, y: p.y }; return; }
   const h = e.target.dataset?.h;
+  if (h === "rotate") { drag = startRotate(p); return; }
   if (h) { drag = startResize(h); return; }
   const r = hitAt(p.x, p.y), path = pick(r?.path);
-  if (!path) { if (!e.shiftKey) { st.scope = null; select([]); } drag = null; return; }
+  if (!path) { drag = { kind: "marquee", x0: p.x, y0: p.y, x: p.x, y: p.y, add: e.shiftKey }; return; }
   if (e.shiftKey) { select([path], true); drag = null; return; }
   if (!inSel(r.path)) select([path]);
-  drag = { kind: "move", x0: p.x, y0: p.y, applied: { x: 0, y: 0 }, box: E.union(selObjs().map(E.boxOf).filter(Boolean)), targets: snapTargets() };
+  let dup = false;
+  if (e.altKey) { // option: the move takes copies, left where they were
+    let copies = [];
+    if (!edit((c) => { copies = st.sel.map((q) => E.add(c, structuredClone(E.at(c, q)))); }, true)) return;
+    st.scope = null; st.sel = copies; dup = true;
+    renderPanel();
+  }
+  drag = { kind: "move", x0: p.x, y0: p.y, moved: false, dup, applied: { x: 0, y: 0 }, box: E.union(selObjs().map(E.boxOf).filter(Boolean)), targets: snapTargets() };
 }
 function move(e) {
   const p = local(e);
@@ -247,22 +327,30 @@ function move(e) {
     if (st.tool === "select") { const r = hitAt(p.x, p.y), np = pick(r?.path); if (key(np ?? []) !== key(hover ?? [])) { hover = np; overlay(); } }
     return;
   }
-  if (drag.kind === "draw") { drag.x = p.x; drag.y = p.y; drawBox = rectOf(drag); overlay(); return; }
+  if (drag.kind === "pan") { setView(st.zoom, st.ox + p.x - drag.x, st.oy + p.y - drag.y); drag.x = p.x; drag.y = p.y; return; }
+  if (drag.kind === "draw" || drag.kind === "marquee") { drag.x = p.x; drag.y = p.y; drawBox = rectOf(drag); overlay(); return; }
   if (drag.kind === "move") {
+    if (!drag.moved && Math.hypot(p.x - drag.x0, p.y - drag.y0) < 3) return;
+    drag.moved = true;
     let dx = (p.x - drag.x0) / st.k, dy = (p.y - drag.y0) / st.k;
     guides = [];
-    if (!e.altKey) ({ dx, dy } = snap(drag.box, dx, dy, drag.targets));
+    if (!(e.metaKey || e.ctrlKey)) ({ dx, dy } = snap(drag.box, dx, dy, drag.targets));
     const ddx = dx - drag.applied.x, ddy = dy - drag.applied.y;
     drag.applied = { x: dx, y: dy };
     edit(() => selObjs().forEach((o) => E.moveBy(o, ddx, ddy)), true);
     return;
   }
+  if (drag.kind === "rotate") { rotateTo(drag, p, e.shiftKey); return; }
   if (drag.kind === "resize") resizeTo(drag, p, e.shiftKey);
 }
-function up(e) {
-  if (drag?.kind === "draw") { const d = drag; drag = null; drawBox = null; create(d); return; }
-  drag = null; guides = [];
-  settle(); overlay();
+function up() {
+  const d = drag;
+  drag = null; guides = []; angleNote = null; drawBox = null;
+  $("e-over").classList.remove("panning");
+  if (d?.kind === "draw") { create(d); return; }
+  if (d?.kind === "marquee") { finishMarquee(d); return; }
+  if (d?.kind === "move" && d.dup && !d.moved) edit(() => selObjs().forEach((o) => E.moveBy(o, 10, 10)), true); // option-click: a copy, just beside
+  settle(); renderPanel(); overlay();
 }
 function dbl(e) {
   const p = local(e), r = hitAt(p.x, p.y);
@@ -270,6 +358,25 @@ function dbl(e) {
   const path = pick(r.path), o = path && E.at(st.cur, path);
   if (o?.type === "group" && r.path.length > path.length) { st.scope = path; select([r.path.slice(0, path.length + 1)]); return; }
   if (o?.type === "text") { setTab("style"); const t = $("e-panel").querySelector("textarea"); t?.focus(); t?.select(); }
+}
+/** A marquee picks what it touches in the list you're in; a click on nothing lets go of all. */
+function finishMarquee(d) {
+  const m = rectOf(d);
+  if (m.width < 3 && m.height < 3) { if (!d.add) { st.scope = null; select([]); } else overlay(); return; }
+  const hits = pickable().filter((p) => {
+    const cs = corners(p);
+    if (!cs) return false;
+    const b = boxOfCorners(cs);
+    return b.x1 >= m.x && b.x0 <= m.x + m.width && b.y1 >= m.y && b.y0 <= m.y + m.height;
+  });
+  if (d.add) select(hits, true); else select(hits);
+}
+function onWheel(e) {
+  if (!editorOpen()) return;
+  e.preventDefault();
+  const p = local(e);
+  if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.002)), p.x, p.y); // a pinch comes as ctrl + wheel
+  else setView(st.zoom, st.ox - e.deltaX, st.oy - e.deltaY);
 }
 
 /** Things a move snaps to: the card's edges and middle, and the other objects beside it. */
@@ -294,20 +401,21 @@ function snap(b, dx, dy, t) {
   };
   const sx = best([b.x + dx, b.x + b.w / 2 + dx, b.x + b.w + dx], t.xs);
   const sy = best([b.y + dy, b.y + b.h / 2 + dy, b.y + b.h + dy], t.ys);
-  if (sx) { dx += sx.v; guides.push({ x1: toPx(sx.at), x2: toPx(sx.at), y1: 0, y2: st.side }); }
-  if (sy) { dy += sy.v; guides.push({ y1: toPx(sy.at), y2: toPx(sy.at), x1: 0, x2: st.side }); }
+  if (sx) { dx += sx.v; guides.push({ x1: X(sx.at), x2: X(sx.at), y1: 0, y2: st.H }); }
+  if (sy) { dy += sy.v; guides.push({ y1: Y(sy.at), y2: Y(sy.at), x1: 0, x2: st.W }); }
   return { dx, dy };
 }
 
-// A drag keeps the object's path, not the object: a refused change swaps the card for a copy.
+// A drag keeps paths, not objects: a refused change swaps the card for a copy.
 function startResize(h) {
-  const path = st.sel[0], o = E.at(st.cur, path);
+  const path = st.sel[0];
   if (h[0] === "p") return { kind: "resize", path, end: +h[1] };
-  const cs = corners(path).map((c) => ({ x: toUnit(c[0] ?? c.x), y: toUnit(c[1] ?? c.y) }));
-  return { kind: "resize", path, fixed: cs[(+h[1] + 2) % 4], o0: { w: o.w, h: o.h } };
+  const cs = corners(path).map((c) => unit({ x: c[0], y: c[1] }));
+  return { kind: "resize", path, fixed: cs[(+h[1] + 2) % 4] };
 }
 function resizeTo(d, p, keepRatio) {
-  const u = { x: r2(toUnit(p.x)), y: r2(toUnit(p.y)) };
+  const u = unit(p);
+  u.x = r2(u.x); u.y = r2(u.y);
   edit(() => {
     const o = E.at(st.cur, d.path);
     if (!o) return;
@@ -315,11 +423,28 @@ function resizeTo(d, p, keepRatio) {
     else E.resize(o, d.fixed, u, keepRatio);
   }, true);
 }
+/** Turning: about the middle of what's selected; shift turns in steps of 15°. */
+function startRotate(p) {
+  const objs = selObjs(), c = objs.length === 1 ? E.centerOf(objs[0]) : E.centerOf({ type: "group", items: objs });
+  if (!c) return null;
+  const a0 = Math.atan2(p.y - Y(c.y), p.x - X(c.x));
+  return { kind: "rotate", c, a0, applied: 0, start: objs.length === 1 ? objs[0].rotate ?? 0 : 0 };
+}
+function rotateTo(d, p, steps) {
+  let deg = ((Math.atan2(p.y - Y(d.c.y), p.x - X(d.c.x)) - d.a0) * 180) / Math.PI;
+  if (steps) deg = Math.round((d.start + deg) / 15) * 15 - d.start;
+  deg = Math.round(deg * 10) / 10;
+  const by = deg - d.applied;
+  d.applied = deg;
+  edit(() => selObjs().forEach((o) => E.rotateBy(o, by, d.c.x, d.c.y)), true);
+  let turned = ((d.start + deg + 180) % 360 + 360) % 360 - 180;
+  angleNote = { x: p.x, y: p.y, text: `${Math.round(turned * 10) / 10}°` };
+}
 
 function rectOf(d) { return { x: Math.min(d.x0, d.x), y: Math.min(d.y0, d.y), width: Math.abs(d.x - d.x0), height: Math.abs(d.y - d.y0) }; }
 /** Draws a new object where the pointer went: a click makes one of a usual size. */
 function create(d) {
-  const tool = st.tool, o = E.newObject(tool, toUnit(d.x0), toUnit(d.y0), toUnit(d.x), toUnit(d.y));
+  const tool = st.tool, a = unit({ x: d.x0, y: d.y0 }), b = unit(d), o = E.newObject(tool, a.x, a.y, b.x, b.y);
   let path = null;
   edit((c) => { path = E.add(c, o); });
   st.scope = null;
@@ -414,10 +539,11 @@ function control(c, paths) {
     return row;
   }
   if (c.kind === "choice") {
-    const row = el("div", "echips");
-    if (c.label) row.append(el("span", null, c.label));
+    const row = el("div", "echips" + (c.icons ? " icons" : ""));
+    if (c.label || c.icons) row.append(el("span", null, c.label));
     for (const [x, text] of c.options) {
-      const b = el("button", String(x) === String(v) ? "on" : "", text);
+      const b = el("button", String(x) === String(v) ? "on" : "", c.icons ? null : text);
+      if (c.icons) { b.innerHTML = ICONS[`${c.id}-${x}`] ?? text; b.title = text; b.setAttribute("aria-label", text); }
       b.onclick = () => setOn(c, paths, x);
       row.append(b);
     }
@@ -515,10 +641,10 @@ function layersTab() {
       row.append(m);
     }
     row.append(del);
-    row.onclick = (e) => {
-      st.scope = path.length > 2 ? path.slice(0, -1) : null;
-      select([path], e.shiftKey);
-    };
+    row.dataset.path = key(path);
+    name.title = "double-click to rename";
+    name.ondblclick = (e) => { e.stopPropagation(); renameLayer(name, path); };
+    row.onpointerdown = (e) => layerDown(e, path);
     list.append(row);
     if (o.type === "group") (o.mask ?? []).forEach((m, k) => {
       const mr = el("div", "elayer maskrow");
@@ -540,7 +666,61 @@ function layersTab() {
   ub.disabled = !(st.sel.length === 1 && E.at(st.cur, st.sel[0])?.type === "group");
   db.disabled = !st.sel.length;
   tools.append(gb, ub, db);
-  return [el("p", "hint", "Top of the list prints on top. ◐ on a box, oval or triangle in a group makes it the group's mask: only what's inside it prints. Hiding is only while you edit."), list, tools];
+  return [el("p", "hint", "Top of the list prints on top: drag a layer to move it, double-click its name to rename it. ◐ on a box, oval or triangle in a group makes it the group's mask: only what's inside it prints. Hiding is only while you edit."), list, tools];
+}
+/** Renames a layer in place: Enter or leaving the field keeps it, Escape doesn't. */
+function renameLayer(span, path) {
+  const o = E.at(st.cur, path), input = el("input", "lrename");
+  input.value = o.name ?? ""; input.placeholder = labelOf({ ...o, name: undefined }); input.maxLength = 60;
+  span.replaceWith(input);
+  input.focus(); input.select();
+  let done = false;
+  const finish = (keepIt) => {
+    if (done) return;
+    done = true;
+    if (keepIt && (input.value.trim() || "") !== (o.name ?? "")) edit((c) => E.rename(E.at(c, path), input.value));
+    else renderPanel();
+  };
+  input.onkeydown = (e) => { if (e.key === "Enter") finish(true); if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); finish(false); } };
+  input.onblur = () => finish(true);
+  input.onpointerdown = (e) => e.stopPropagation();
+}
+
+/** A row pressed: a click picks it (shift adds); a drag moves it (or the selection it's in) to
+ *  where it's let go, between two rows. */
+let layerDrag = null;
+function layerDown(e, path) {
+  if (e.button !== 0 || e.target.closest("button, input")) return;
+  const rows = $("e-panel").querySelector(".elayers");
+  layerDrag = { path, y0: e.clientY, dragging: false, shift: e.shiftKey, target: null };
+  const moveRow = (ev) => {
+    if (!layerDrag) return;
+    if (!layerDrag.dragging && Math.abs(ev.clientY - layerDrag.y0) < 5) return;
+    layerDrag.dragging = true;
+    rows.classList.add("dragging");
+    for (const r of rows.querySelectorAll(".drop-above, .drop-below")) r.classList.remove("drop-above", "drop-below");
+    const over = document.elementFromPoint(ev.clientX, ev.clientY)?.closest(".elayer:not(.maskrow)");
+    if (!over || !rows.contains(over)) { layerDrag.target = null; return; }
+    const r = over.getBoundingClientRect(), above = ev.clientY < r.top + r.height / 2;
+    over.classList.add(above ? "drop-above" : "drop-below");
+    layerDrag.target = { path: over.dataset.path.split(".").map(Number), above };
+  };
+  const upRow = () => {
+    removeEventListener("pointermove", moveRow); removeEventListener("pointerup", upRow);
+    const d = layerDrag;
+    layerDrag = null;
+    rows.classList.remove("dragging");
+    if (!d.dragging) { st.scope = path.length > 2 ? path.slice(0, -1) : null; select([path], d.shift); return; }
+    if (!d.target) { renderPanel(); return; }
+    const moving = inSel(path) && st.sel.length ? st.sel : [path];
+    const tp = d.target.path, parent = tp.slice(0, -1), i = tp[tp.length - 1];
+    // The list prints bottom first, and the layers list shows the top first: above a row is after it.
+    let paths = [];
+    edit((c) => { paths = E.moveTo(c, moving, parent, d.target.above ? i + 1 : i); });
+    st.scope = parent.length > 1 ? parent : null;
+    select(paths);
+  };
+  addEventListener("pointermove", moveRow); addEventListener("pointerup", upRow);
 }
 function labelOf(o) {
   if (o.name) return o.name;
@@ -563,6 +743,10 @@ function keydown(e) {
     e.preventDefault(); return;
   }
   if (typing) return;
+  if (e.key === " ") { if (!space) { space = true; $("e-over").classList.add("pan"); } e.preventDefault(); return; }
+  if (mod && (e.key === "=" || e.key === "+")) { zoomAt(1.25); e.preventDefault(); return; }
+  if (mod && e.key === "-") { zoomAt(0.8); e.preventDefault(); return; }
+  if (mod && e.key === "0") { fitView(); e.preventDefault(); return; }
   if (mod && e.key.toLowerCase() === "z") { undo(e.shiftKey); e.preventDefault(); return; }
   if (mod && e.key.toLowerCase() === "y") { undo(true); e.preventDefault(); return; }
   if (mod && e.key.toLowerCase() === "g") { e.shiftKey ? doUngroup() : doGroup(); e.preventDefault(); return; }
@@ -606,6 +790,11 @@ export function wireEditor() {
   ov.addEventListener("pointerleave", () => { if (!drag && hover) { hover = null; overlay(); } });
   ov.addEventListener("dblclick", dbl);
   addEventListener("keydown", keydown);
+  addEventListener("keyup", (e) => { if (e.key === " ") { space = false; $("e-over").classList.remove("pan"); } });
+  $("e-stage").addEventListener("wheel", onWheel, { passive: false });
+  $("e-zoom").onclick = fitView;
+  let resizing = 0;
+  addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(async () => { if (editorOpen()) { await ensurePress(); fitView(); show(); } }, 200); });
   $("e-back").onclick = (e) => { e.preventDefault(); close(); };
   $("e-prev").onclick = () => step(-1);
   $("e-next").onclick = () => step(1);

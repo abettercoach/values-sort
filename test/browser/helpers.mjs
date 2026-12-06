@@ -54,10 +54,11 @@ export async function editValue(page, n) {
 /** The deck as this browser saved it. */
 export const savedDeck = (page) => page.evaluate(() => JSON.parse(localStorage["values-sort-maker-1"]).decks.at(-1).deck);
 
-/** A point on the editor's card, in card units (0–360). */
+/** A point on the editor's card, in card units (0–360), on the page: through the editor's view. */
 export async function cardPoint(page, x, y) {
-  const b = await page.locator("#e-sheet").boundingBox(), side = b.width, k = (side * 0.86) / 360, off = (side - 360 * k) / 2;
-  return { x: b.x + off + x * k, y: b.y + off + y * k };
+  const b = await page.locator("#e-sheet").boundingBox();
+  const [ox, oy, k] = (await page.getAttribute("#e-sheet", "data-view")).split(" ").map(Number);
+  return { x: b.x + ox + x * k, y: b.y + oy + y * k };
 }
 
 /** The visible notice's title, if one is showing. */

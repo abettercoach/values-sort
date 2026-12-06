@@ -42,7 +42,7 @@ test("every text setting saves, and a box drawn after them shows on the card", a
   await editValue(page, ADAPTABILITY);
   const at = await cardPoint(page, 250, 190);
   await page.mouse.click(at.x, at.y);
-  for (const label of ["middle", "top", "middle", "center", "right"]) await page.click(`#e-panel .echips button:text-is("${label}")`);
+  for (const label of ["in the middle", "at the top", "in the middle", "align center", "align right"]) await page.click(`#e-panel .echips.icons button[aria-label="${label}"]`);
   await page.check("#e-panel .etoggle:has-text('italic') input");
   await page.check("#e-panel .etoggle:has-text('capitals') input");
   await page.selectOption("#e-panel .eselect:has-text('font') select", "Zorzal");

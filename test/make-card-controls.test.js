@@ -103,6 +103,11 @@ test("every arrange action on every card: the card still parses", () => {
     "move far": (c, ps) => ps.forEach((p) => E.moveBy(E.at(c, p), 2000, -2000)),
     "resize tiny": (c, ps) => ps.forEach((p) => { const o = E.at(c, p); if (o.w != null && o.type !== "group") E.resize(o, { x: o.x, y: o.y }, { x: o.x, y: o.y }); }),
     "hide all while editing": (c) => Object.assign(c, E.viewCard(c, () => true)),
+    "turn about the middle": (c, ps) => ps.forEach((p) => { const o = E.at(c, p), m = E.centerOf(o); if (m) E.rotateBy(o, 37.5, m.x, m.y); }),
+    "turn together": (c, ps) => { const m = E.centerOf({ type: "group", items: ps.map((p) => E.at(c, p)) }); ps.forEach((p) => E.rotateBy(E.at(c, p), -200, m.x, m.y)); },
+    "move layers to the bottom": (c, ps) => E.moveTo(c, ps, [0], 0),
+    "move layers into a group": (c, ps) => { const g = E.layers(c).find((l) => l.o.type === "group"); if (g) E.moveTo(c, ps, g.path, 0); },
+    rename: (c, ps) => ps.forEach((p, i) => E.rename(E.at(c, p), i % 2 ? "" : "a name ".repeat(20))),
   };
   for (const [name, original] of cards) {
     const top = E.layers(original).filter((l) => l.path.length === 2).map((l) => l.path);

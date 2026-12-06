@@ -31,6 +31,67 @@ export function moveBy(o, dx, dy) {
   } else { o.x = (o.x ?? 0) + dx; o.y = (o.y ?? 0) + dy; }
 }
 
+/** Turns an object by `deg` degrees about (cx, cy), card units. A group turns what's in it (the
+ *  press doesn't turn groups themselves); a line turns its points. */
+export function rotateBy(o, deg, cx, cy) {
+  if (!o || !deg) return;
+  const a = deg * D2R, c = Math.cos(a), s = Math.sin(a), r2 = (v) => Math.round(v * 100) / 100;
+  const turn = (x, y) => [cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c];
+  const turnBox = (b) => {
+    const [nx, ny] = turn((b.x ?? 0) + b.w / 2, (b.y ?? 0) + b.h / 2);
+    b.x = r2(nx - b.w / 2); b.y = r2(ny - b.h / 2);
+    let r = (((b.rotate ?? 0) + deg + 180) % 360 + 360) % 360 - 180;
+    r = Math.round(r * 10) / 10;
+    if (r) b.rotate = r; else delete b.rotate;
+  };
+  if (o.type === "group") {
+    for (const k of o.items ?? []) rotateBy(k, deg, cx, cy);
+    for (const m of o.mask ?? []) turnBox(m);
+  } else if (o.type === "line") {
+    const p = [];
+    for (let i = 0; i < o.points.length; i += 2) p.push(...turn(o.points[i], o.points[i + 1]).map(r2));
+    o.points = p;
+  } else turnBox(o);
+}
+/** The middle of an object's box, card units. */
+export const centerOf = (o) => { const b = boxOf(o); return b ? { x: b.x + b.w / 2, y: b.y + b.h / 2 } : null; };
+
+/** Moves objects to `index` in the list at `parent` (a path: [0] for the card, or a group's),
+ *  keeping their order: how a layer is dragged in the layers list. Index counts the list as it is
+ *  before the move. A group can't go inside itself. Returns their new paths. */
+export function moveTo(card, paths, parent, index) {
+  const pk = parent.join(".");
+  paths = paths.filter((p) => !pk.startsWith(p.join(".") + ".") && pk !== p.join("."));
+  if (!paths.length) return [];
+  const dest = at(card, parent);
+  if (!dest?.items) return paths;
+  const objs = paths.map((p) => at(card, p));
+  const anchor = dest.items[index] ?? null; // the object they go below (before, in the list)
+  remove(card, paths);
+  let i = anchor && !objs.includes(anchor) ? dest.items.indexOf(anchor) : Math.min(index, dest.items.length);
+  if (i < 0) i = dest.items.length;
+  dest.items.splice(i, 0, ...objs);
+  return objs.map((o) => pathOf(card, o));
+}
+/** Where an object is on the card, or null. */
+export function pathOf(card, obj) {
+  const find = (items, path) => {
+    for (let i = 0; i < items.length; i++) {
+      if (items[i] === obj) return [...path, i];
+      const deeper = items[i].items && find(items[i].items, [...path, i]);
+      if (deeper) return deeper;
+    }
+    return null;
+  };
+  return find(card.items, []);
+}
+
+/** Names a layer; an empty name takes it off. */
+export function rename(o, name) {
+  const n = String(name ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+  if (n) o.name = n; else delete o.name;
+}
+
 /** An object's box on the card, turned as it prints: { x, y, w, h } around it. */
 export function boxOf(o) {
   if (!o) return null;
