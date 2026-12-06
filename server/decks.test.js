@@ -31,9 +31,9 @@ test("a published deck gets an id and a key, a board, and a place in the list", 
   assert.equal((await fetch(`${base}/play/${id}`)).status, 200);
 
   const { decks } = await (await fetch(base + "/decks")).json();
-  assert.deepEqual(decks.map((d) => [d.id, d.name, d.builtIn]), [["default", "Values Sort", true], [id, "Made up deck", false]]);
-  assert.equal(decks[1].values, 11);
-  assert.ok(decks[1].cover && decks[1].press);
+  assert.deepEqual(decks.map((d) => [d.id, d.name, d.builtIn]), [["blue-pink", "Values Sort, blue and pink", true], ["default", "Values Sort", true], [id, "Made up deck", false]]);
+  assert.equal(decks[2].values, 11);
+  assert.ok(decks[2].cover && decks[2].press);
   assert.ok(!JSON.stringify(decks).includes(key));
 
   assert.equal((await call("DELETE", `/decks/${id}`, { key })).status, 204);

@@ -26,7 +26,8 @@ phrase and text), values (`id`, `word`, `meaning`, `hidden`, `card` as artwork).
 inks and papers; the app supplies them (no font files, no images). `parseDeck(json, env, { untrusted })`
 checks it in the browser and in Node; tests in `test/deck.test.js`. The stand-in default deck is
 `public/decks/default.json`, built from today's cards by `tools/build-deck.mjs` (the owner will supply the
-real one). When `deck.mjs` changes, bump `DECK_MODULE_VERSION` in `play.js` (browsers cache modules).
+real one). The same script writes `public/decks/blue-pink.json`: the same deck in blue and fluorescent pink,
+a second stand-in at `/play/blue-pink` to show a deck in its own press. When `deck.mjs` changes, bump `DECK_MODULE_VERSION` in `play.js` (browsers cache modules).
 
 ### One board per deck (prototype branch)
 

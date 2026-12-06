@@ -1,4 +1,5 @@
-// Builds the prototype's stand-in default deck (public/decks/default.json) from what the game has
+// Builds the prototype's stand-in decks (public/decks/default.json, and blue-pink.json: the same deck
+// in another press) from what the game has
 // today: the 11 cards already converted to artwork (public/deck.json), their press (cards.json),
 // and the landing page's instructions and tooltips. Run: node tools/build-deck.mjs
 // The owner will supply the real default deck; this one only has to exercise the format.
@@ -66,8 +67,13 @@ const deck = {
   values: cards.map((c, i) => ({ id: "v" + c.n, word: WORDS[i], meaning: "", hidden: false, card: c.artwork })),
 };
 
-const { errors } = parseDeck(deck, env, { untrusted: true });
-if (errors.length) { console.error(errors); process.exit(1); }
+// A second stand-in: the same deck in another press, to show that each deck prints in its own.
+const second = { ...deck, name: "Values Sort, blue and pink", press: { ...deck.press, inks: ["blue", "fluorescentPink", "blue", "fluorescentPink"] } };
+
 mkdirSync(new URL("decks/", pub), { recursive: true });
-writeFileSync(new URL("decks/default.json", pub), JSON.stringify(deck) + "\n");
-console.log(`${deck.values.length} values, ${deck.instructions.length} instruction cards → public/decks/default.json (${JSON.stringify(deck).length} bytes)`);
+for (const [id, d] of [["default", deck], ["blue-pink", second]]) {
+  const { errors } = parseDeck(d, env, { untrusted: true });
+  if (errors.length) { console.error(id, errors); process.exit(1); }
+  writeFileSync(new URL(`decks/${id}.json`, pub), JSON.stringify(d) + "\n");
+  console.log(`${d.values.length} values, ${d.instructions.length} instruction cards → public/decks/${id}.json (${JSON.stringify(d).length} bytes)`);
+}
