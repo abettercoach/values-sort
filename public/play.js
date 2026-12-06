@@ -958,19 +958,22 @@ function tipUnder(sx, sy) {
 /** The open tip, beside its card: a paper box with a black edge and the tip's text, and an arrow from
  *  the pointer to it, inverting the landing (white over the black, black over a card). */
 function tipArt(t) {
-  const u = screenUnit(), s = insGeom().s, p = insPos(t.c), half = (s * p.k) / 2 + 26 * u;
-  const size = 17 * u, pad = 20 * u, bw = 340 * u, pitch = size * 1.3;
-  const n = wrapLines(t.tip.text, size, bw - 2 * pad, "Space Grotesk").lines.length, bh = n * pitch + 2 * pad;
-  let bx = p.x + half;
-  if (bx + bw > W - 16) bx = p.x - half - bw;
-  const by = Math.max(16, Math.min(H - bh - 16, t.at - bh / 2)), q = (v) => Math.round(v * 10) / 10; // where it opened
-  const box = { x: q(bx), y: q(by), w: q(bw), h: q(bh), corner: q(6 * u) };
-  const end = bx > t.px ? [bx, by + bh / 2] : [bx + bw, by + bh / 2];
+  // A companion beside its card, as in the original landing: the same box for every phrase on a card (at
+  // least the card's height, its top level with the card's), so every arrow ends at the same point, the
+  // middle of the box's near side, wherever the phrase is.
+  const s = insGeom().s, p = insPos(t.c), side = s * p.k, k = side / CARD, q = (v) => Math.round(v * 10) / 10;
+  const size = 22 * k, pad = 28 * k, bw = side, gap = 40 * k;
+  const n = wrapLines(t.tip.text, size, bw - 2 * pad, "Space Grotesk").lines.length, bh = Math.max(side, n * size * 1.3 + 2 * pad);
+  let bx = p.x + side / 2 + gap;
+  if (bx + bw > W - 16) bx = p.x - side / 2 - gap - bw;
+  const by = Math.max(16, Math.min(H - bh - 16, p.y - side / 2));
+  const box = { x: q(bx), y: q(by), w: q(bw), h: q(bh), corner: q(8 * k) };
+  const end = bx > p.x ? [bx, by + bh / 2] : [bx + bw, by + bh / 2];
   return { ...ARTWORK, items: [
     { type: "rect", ...box, swatch: "paper", knockout: true },
-    { type: "rect", ...box, stroke: q(2 * u), inks: { 0: 1 } },
+    { type: "rect", ...box, stroke: q(2.5 * k), inks: { 0: 1 } },
     { type: "text", x: q(bx), y: q(by), w: q(bw), h: q(bh), text: t.tip.text, font: "Space Grotesk", weight: 400, size: q(size), leading: 1.3, inks: { 1: 1 }, inset: q(pad) },
-    ...arrowArt([q(t.px), q(t.py), q(end[0]), q(end[1])], q(3 * u), p, s * p.k),
+    ...arrowArt([q(t.px), q(t.py), q(end[0]), q(end[1])], q(Math.max(2, 3 * k)), p, side),
   ] };
 }
 /** An arrow that inverts what it crosses: white over the landing's black, and on the instruction card
