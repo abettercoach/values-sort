@@ -762,10 +762,11 @@ var __risoArtwork = (() => {
       const vx = pinned ? -W / 2 : -W / 2 + view.x * k;
       const vy = pinned ? -H / 2 : -H / 2 + view.y * k;
       const q = 2 ** Math.ceil(Math.log2(Math.max(W, H) / z / 4));
-      const ax0 = Math.floor(vx / q) * q;
-      const ay0 = Math.floor(vy / q) * q;
-      const ax1 = Math.ceil((vx + W / z) / q) * q;
-      const ay1 = Math.ceil((vy + H / z) / q) * q;
+      const A = !pinned && ctx.area ? ctx.area : [vx, vy, vx + W / z, vy + H / z];
+      const ax0 = Math.floor(A[0] / q) * q;
+      const ay0 = Math.floor(A[1] / q) * q;
+      const ax1 = Math.ceil(A[2] / q) * q;
+      const ay1 = Math.ceil(A[3] / q) * q;
       const c = Math.cos(-angle);
       const sn = Math.sin(-angle);
       const P = [
@@ -824,7 +825,7 @@ var __risoArtwork = (() => {
           ctx.text?.(o, t, emit, {
             inkOf: (obj) => inkOf(obj, env.swatches, t),
             swatchInk: (id) => inkOf({ ...o, inks: void 0, swatch: id }, env.swatches, t),
-            devicePx: (pinned ? 1 : ctx.view.zoom) * ctx.drumDensity,
+            devicePx: ctx.devicePx ? ctx.devicePx(pinned) : (pinned ? 1 : ctx.view.zoom) * ctx.drumDensity,
             visible,
             // A part's fill (pattern or gradient) across the text box, as for shapes.
             styleOf: (part, box, angle) => styleFor(o, part, box, angle, t.s)
@@ -1273,7 +1274,8 @@ var __risoArtwork = (() => {
       pat = cutPattern(fs, wp - sc, s0, s1, sh, d, grow, px);
       m = m * p.mix(s0.z, s0.y, pat);
     }
-    p.finalColor.set(p.vec4(amount2 * ramp, pin, 0, m));
+    const ko = 1 - p.step(1e-6, amount2);
+    p.finalColor.set(p.vec4(amount2 * ramp, pin, 0, m * p.mix(1, ramp, ko)));
     p.finalColor.end();
     function cutPattern(code, qq, f0, f1, half, dist, gr, pxs) {
       const sp = p.max(f1.x, 0.5);
@@ -1523,8 +1525,10 @@ var __risoArtwork = (() => {
       if (n > 0) dataFb.updatePixels();
       st2.atlas = opts.atlas ?? blank;
       uploadMasks(scene.masks);
-      const zoom = press.view.zoom;
-      const dd = press.drumDensity();
+      if (press._masters) {
+        press.drumSpace(false, true);
+        for (const d of press.drums) d.fit();
+      }
       for (const drum of press.drums) {
         const fb = drum.framebuffer;
         fb.begin();
@@ -1549,12 +1553,14 @@ var __risoArtwork = (() => {
           if (b.ink.pinned !== pinnedNow) {
             pinnedNow = b.ink.pinned;
             p2.resetMatrix();
-            if (!pinnedNow) press.applyView();
+            if (press._masters) press.applyDrawing(pinnedNow);
+            else if (!pinnedNow) press.applyView();
           }
           st2.amount = a;
           const held = b.ink.holdback > 0 && a > 0 && drum.index !== opts.darkest ? b.ink.holdback : 0;
           st2.grow = a === 0 && b.ink.overlap ? -b.ink.overlap : -held;
-          st2.px = 1 / ((pinnedNow ? 1 : zoom) * dd);
+          const space = press.drumSpace(!!pinnedNow);
+          st2.px = 1 / (space.Z * space.d);
           st2.pin = pinnedNow ? 1 : 0;
           st2.first = ranges[bi].start;
           p2.shader(shader);
@@ -1580,8 +1586,7 @@ var __risoArtwork = (() => {
   var BUDGET = 16;
   var SQUEEZE_STEP = 0.7;
   var SQUEEZE_MIN = 0.25;
-  var SQUEEZE_WITHIN = 6;
-  var SQUEEZE_RELAX = 30;
+  var SQUEEZE_ROOM = 0.3;
   function createTypesetter(p2, options) {
     const fallback = options.defaultFont ?? "sans-serif";
     const A = options.atlasSize ?? 2048;
@@ -1690,10 +1695,14 @@ var __risoArtwork = (() => {
       saturated: false,
       // Fonts changed: start over at the next frame.
       reset: false,
-      // Sharpness of all type, 1 down to SQUEEZE_MIN, when the atlas can't hold it at full; frames
-      // since it last started over.
+      // Sharpness of all type, 1 down to SQUEEZE_MIN, when the atlas can't hold it at full; the view
+      // that needed it.
       squeeze: 1,
-      age: 0,
+      squeezeKey: "",
+      /** The view the last frame showed, and the area of the pieces it used. */
+      key: "",
+      used: 0,
+      usedKeys: /* @__PURE__ */ new Set(),
       // Starting over bumps the generation; the last piece of each text is kept while it's current.
       gen: 0,
       /** Texts drawn as gray bars this frame because their type wasn't set yet. */
@@ -1702,6 +1711,10 @@ var __risoArtwork = (() => {
       last: /* @__PURE__ */ new Map()
     };
     function piece(key, w, h, drawFn) {
+      if (!atlas.usedKeys.has(key)) {
+        atlas.usedKeys.add(key);
+        atlas.used += (Math.ceil(w) + 2) * (Math.ceil(h) + 2);
+      }
       const hit = atlas.map.get(key);
       if (hit) return hit;
       if (atlas.saturated) return null;
@@ -1743,35 +1756,37 @@ var __risoArtwork = (() => {
       return e;
     }
     function frame(key = "") {
+      const sharpen = !atlas.pending && canSharpen();
+      atlas.key = key;
+      atlas.used = 0;
+      atlas.usedKeys.clear();
       atlas.budget = BUDGET;
       atlas.pending = false;
       atlas.bars = 0;
       if (key !== atlas.fullKey) atlas.saturated = false;
-      atlas.age++;
       if (atlas.reset) {
         atlas.reset = false;
         atlas.fullKey = "";
         startOver();
       } else if (atlas.full) {
-        if (atlas.age <= SQUEEZE_WITHIN && atlas.squeeze > SQUEEZE_MIN) {
-          atlas.squeeze = Math.max(SQUEEZE_MIN, atlas.squeeze * SQUEEZE_STEP);
+        if (!key || key !== atlas.fullKey) {
           atlas.fullKey = key;
           startOver();
-          return;
-        }
-        if (key && key === atlas.fullKey) {
-          atlas.saturated = true;
-          return;
-        }
-        atlas.fullKey = key;
-        startOver();
-      } else if (atlas.squeeze < 1 && atlas.age > SQUEEZE_RELAX && (atlas.y + atlas.row) / A < 0.3) {
+        } else if (atlas.squeeze > SQUEEZE_MIN) {
+          atlas.squeeze = Math.max(SQUEEZE_MIN, atlas.squeeze * SQUEEZE_STEP);
+          atlas.squeezeKey = key;
+          startOver();
+        } else atlas.saturated = true;
+      } else if (sharpen) {
         atlas.squeeze = Math.min(1, atlas.squeeze / SQUEEZE_STEP);
         startOver();
       }
     }
+    function canSharpen() {
+      return atlas.squeeze < 1 && atlas.key !== atlas.squeezeKey && atlas.used / (A * A) < SQUEEZE_ROOM;
+    }
     function startOver() {
-      atlas.age = 0;
+      atlas.budget = Infinity;
       atlas.saturated = false;
       atlas.map.clear();
       atlas.gen++;
@@ -1855,7 +1870,7 @@ var __risoArtwork = (() => {
         if (crop[2] <= crop[0] || crop[3] <= crop[1]) return;
       }
       const [qx0, qy0, qx1, qy1] = crop;
-      const scale = Math.min(res, (A - 2) / Math.max(qx1 - qx0, qy1 - qy0, 1e-6));
+      const scale = Math.min(res, (A - 2) / Math.max(qx1 - qx0, 1e-6), (A / 2 - 2) / Math.max(qy1 - qy0, 1e-6));
       const pw = (qx1 - qx0) * scale;
       const ph = (qy1 - qy0) * scale;
       const linesKey = lines.map((l) => l.text).join("\n");
@@ -1943,12 +1958,17 @@ var __risoArtwork = (() => {
       get version() {
         return version;
       },
+      /** Type still to set, or to set sharper: draw again. */
       get pending() {
-        return atlas.pending;
+        return atlas.pending || canSharpen();
       },
       /** Texts drawn as gray bars in the last frame, waiting for their type. */
       get bars() {
         return atlas.bars;
+      },
+      /** How sharp type is set: 1, or less while the atlas can't hold the view's type. */
+      get squeeze() {
+        return atlas.squeeze;
       },
       atlas: img,
       fontsChanged,
@@ -2163,34 +2183,26 @@ var __risoArtwork = (() => {
       const p2 = this.p;
       const v = press.view;
       const darkest = this.darkest();
-      const key = JSON.stringify([
+      const region = press._masters ? (press.drumSpace(false, true), press._region) : null;
+      const where = region && !this.placed.some((pl) => pl.pinned) ? [region.at, region.scale, region.w, region.h] : [v.x, v.y, v.zoom, region && [region.at, region.scale]];
+      const keyNow = () => JSON.stringify([
         this.version,
         this.type.version,
-        v.x,
-        v.y,
-        v.zoom,
+        where,
         p2.width,
         p2.height,
         press.drumDensity(),
         darkest,
         press.drums.map((d) => d.version)
       ]);
+      const key = keyNow();
       if (key === this.lastKey) {
         this.stats.drawn = false;
         return;
       }
       const k = press.pxPerUnit() / press.density();
       this.type.frame(
-        JSON.stringify([
-          this.version,
-          this.type.version,
-          v.x,
-          v.y,
-          v.zoom,
-          p2.width,
-          p2.height,
-          press.drumDensity()
-        ])
+        JSON.stringify([this.version, this.type.version, where, p2.width, p2.height, press.drumDensity()])
       );
       const scene = buildScene(this.placed, {
         W: p2.width,
@@ -2202,24 +2214,25 @@ var __risoArtwork = (() => {
         darkest,
         drumOf: (name) => press.drums.find((d) => d.inkName === name)?.index ?? -1,
         drumDensity: press.drumDensity(),
+        // Drum pixels per drawing unit, for setting type sharp enough for the drums.
+        // The region in drawing px: sheet pixels at zoom 1, from the canvas's center.
+        area: region ? [
+          region.at[0] - p2.width / 2,
+          region.at[1] - p2.height / 2,
+          region.at[0] - p2.width / 2 + region.w / region.scale,
+          region.at[1] - p2.height / 2 + region.h / region.scale
+        ] : void 0,
+        devicePx: region ? (pinned) => {
+          const sp = press.drumSpace(pinned);
+          return sp.Z * sp.d;
+        } : void 0,
         text: (o, t, emit, env) => this.type.emitText(o, t, emit, env)
       });
       const r = this.renderer.draw(scene, { darkest, atlas: this.type.atlas });
       const pending = this.type.pending;
       this.settled = !pending;
       this.stats = { ...r, drawn: true, pending };
-      this.lastKey = pending ? "" : JSON.stringify([
-        this.version,
-        this.type.version,
-        v.x,
-        v.y,
-        v.zoom,
-        p2.width,
-        p2.height,
-        press.drumDensity(),
-        darkest,
-        press.drums.map((d) => d.version)
-      ]);
+      this.lastKey = pending ? "" : keyNow();
       if (!pending && this.waiting.length) {
         this.type.fontsReady.then(() => {
           for (const w of this.waiting.splice(0)) w();
