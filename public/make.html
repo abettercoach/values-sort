@@ -115,6 +115,8 @@
   #strip label.f { display: flex; flex-direction: column; gap: 6px; }
   #strip input[type=text] { font: 400 22px/1.2 "Fraunces", serif; color: var(--paper); background: transparent; border: 0; border-bottom: 1.5px solid var(--paper); outline: 0; padding: 4px 0; width: 280px; }
   #strip #s-meaning { width: 420px; font-size: 18px; }
+  #strip .note { width: 280px; font: 400 12px/1.4 "IBM Plex Mono", monospace; color: #f5f0e4b0; }
+  #strip .note[hidden] { display: none; }
   #strip input::placeholder { color: #f5f0e477; font-style: italic; }
   #strip .side { display: flex; flex-direction: column; gap: 12px; }
   #strip .toggle { display: flex; align-items: center; gap: 10px; font: 400 15px/1 "IBM Plex Mono", monospace; cursor: pointer; }
@@ -209,7 +211,7 @@
     <div id="grid"><div id="dropbar" hidden></div></div>
   </div>
   <div id="strip" hidden>
-    <label class="f"><span class="caps">word</span><input type="text" id="s-word" maxlength="80" autocomplete="off"></label>
+    <label class="f"><span class="caps">word</span><input type="text" id="s-word" maxlength="80" autocomplete="off"><span class="note" id="s-note" hidden></span></label>
     <label class="f"><span class="caps">meaning</span><input type="text" id="s-meaning" maxlength="2000" placeholder="add what it means, in a line" autocomplete="off"></label>
     <div class="side">
       <label class="toggle"><input type="checkbox" id="s-hidden"> hidden in play</label>

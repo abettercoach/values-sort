@@ -8,6 +8,7 @@
 // a selection never reprints; a change to the press reprints them all.
 
 import { parseDeck, LIMITS } from "./deck.mjs?v=0.1";
+import { renameOnCard, wordRuns } from "./make-word.mjs";
 import { env, findMine, updateMine, addMine, removeMine, plainCard, plainCover, isPlainCard, isPlainCover } from "./make-store.mjs";
 import { setPress, printCard, enqueue, TILE } from "./make-print.mjs";
 
@@ -257,6 +258,7 @@ function select(id) {
   $("s-meaning").value = v.meaning;
   $("s-hidden").checked = v.hidden;
   $("s-design").textContent = isPlainCard(v.card) || !v.card ? "plain card · edit card" : "edit card";
+  wordNote(v);
 }
 function closeStrip() {
   ed.sel = null;
@@ -266,16 +268,32 @@ function closeStrip() {
 }
 const selected = () => ed.deck?.values.find((v) => v.id === ed.sel);
 
+// Renaming starts each time from the word and card the field had when it was focused, so typing
+// through a short word on the way to a long one doesn't lose a split word's cut.
+let renaming = null; // { id, word, card } while the word field has focus
+const wordNote = (v) => {
+  const designed = v.card && !isPlainCard(v.card);
+  const note = $("s-note");
+  note.hidden = !designed;
+  if (designed) note.textContent = wordRuns(renaming?.id === v.id ? renaming.card : v.card, renaming?.id === v.id ? renaming.word : v.word).length
+    ? "Changing the word changes it on the card too. Edit the card if it doesn't look right."
+    : "This card's design doesn't show the word, so it won't change. Edit the card to change it.";
+};
+$("s-word").addEventListener("focus", () => { const v = selected(); if (v) renaming = { id: v.id, word: v.word, card: v.card }; });
 $("s-word").addEventListener("input", () => {
   const v = selected(), w = $("s-word").value.trim().slice(0, LIMITS.name);
   if (!v || !w) return; // a value needs a word: an empty field keeps the last one
   v.word = w;
   if (isPlainCard(v.card)) { v.card = plainCard(w); reprintSoon(); }
   else if (!v.card) reprintSoon();
+  else if (renaming?.id === v.id) {
+    const r = renameOnCard(renaming.card, renaming.word, w);
+    if (r.follows) { v.card = r.card; reprintSoon(); }
+  }
   ed.tiles.get(v.id)?.setAttribute("aria-label", w);
   changed();
 });
-$("s-word").addEventListener("blur", () => { const v = selected(); if (v) $("s-word").value = v.word; });
+$("s-word").addEventListener("blur", () => { const v = selected(); renaming = null; if (v) $("s-word").value = v.word; });
 $("s-meaning").addEventListener("input", () => { const v = selected(); if (v) { v.meaning = $("s-meaning").value.slice(0, LIMITS.text); changed(); } });
 $("s-hidden").addEventListener("change", () => {
   const v = selected();
