@@ -94,25 +94,32 @@
     const W = CARD - 2 * INSET;
     // The heading: as big as fits on a line (down to two thirds of its size), wrapping past that.
     const head = c.heading?.trim() || String(n);
-    const h0 = HEAD[c.headingSize] ?? HEAD.normal;
-    let hs = h0;
-    while (hs > Math.round(h0 * 0.65) && wrapLines(head, hs, W, "Fraunces", 900).lines.length > 1) hs -= 2;
-    const headH = wrapLines(head, hs, W, "Fraunces", 900).lines.length * hs * 1.1;
+    const headAt = (k) => {
+      const h0 = (HEAD[c.headingSize] ?? HEAD.normal) * k;
+      let hs = h0;
+      while (hs > h0 * 0.65 && wrapLines(head, hs, W, "Fraunces", 900).lines.length > 1) hs -= 1;
+      return { hs, headH: wrapLines(head, hs, W, "Fraunces", 900).lines.length * hs * 1.1 };
+    };
 
-    // Too much for the card: the spaces between blocks close up first, then the text gets smaller.
+    // Too much for the card: the spaces between blocks close up, to half; past that, the words (the
+    // heading too) get smaller, only as much as they need; at the smallest, the spaces close up the
+    // rest of the way.
     const blocks = c.blocks.map((b) => ({ b, ...display(b) }));
-    let gk = 1, sk = 1, laid;
-    const lay = () => blocks.map((x) => { const size = (SIZE[x.b.size] ?? SIZE.normal) * sk; return { ...x, size, lines: wrapStyled(x.text, x.style, size, W) }; });
+    const AVAIL = BOTTOM - TOP;
+    const lay = (k) => ({ k, ...headAt(k), blocks: blocks.map((x) => { const size = (SIZE[x.b.size] ?? SIZE.normal) * k; return { ...x, size, lines: wrapStyled(x.text, x.style, size, W) }; }) });
+    const words = (L) => L.blocks.reduce((h, x) => h + x.lines.length * x.size * 1.3, L.headH);
+    const gaps = blocks.reduce((g, x, i) => g + (i ? GAP : FIRST)[x.b.space ?? "normal"], 0);
+    let L = lay(1);
+    while (words(L) + gaps / 2 > AVAIL && L.k > 0.6) L = lay(Math.round((L.k - 0.02) * 100) / 100);
+    const gk = gaps ? Math.max(0, Math.min(1, (AVAIL - words(L)) / gaps)) : 1;
+    const { hs, headH } = L, laid = L.blocks;
     const gapOf = (x, i) => (i ? GAP : FIRST)[x.b.space ?? "normal"] * gk;
-    const height = () => laid.reduce((h, x, i) => h + gapOf(x, i) + x.lines.length * x.size * 1.3, headH);
-    laid = lay();
-    for (const g of [0.75, 0.5, 0.25, 0]) { if (height() <= BOTTOM - TOP) break; gk = g; }
-    while (height() > BOTTOM - TOP && sk > 0.6) { sk = Math.round((sk - 0.05) * 100) / 100; laid = lay(); }
+    const height = () => words(L) + gaps * gk;
     const free = BOTTOM - TOP - height();
     const off = free <= 0 ? 0 : c.place === "center" ? free / 2 : c.place === "bottom" ? free : 0;
 
     const items = [{ type: "text", x: 0, y: TOP - INSET + off, w: CARD, h: headH + 2 * INSET, text: head, font: "Fraunces", weight: 900, italic: true, size: hs, leading: 1.1, inks: { 0: 1 }, inset: INSET, ...(c.headingAlign && c.headingAlign !== "left" && { align: c.headingAlign }) }];
-    const boxes = { heading: { x: INSET - 6, y: TOP + off - 6, w: W + 12, h: headH + 12 }, blocks: [] };
+    const boxes = { heading: { x: INSET - 6, y: TOP + off - 3, w: W + 12, h: headH + 4 }, blocks: [] };
     const tips = c.tips.map((t) => ({ text: t.text, phrase: t.phrase, boxes: [] }));
     let y = TOP + off + headH;
     laid.forEach((x, i) => {
@@ -149,7 +156,7 @@
           tip.boxes.push({ x: x0 - 4, y: top - 2, w: w + 8, h: pitch + 4 });
         });
       }
-      boxes.blocks.push({ x: INSET - 6, y: y - 6, w: W + 12, h: lines.length * pitch + 12 });
+      boxes.blocks.push({ x: INSET - 6, y: y - 3, w: W + 12, h: lines.length * pitch + 4 });
       y += lines.length * pitch;
     });
     return { art: { schema: "riso-artwork", version: 1, units: "px", swatches: { ink: { inks: { 0: 1 } } },
