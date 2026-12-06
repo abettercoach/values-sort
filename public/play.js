@@ -721,6 +721,7 @@ function adopt(st) {
 // from the room's objects into screen-pixel artwork, one placement per run between cards. Every
 // placement is pinned, so the print's screen and texture stay still on the screen.
 const ART = new URLSearchParams(location.search).get("art") !== "0"; // prototype: artwork by default; ?art=0 for the room's renderer
+if (ART) landingDrum = true; // the landing's black gets its own drum (see buildPress)
 const DECK_MODULE_VERSION = "0.1"; // bump when public/deck.mjs changes
 const AB = { art: null, cards: null, ready: false, owner: new WeakMap(), placed: new Map(), src: new Map(), at: new Map(), order: [] };
 const ARTWORK = { schema: "riso-artwork", version: 1, units: "px" };
@@ -799,7 +800,17 @@ function placeArt(key, artwork, at, srcKey) {
 }
 function drawArt() {
   if (!AB.ready) return;
-  if (AB.art?.press !== press) { AB.art?.remove(); AB.art = riso.artwork(press, { defaultFont: UI_FONT }); AB.placed.clear(); AB.src.clear(); AB.at.clear(); AB.order = []; }
+  if (AB.art?.press !== press) {
+    AB.art?.remove(); AB.art = riso.artwork(press, { defaultFont: UI_FONT }); AB.placed.clear(); AB.src.clear(); AB.at.clear(); AB.order = [];
+    // Rich blacks hold their other inks back from the darkest drum; the landing drum must never be it.
+    // (Overrides the package's darkest(); worth a public option in riso.strands.)
+    const deckDrums = S.press.drums.length;
+    AB.art.darkest = function () {
+      let best = 0, L = Infinity;
+      for (const d of this.press.drums) { if (d.index >= deckDrums || d.visible === false) continue; const l = this.press.lightness(d.index); if (l < L) { L = l; best = d.index; } }
+      return best;
+    };
+  }
   const z = S.cam.z, order = [], used = new Set(), seen = new Set();
   // Bare paper first, pinned too, so the paper's texture stays still between the cards.
   used.add("paper");
@@ -885,10 +896,9 @@ function insAt(sx, sy) {
 function placeLanding(order, used) {
   const a = ease(G2.intro);
   const put = (key, artwork, at, src) => { used.add(key); order.push(placeArt(key, artwork, at, src)); };
-  // One pass of black, added to drum 0 (keeps the darker), so its dust and texture show and the board's
-  // own drum-0 ink stays under it as it thins. The board's cards aren't drawn while the black is full
-  // (see drawArt), so nothing shows through it then.
-  if (a > 0.004) put("black", { ...ARTWORK, items: [{ type: "rect", x: 0, y: 0, w: W, h: H, mode: "add", inks: { 0: Math.round(a * 1000) / 1000 } }] }, { x: 0, y: 0 }, `${W}x${H}:${a.toFixed(3)}`);
+  // One pass of black on the landing's own drum (after the deck's), with its dust and texture. No card
+  // prints on that drum, so every card's ink prints over it alike as the cards fade in (cardInk).
+  if (a > 0.004) put("black", { ...ARTWORK, items: [{ type: "rect", x: 0, y: 0, w: W, h: H, inks: { [S.press.drums.length]: Math.round(a * 1000) / 1000 } }] }, { x: 0, y: 0 }, `${W}x${H}:${a.toFixed(3)}`);
   if (G2.ins && G2.intro > 0.02) {
     const s = insGeom().s;
     for (const c of G2.ins) {

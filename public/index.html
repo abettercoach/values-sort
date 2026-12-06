@@ -356,7 +356,8 @@ const swatchById = (id) => S.swatches.find((s) => s.id === id);
 function darkestDrum() {
   if (!press?.state.P.length) return 1;
   let best = 0, lum = Infinity;
-  press.drums.forEach((_, i) => { if (S.press.drums[i]?.visible === false) return; const c = press.state.P[1 << i], l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; if (l < lum) { lum = l; best = i; } });
+  // The landing drum (after the deck's) never counts.
+  press.drums.forEach((_, i) => { if (i >= S.press.drums.length || S.press.drums[i]?.visible === false) return; const c = press.state.P[1 << i], l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; if (l < lum) { lum = l; best = i; } });
   return best;
 }
 /** A swatch id's amounts; "dark"/"darkh" follow the darkest drum. */
@@ -882,7 +883,9 @@ function buildPress() {
   // (±ORIGIN), centered on the board's origin, which is where drum rotation turns about. Zoomed
   // out, the press fades the screens into their tone and the fine texture away (its defaults).
   press = riso.createPress(p, {
-    inks: c.inks, paper: c.paper, screens: c.screens, seed: c.seed,
+    // The game adds a drum of its own after the deck's (LANDING_DRUM): the landing's black, which no
+    // card prints on, so every card's ink prints over it the same way, whatever the deck's inks.
+    inks: landingDrum ? [...c.inks, "black"] : c.inks, paper: c.paper, screens: landingDrum ? [...c.screens, "dot"] : c.screens, seed: c.seed,
     sheet: [2 * ORIGIN / MM, 2 * ORIGIN / MM],
     // Phones (touch-first screens) print at "normal", capped at 2× density, to spare battery and older
     // GPUs; laptops keep the deck's quality (owner's call, Dec 2026).
@@ -900,11 +903,12 @@ function applyCamera() {
   stats.lpi = Infinity;
   press.drums.forEach((d, i) => {
     const s = c.drums[i];
+    if (!s) { d.screen.lpi = 28; d.screen.angle = 15; d.density = 1; d.visible = true; d.invert = false; d.offset = [0, 0]; d.rotation = 0; return; } // the landing drum
     d.screen.lpi = s.lpi; stats.lpi = Math.min(stats.lpi, d.screen.lpi);
     d.screen.angle = s.angle; d.density = s.density; d.visible = s.visible; d.invert = s.invert;
     d.offset = s.off.map((v) => v * c.slop); d.rotation = s.rot * c.slop;
   });
-  press.paper = c.paper; press.order = c.order.slice(); press.seed = c.seed;
+  press.paper = c.paper; press.order = landingDrum ? [...c.order, c.drums.length] : c.order.slice(); press.seed = c.seed;
   press.display.show = c.view === "print" ? "print" : Number(c.view);
   showViewBadge();
   // The press fades texture finer than a pixel as you zoom out.
@@ -929,6 +933,8 @@ let items = [], nInst = 0, cur = null, pinNow = false;
 let pinScreen = false;
 // artDraw: set by the game to draw the board through riso.artwork instead of this renderer.
 let artDraw = null;
+// landingDrum: the game prints its landing on a drum of its own, after the deck's (set by the game).
+let landingDrum = false;
 // A touch-first screen: the game's press prints at "normal" there (see buildPress).
 const PHONE = matchMedia("(pointer: coarse)").matches && !matchMedia("(any-pointer: fine)").matches;
 const NO_CLIP = [-1e9, -1e9, 1e9, 1e9];
