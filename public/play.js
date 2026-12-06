@@ -38,7 +38,8 @@ const G2 = {
   primary: null, // the touch that started the gesture: only it drags a card or pans
   inst: new Map(), // key -> card instance on the board
   hud: [], // landing page, pile, help button and end card, rebuilt as the view changes
-  ins: null, // the instruction pile on the landing: [{ j, x, y, rot, home }] on screen, bottom to top
+  ins: null, // the instruction pile on the landing: [{ j, x, y, rot, home }] in board units, bottom to top
+  insW: 0, insHome: [0, 0], // its cards' size and its home, in board units
   deckUp: 0, deckUpTo: 0, // how far the deck has risen out of the corner on the landing (0 peeking, 1 up)
   intro: 1, introTo: 1, introOnce: true,
   drag: null,
@@ -348,7 +349,7 @@ ov.addEventListener("pointerdown", (e) => {
     if (G2.touches.size === 1) G2.primary = e.pointerId;
     if (G2.touches.size >= 2) {
       // A second finger pinches, unless a card is in hand or the instructions are up.
-      if (G2.touches.size === 2 && G2.introTo < 0.5 && (!G2.drag || G2.drag.kind === "pan")) { ov.setPointerCapture(e.pointerId); startPinch(); }
+      if (G2.touches.size === 2 && (G2.introTo < 0.5 || ART) && (!G2.drag || G2.drag.kind === "pan")) { ov.setPointerCapture(e.pointerId); startPinch(); }
       return;
     }
   }
@@ -360,7 +361,7 @@ ov.addEventListener("pointerdown", (e) => {
     const j = insAt(sx, sy);
     if (j !== null) {
       const c = G2.ins.splice(j, 1)[0]; G2.ins.push(c); // brought to the top
-      G2.drag = { kind: "ins", ic: c, off: [c.x - sx, c.y - sy], sx, sy, moved: false };
+      G2.drag = { kind: "ins", ic: c, off: [c.x - wx, c.y - wy], sx, sy, moved: false };
       assemble(); return;
     }
   }
@@ -375,7 +376,8 @@ ov.addEventListener("pointerdown", (e) => {
     dragTo(sx, sy);
     return;
   }
-  if (G2.intro > 0.5) return; // the instructions are up: only the pile and the help button answer
+  if (G2.intro > 0.5 && !ART) return; // the instructions are up: only the pile and the help button answer
+  if (G2.intro > 0.5) { if (e.pointerType === "touch") G2.drag = { kind: "pan", sx, sy, cam: { ...S.cam } }; return; } // the landing pans like the board
   const i = myCardAt(wx, wy);
   if (i !== null) {
     const pl = G2.me.placed[i]; pl.z = topZ();
@@ -393,7 +395,7 @@ function dragTo(sx, sy) {
   const d = G2.drag, z = S.cam.z;
   if (d.kind === "pan") { S.cam = { ...d.cam, x: d.cam.x - (sx - d.sx) / z, y: d.cam.y - (sy - d.sy) / z }; cameraMoved(); return; }
   if (Math.hypot(sx - d.sx, sy - d.sy) > 4 && !d.moved) { d.moved = true; if (d.kind === "new" && !(ART && d.intro0 > 0.5)) showIntro(false); }
-  if (d.kind === "ins") { d.ic.x = sx + d.off[0]; d.ic.y = sy + d.off[1]; assemble(); return; }
+  if (d.kind === "ins") { const [wx, wy] = toWorld(sx, sy); d.ic.x = wx + d.off[0]; d.ic.y = wy + d.off[1]; assemble(); return; }
   if (d.kind === "new" && ART && d.intro0 > 0.5) {
     // The first card off the deck: the farther it goes, the thinner the black and the nearer the
     // instruction cards to the button.
@@ -468,8 +470,8 @@ ov.addEventListener("pointerup", (e) => {
   assemble(); share();
 }, true);
 // The instructions are a page, not the board: no zooming or panning under them.
-ov.addEventListener("wheel", (e) => { if (PRESET === "play" && G2.introTo > 0.5) { e.preventDefault(); e.stopImmediatePropagation(); } }, { capture: true, passive: false });
-for (const t of ["gesturestart", "gesturechange"]) addEventListener(t, (e) => { if (PRESET === "play" && G2.introTo > 0.5) e.preventDefault(); }, { passive: false });
+ov.addEventListener("wheel", (e) => { if (PRESET === "play" && G2.introTo > 0.5 && !ART) { e.preventDefault(); e.stopImmediatePropagation(); } }, { capture: true, passive: false });
+for (const t of ["gesturestart", "gesturechange"]) addEventListener(t, (e) => { if (PRESET === "play" && G2.introTo > 0.5 && !ART) e.preventDefault(); }, { passive: false });
 ov.addEventListener("pointercancel", (e) => { if (PRESET === "play") { G2.touches.delete(e.pointerId); G2.drag = null; assemble(); } }, true);
 ov.addEventListener("dblclick", (e) => {
   if (PRESET !== "play") return;
@@ -488,7 +490,7 @@ addEventListener("keydown", (e) => {
   else if (e.key === "?") showIntro(true);
   else if ((e.metaKey || e.ctrlKey) && ["=", "+", "-", "0"].includes(e.key)) {
     e.preventDefault();
-    if (G2.introTo > 0.5) return;
+    if (G2.introTo > 0.5 && !ART) return;
     if (e.key === "0") zoomAt(W / 2, H / 2, START_ZOOM / S.cam.z); else zoomAt(W / 2, H / 2, e.key === "-" ? 0.8 : 1.25);
   }
 }, true);
@@ -784,15 +786,16 @@ function drawArt() {
   // Type still being drawn into the atlas: keep drawing until it's all there.
   if (AB.art.stats.pending) { dirty = true; requestRender(); }
 }
-/** An instruction card's stock: the value cards' counterpart. A value card is paper with a thin black
- *  edge; an instruction card has a thick black edge with a thin white line inside it. */
+/** An instruction card's stock: the exact inverse of a value card's (cardArt). A value card has a paper
+ *  margin of BLEED around it and a 2.5 black line on its edge; an instruction card has a black margin
+ *  of BLEED and a 2.5 white line on its edge, with the same corners. */
 function insStock(a) {
-  const f = a.items[0], E = 14, L = 2.5;
-  return { ...a, items: [{ type: "frame", w: CARD, h: CARD, clip: false, items: [
-    { type: "rect", x: 0, y: 0, w: CARD, h: CARD, corner: 10, swatch: "paper", knockout: true },
-    { ...f, border: undefined },
-    { type: "rect", x: 0, y: 0, w: CARD, h: CARD, corner: 10, stroke: E, inks: { 0: 1 } },
-    { type: "rect", x: E * 0.45, y: E * 0.45, w: CARD - E * 0.9, h: CARD - E * 0.9, corner: 7, stroke: L, swatch: "paper", knockout: true },
+  const f = a.items[0], s = CARD + 2 * BLEED, edge = { x: BLEED, y: BLEED, w: CARD, h: CARD, corner: 8 };
+  return { ...a, items: [{ type: "frame", x: -BLEED, y: -BLEED, w: s, h: s, clip: false, items: [
+    { type: "rect", x: 0, y: 0, w: s, h: s, corner: 8 + BLEED, inks: { 0: 1 } },
+    { type: "rect", ...edge, swatch: "paper", knockout: true },
+    { ...f, x: BLEED, y: BLEED, border: undefined },
+    { type: "rect", ...edge, stroke: 2.5, swatch: "paper", knockout: true },
   ] }] };
 }
 /** One instruction card as artwork: its number, then its blocks of text and lists, on a card. */
@@ -809,12 +812,14 @@ function instructionArt(c, n) {
   return { schema: "riso-artwork", version: 1, units: "px", swatches: { ink: { inks: { 0: 1 } } },
     items: [{ type: "frame", w: CARD, h: CARD, corner: 8, border: { width: 2.5, swatch: "ink" }, items }] };
 }
-/** The instruction pile's home and card size, on screen. */
-function insGeom() { const u = screenUnit(); return { s: 320 * u, cx: W * 0.46, cy: H * 0.5 }; }
+/** The instruction pile on the board: its cards' size (board units, set when the pile is dealt so they
+ *  start a little bigger than the deck in the corner) and its home, the middle of the first view. */
+function insGeom() { const z = S.cam.z; return { s: G2.insW * z, size: G2.insW, cx: G2.insHome[0], cy: G2.insHome[1] }; }
 /** Where an instruction card is: its own place, or on its way into the button as the landing fades. */
 function insPos(c) {
-  const g = insGeom(), h = helpGeom(), t = ease(1 - G2.intro);
-  const x = c.home ? g.cx + (c.j % 3 - 1) * 6 : c.x, y = c.home ? g.cy + (c.j % 2) * 5 : c.y;
+  const g = insGeom(), h = helpGeom(), t = ease(1 - G2.intro), z = S.cam.z;
+  const wx = c.home ? g.cx + ((c.j % 3) - 1) * 6 / z : c.x, wy = c.home ? g.cy + (c.j % 2) * 5 / z : c.y;
+  const x = (wx - S.cam.x) * z, y = (wy - S.cam.y) * z; // on screen
   return { x: lerp(x, h.cx, t), y: lerp(y, h.cy, t), k: lerp(1, (h.r * 1.1) / g.s, t), rot: lerp(c.rot, -8, t) };
 }
 /** The instruction card under a point on screen (the topmost), as its index in G2.ins. */
@@ -824,7 +829,7 @@ function insAt(sx, sy) {
   for (let j = G2.ins.length - 1; j >= 0; j--) {
     const c = G2.ins[j], p = insPos(c), [lx, ly] = rotPt(sx, sy, p.x, p.y, -p.rot);
     if (Math.abs(lx - p.x) <= (s * p.k) / 2 && Math.abs(ly - p.y) <= (s * p.k) / 2) {
-      if (c.home) { const q = insPos(c); c.x = q.x; c.y = q.y; c.home = false; }
+      if (c.home) { const g = insGeom(), z = S.cam.z; c.x = g.cx + ((c.j % 3) - 1) * 6 / z; c.y = g.cy + (c.j % 2) * 5 / z; c.home = false; }
       return j;
     }
   }
@@ -885,6 +890,8 @@ async function startArt() {
   AB.ins = [deck.cover && insStock(deck.cover), ...deck.instructions.map((c, n) => insStock(instructionArt(c, n + 1)))].filter(Boolean).map((a) => riso.artwork.parse(a).artwork);
   const tilt = [1.5, -2, 3, -1, 2.5, -3, 1, -2.5];
   G2.ins = AB.ins.map((_, j) => ({ j, x: 0, y: 0, rot: tilt[j % tilt.length], home: true })).reverse(); // drawn bottom to top
+  G2.insW = (1.05 * 344 * screenUnit()) / S.cam.z; // a little bigger than the deck in the corner, at this zoom
+  G2.insHome = toWorld(W * 0.46, H * 0.5);
   // Every face the cards and screens name, loaded before any type is laid out.
   const faces = new Set();
   const walk = (o) => { if (Array.isArray(o)) o.forEach(walk); else if (o && typeof o === "object") { if (o.type === "text" || o.t === "text") faces.add(`${o.italic ? "italic " : ""}${o.weight ?? 500} 16px "${o.font || UI_FONT}"`); Object.values(o).forEach(walk); } };
