@@ -884,7 +884,9 @@ function buildPress() {
   press = riso.createPress(p, {
     inks: c.inks, paper: c.paper, screens: c.screens, seed: c.seed,
     sheet: [2 * ORIGIN / MM, 2 * ORIGIN / MM],
-    display: { quality: c.quality, ppi: 96 },
+    // Phones (touch-first screens) print at "normal", capped at 2× density, to spare battery and older
+    // GPUs; laptops keep the deck's quality (owner's call, Dec 2026).
+    display: { quality: PHONE && c.quality === "full" ? "normal" : c.quality, ppi: 96 },
   });
   // The ink colors now, so "dark" finds the darkest drum on the first frame.
   applyCamera(); press.updateColors();
@@ -927,6 +929,8 @@ let items = [], nInst = 0, cur = null, pinNow = false;
 let pinScreen = false;
 // artDraw: set by the game to draw the board through riso.artwork instead of this renderer.
 let artDraw = null;
+// A touch-first screen: the game's press prints at "normal" there (see buildPress).
+const PHONE = matchMedia("(pointer: coarse)").matches && !matchMedia("(any-pointer: fine)").matches;
 const NO_CLIP = [-1e9, -1e9, 1e9, 1e9];
 let clipR = NO_CLIP, clipBox = NO_CLIP, clipList = [];
 const NO_MASK = [0, 0, 0, 0, 0, 0, 0, 0];
