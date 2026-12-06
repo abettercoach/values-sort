@@ -224,11 +224,8 @@
   #e-panel button.t:disabled { opacity: 0.35; pointer-events: none; }
   .eicons { display: flex; gap: 4px; }
   .eicons button { font-size: 17px; width: 40px; padding: 5px 0; }
-  .edrum { display: flex; align-items: center; gap: 6px; }
-  .edrum .dot { width: 16px; height: 16px; border-radius: 50%; border: 1px solid #f5f0e4aa; flex: none; margin-bottom: 8px; }
-  .edrum .pass { width: 10px; font: 400 11px/1 "IBM Plex Mono", monospace; color: #f5f0e499; margin-bottom: 8px; }
-  .edrum .eslider { flex: 1; }
-  .edrum .eslider > span { width: 76px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .edrum .dot { width: 14px; height: 14px; border-radius: 50%; border: 1px solid #f5f0e4aa; flex: none; }
+  .eslider.edrum > span { width: 82px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .elayers { margin: 4px 0 14px; }
   .elayer { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 4px; cursor: pointer; font: 400 15px/1.2 "Fraunces", serif; }
   .elayer:hover { background: #f5f0e414; }
@@ -239,6 +236,9 @@
   .elayer button { background: none; border: 0; color: #f5f0e4aa; cursor: pointer; font-size: 14px; width: 22px; padding: 0; }
   .elayer .eye { width: 22px; flex: none; }
   .elayer button.mask { opacity: 0.45; }
+  .elayer button.del { opacity: 0; font-size: 17px; }
+  .elayer:hover button.del, .elayer.on button.del { opacity: 1; }
+  .elayer button.del:hover { color: #e8486b; }
   .elayer:hover button.mask { opacity: 1; }
   .elayer button.mask.on { opacity: 1; color: #2f7bff; }
   #e-strip { grid-column: 2; grid-row: 3; border-top: 1px solid #f5f0e422; display: flex; align-items: center; gap: 12px; padding: 0 16px; min-width: 0; }

@@ -177,6 +177,52 @@ export function add(card, o) {
   return [0, list.length - 1];
 }
 
+/** A new object from a tool (text, rect, ellipse, line), drawn from (x0, y0) to (x1, y1) in card
+ *  units; a click (no drag) makes one of a usual size there. */
+export function newObject(tool, x0, y0, x1, y1) {
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const click = Math.abs(x1 - x0) < 4 && Math.abs(y1 - y0) < 4;
+  if (tool === "line") return { type: "line", points: (click ? [x0, y0, x0 + 160, y0] : [x0, y0, x1, y1]).map(r2), weight: 3, inks: { 0: 1 } };
+  const [dw, dh] = tool === "text" ? [220, 60] : [120, 120];
+  const b = click ? { x: x0, y: y0, w: dw, h: dh } : { x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.max(MIN, Math.abs(x1 - x0)), h: Math.max(MIN, Math.abs(y1 - y0)) };
+  for (const k in b) b[k] = r2(b[k]);
+  if (tool === "text") return { type: "text", ...b, text: "text", font: "Fraunces", weight: 600, size: 32, inks: { 0: 1 } };
+  return { type: tool, ...b, inks: { 0: 1 } };
+}
+const MIN = 4; // the smallest a box gets, card units
+
+/** Resizes a box, oval, triangle or text from the corner opposite `fixed` to point `to` (card
+ *  units), along the object's own turned axes; keepRatio holds its proportions. */
+export function resize(o, fixed, to, keepRatio = false) {
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const a = ((o.rotate ?? 0) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  const vx = to.x - fixed.x, vy = to.y - fixed.y;
+  let lx = vx * c + vy * s, ly = -vx * s + vy * c;
+  if (keepRatio) {
+    const ratio = o.w / o.h || 1, w = Math.max(Math.abs(lx), Math.abs(ly) * ratio);
+    lx = Math.sign(lx || 1) * w; ly = Math.sign(ly || 1) * (w / ratio);
+  }
+  const w = Math.max(MIN, Math.abs(lx)), h = Math.max(MIN, Math.abs(ly));
+  const cx = fixed.x + (lx * c - ly * s) / 2, cy = fixed.y + (lx * s + ly * c) / 2;
+  Object.assign(o, { x: r2(cx - w / 2), y: r2(cy - h / 2), w: r2(w), h: r2(h) });
+}
+
+/** Copies objects, a little down and right, on top of the card. Returns their paths. */
+export function duplicate(card, paths) {
+  return paths.map((p) => at(card, p)).filter(Boolean).map((o) => {
+    const copy = structuredClone(o);
+    moveBy(copy, 10, 10);
+    return add(card, copy);
+  });
+}
+
+/** The card as the editor prints it: objects hidden while editing become empty groups, so every
+ *  path still points at the same place. */
+export function viewCard(card, isHidden) {
+  const hid = (o) => (isHidden(o) ? { type: "group", items: [] } : o.type === "group" ? { ...o, items: (o.items ?? []).map(hid) } : o);
+  return { ...card, items: card.items.map((f) => ({ ...f, items: (f.items ?? []).map(hid) })) };
+}
+
 /** Every object's path, top first as the layers list shows them, with its depth. */
 export function layers(card) {
   const out = [];

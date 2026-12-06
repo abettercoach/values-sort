@@ -61,7 +61,7 @@ Every command is a `just` recipe (`justfile`). Tools come from mise (`mise.toml`
 | `just setup` | Install dependencies from `package-lock.json` |
 | `just dev` | Run the server (`server/index.js`) at http://localhost:8000 |
 | `just check` | Lint + typecheck + all tests. **Run before calling anything done.** |
-| `just test` / `just lint` / `just typecheck` | The parts of `check`. Lint (`tools/check.mjs`): JSON parses, JS and `index.html` scripts compile, Node pins match. No typecheck yet. |
+| `just test` / `just test-browser` / `just lint` / `just typecheck` | The parts of `check`. `test-browser` runs the maker in headless Chromium (`test/browser/`). Lint (`tools/check.mjs`): JSON parses, JS and `index.html` scripts compile, Node pins match. No typecheck yet. |
 | `just labels` | Create or update the GitHub labels |
 
 New dependencies: pin exact versions, and only versions published at least 7 days ago.
@@ -83,7 +83,7 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 | `public/deck.mjs` / `public/decks/` | The deck file format and checker (browser and Node) / decks, the stand-in default |
 | `public/make.html` / `public/make*.mjs` | The deck maker (`/make`): home (`make.mjs`), the deck screen (`make-deck.mjs`), its press (`make-print.mjs`), your decks in the browser (`make-store.mjs`), the card editor (`make-editor.mjs`, its changes to a card in `make-card-edit.mjs`), the word on a card (`make-word.mjs`) |
 | `public/compare.html` | Development page: the room's renderer and riso.artwork side by side |
-| `test/` | Tests for `public/` modules (`node --test`) |
+| `test/` | Tests for `public/` modules (`node --test`); `test/browser/` drives the maker in a real browser (playwright-core) |
 | `reference/` | The full Riso Room editor, UI sketches, and the 117-card deck board (not deployed) |
 | `tools/` | Dev scripts (`check.mjs` for `just lint`; `convert-artwork.mjs`, `build-deck.mjs` build the decks) |
 | `HANDOFF.md` | How the prototype works and what comes next |

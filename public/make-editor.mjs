@@ -5,6 +5,7 @@
 // made (the deck screen saves it); undo and redo last while the maker is open.
 
 import * as E from "./make-card-edit.mjs";
+import * as C from "./make-card-controls.mjs";
 import { newPress, applyPress, fontsOf, CARD } from "./make-print.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -13,9 +14,6 @@ const SVG = "http://www.w3.org/2000/svg";
 const svg = (tag, attrs) => { const e = document.createElementNS(SVG, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
 const r2 = (v) => Math.round(v * 100) / 100;
 
-export const FONTS = ["Fraunces", "Instrument Serif", "DM Serif Display", "Zorzal", "Inter", "Space Grotesk", "Bricolage Grotesque", "Syne", "Sato", "Archivo Black", "Rubik Mono One", "IBM Plex Mono"];
-const WEIGHTS = [300, 400, 500, 600, 700, 800, 900];
-const PATTERNS = ["lines", "crosshatch", "contour", "stipple", "woodgrain", "weave", "topographic", "fingerprint", "brick", "rings", "rays", "ripple", "spiral", "waves"];
 const KIND = { text: "text", rect: "box", ellipse: "oval", triangle: "triangle", line: "line", group: "group", frame: "card" };
 const PLAIN = new Set(["Plain card", "Plain cover"]);
 
@@ -95,26 +93,20 @@ async function ensurePress() {
   $("e-sheet").style.width = $("e-sheet").style.height = side + "px";
 }
 
-/** The card as it prints here: objects hidden while editing are empty groups, so paths still match. */
-function viewCard() {
-  const hid = (o) => (st.hidden.has(o) ? { type: "group", items: [] } : o.type === "group" ? { ...o, items: (o.items ?? []).map(hid) } : o);
-  return { ...st.cur, items: st.cur.items.map((f) => ({ ...f, items: (f.items ?? []).map(hid) })) };
+const viewCard = () => E.viewCard(st.cur, (o) => st.hidden.has(o));
+/** Why the press can't print the card as it is, or null. */
+function problem() {
+  const r = riso.artwork.parse(viewCard());
+  return r.artwork ? null : r.errors.map((e) => e.message).join("; ");
 }
 
-let lastGood = null;
-/** Prints the card as it is now. A change the press can't print is undone, with a note. */
+/** Prints the card as it is now (it's been checked: see edit()). */
 function show() {
-  let art;
-  try { art = riso.artwork.parse(viewCard()).artwork; }
-  catch (e) {
-    status(`That can't print: ${e.message ?? e}`);
-    if (lastGood) { st.cur = JSON.parse(lastGood); return show(); }
-    return;
-  }
-  lastGood = JSON.stringify(st.cur);
+  const r = riso.artwork.parse(viewCard());
+  if (!r.artwork) { status(`This card can't print: ${r.errors[0]?.message}`); return; }
   fontsOf(st.cur).then(paint);
-  if (!st.placed) st.placed = st.art.place(art, { x: st.off, y: st.off, scale: st.k, pinned: true });
-  else st.placed.set(art);
+  if (!st.placed) st.placed = st.art.place(r.artwork, { x: st.off, y: st.off, scale: st.k, pinned: true });
+  else st.placed.set(r.artwork);
   paint();
 }
 let frame = 0;
@@ -138,12 +130,24 @@ function status(msg) {
 
 // ---- changes, undo, saving ----------------------------------------------------------------------
 
-/** Makes a change to the card. A live one (a drag, a slider) is one undo step until it settles. */
+/** Makes a change to the card. A live one (a drag, a slider) is one undo step until it settles.
+ *  A change the press can't print is refused: the card goes back to how it was, with a note.
+ *  Returns whether the change was made. */
 function edit(fn, live = false) {
-  if (st.pending == null) st.pending = JSON.stringify(st.cur);
+  const before = JSON.stringify(st.cur);
+  if (st.pending == null) st.pending = before;
   fn(st.cur);
+  const why = problem();
+  if (why) {
+    st.cur = JSON.parse(before);
+    st.sel = st.sel.filter((p) => E.at(st.cur, p));
+    status(`That change can't print, so it's undone: ${why}`);
+    show(); renderPanel(); overlay();
+    return false;
+  }
   show();
   if (!live) { settle(); renderPanel(); }
+  return true;
 }
 /** Ends a change: an undo step if anything changed, and the card kept. The panel isn't redrawn: a
  *  field losing focus settles its change, and redrawing then would swallow the click that took it. */
@@ -173,6 +177,7 @@ function undo(redo = false) {
 const key = (p) => p.join(".");
 const selObjs = () => st.sel.map((p) => E.at(st.cur, p)).filter(Boolean);
 function select(paths, add = false) {
+  paths = (paths ?? []).filter((p) => p && E.at(st.cur, p));
   if (add) {
     const keys = new Set(st.sel.map(key));
     for (const p of paths) keys.has(key(p)) ? (st.sel = st.sel.filter((q) => key(q) !== key(p))) : st.sel.push(p);
@@ -229,7 +234,7 @@ function down(e) {
   $("e-over").setPointerCapture(e.pointerId);
   if (st.tool !== "select") { drag = { kind: "draw", x0: p.x, y0: p.y, x: p.x, y: p.y }; return; }
   const h = e.target.dataset?.h;
-  if (h) { drag = startResize(h, p); return; }
+  if (h) { drag = startResize(h); return; }
   const r = hitAt(p.x, p.y), path = pick(r?.path);
   if (!path) { if (!e.shiftKey) { st.scope = null; select([]); } drag = null; return; }
   if (e.shiftKey) { select([path], true); drag = null; return; }
@@ -294,42 +299,32 @@ function snap(b, dx, dy, t) {
   return { dx, dy };
 }
 
-function startResize(h, p) {
-  const o = E.at(st.cur, st.sel[0]);
-  if (h[0] === "p") return { kind: "resize", end: +h[1], o };
-  const cs = corners(st.sel[0]).map((c) => ({ x: toUnit(c[0] ?? c.x), y: toUnit(c[1] ?? c.y) }));
-  const i = +h[1];
-  return { kind: "resize", o, fixed: cs[(i + 2) % 4], ratio: o.w / o.h || 1 };
+// A drag keeps the object's path, not the object: a refused change swaps the card for a copy.
+function startResize(h) {
+  const path = st.sel[0], o = E.at(st.cur, path);
+  if (h[0] === "p") return { kind: "resize", path, end: +h[1] };
+  const cs = corners(path).map((c) => ({ x: toUnit(c[0] ?? c.x), y: toUnit(c[1] ?? c.y) }));
+  return { kind: "resize", path, fixed: cs[(+h[1] + 2) % 4], o0: { w: o.w, h: o.h } };
 }
 function resizeTo(d, p, keepRatio) {
-  const u = { x: toUnit(p.x), y: toUnit(p.y) };
-  if (d.end != null) { edit(() => { d.o.points[d.end * 2] = r2(u.x); d.o.points[d.end * 2 + 1] = r2(u.y); }, true); return; }
-  const a = ((d.o.rotate ?? 0) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
-  const vx = u.x - d.fixed.x, vy = u.y - d.fixed.y;
-  let lx = vx * c + vy * s, ly = -vx * s + vy * c; // the drag in the object's own axes
-  if (keepRatio) { const w = Math.max(Math.abs(lx), Math.abs(ly) * d.ratio); lx = Math.sign(lx || 1) * w; ly = Math.sign(ly || 1) * (w / d.ratio); }
-  const w = Math.max(4, Math.abs(lx)), h = Math.max(4, Math.abs(ly));
-  const cx = d.fixed.x + (lx * c - ly * s) / 2, cy = d.fixed.y + (lx * s + ly * c) / 2;
-  edit(() => Object.assign(d.o, { x: r2(cx - w / 2), y: r2(cy - h / 2), w: r2(w), h: r2(h) }), true);
+  const u = { x: r2(toUnit(p.x)), y: r2(toUnit(p.y)) };
+  edit(() => {
+    const o = E.at(st.cur, d.path);
+    if (!o) return;
+    if (d.end != null) { o.points[d.end * 2] = u.x; o.points[d.end * 2 + 1] = u.y; }
+    else E.resize(o, d.fixed, u, keepRatio);
+  }, true);
 }
 
 function rectOf(d) { return { x: Math.min(d.x0, d.x), y: Math.min(d.y0, d.y), width: Math.abs(d.x - d.x0), height: Math.abs(d.y - d.y0) }; }
 /** Draws a new object where the pointer went: a click makes one of a usual size. */
 function create(d) {
-  const tool = st.tool, small = Math.abs(d.x - d.x0) < 6 && Math.abs(d.y - d.y0) < 6;
-  const x0 = toUnit(d.x0), y0 = toUnit(d.y0), x1 = toUnit(d.x), y1 = toUnit(d.y);
-  const def = { text: [220, 60], rect: [120, 120], ellipse: [120, 120] }[tool];
-  let o;
-  if (tool === "line") o = { type: "line", points: small ? [x0, y0, x0 + 160, y0].map(r2) : [x0, y0, x1, y1].map(r2), weight: 3, inks: { 0: 1 } };
-  else {
-    const b = small ? { x: x0, y: y0, w: def[0], h: def[1] } : { x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) };
-    for (const k in b) b[k] = r2(b[k]);
-    o = tool === "text" ? { type: "text", ...b, text: "text", font: "Fraunces", weight: 600, size: 32, inks: { 0: 1 } } : { type: tool, ...b, inks: { 0: 1 } };
-  }
-  let path;
+  const tool = st.tool, o = E.newObject(tool, toUnit(d.x0), toUnit(d.y0), toUnit(d.x), toUnit(d.y));
+  let path = null;
   edit((c) => { path = E.add(c, o); });
   st.scope = null;
   setTool("select");
+  if (!path) return;
   select([path]);
   if (tool === "text") { const t = $("e-panel").querySelector("textarea"); t?.focus(); t?.select(); }
 }
@@ -389,201 +384,85 @@ function renderPanel() {
 }
 
 const section = (title, ...kids) => { const s = el("section"); s.append(el("div", "caps", title), ...kids.flat().filter(Boolean)); return s; };
-/** A slider with its number. get() reads the first object; set(o, v) changes each. */
-function slider(label, min, max, stepv, get, set, objs) {
+const ctxNow = () => ({ card: st.cur, drums: st.hooks.deck.press.inks.length });
+/** Sets a control on the selection (each object it applies to), by path: never a stale object. */
+const setOn = (c, paths, v, live) => edit(() => C.setControl(c, paths.map((p) => E.at(st.cur, p)).filter(Boolean), v, ctxNow()), live);
+
+/** One control, for the objects at `paths`. */
+function control(c, paths) {
+  const cx = ctxNow(), first = paths.map((p) => E.at(st.cur, p)).find((o) => o && c.applies(o, cx));
+  const v = c.get(first, cx);
+  if (c.kind === "text") {
+    const area = el("textarea");
+    area.value = v; area.rows = Math.min(4, (v.match(/\n/g)?.length ?? 0) + 1); area.maxLength = C.TEXT_MAX;
+    area.oninput = () => setOn(c, paths, area.value, true);
+    area.onchange = () => settle();
+    return area;
+  }
+  if (c.kind === "toggle") {
+    const row = el("label", "etoggle"), i = el("input");
+    i.type = "checkbox"; i.checked = !!v;
+    i.onchange = () => setOn(c, paths, i.checked);
+    row.append(i, el("span", null, c.label));
+    return row;
+  }
+  if (c.kind === "choice" && c.options.length > 4) {
+    const row = el("label", "eselect"), sel = el("select");
+    for (const [x, text] of c.options) sel.append(new Option(text, x, false, String(x) === String(v)));
+    sel.onchange = () => setOn(c, paths, sel.value);
+    row.append(el("span", null, c.label), sel);
+    return row;
+  }
+  if (c.kind === "choice") {
+    const row = el("div", "echips");
+    if (c.label) row.append(el("span", null, c.label));
+    for (const [x, text] of c.options) {
+      const b = el("button", String(x) === String(v) ? "on" : "", text);
+      b.onclick = () => setOn(c, paths, x);
+      row.append(b);
+    }
+    return row;
+  }
+  // A slider with its number; the number can be typed past the slider's ends, up to the control's.
   const row = el("label", "eslider"), range = el("input"), num = el("input");
   range.type = "range"; num.type = "number";
-  for (const i of [range, num]) Object.assign(i, { min, max, step: stepv });
-  const v = get(objs[0]);
+  for (const i of [range, num]) Object.assign(i, { min: c.min, max: c.max, step: c.step });
   range.value = num.value = r2(v);
-  // The number can go past the slider's ends; the press refuses what it can't print.
-  const apply = (val, live) => { const n = +val; if (val === "" || !Number.isFinite(n)) return; edit(() => objs.forEach((o) => set(o, n)), live); };
-  range.oninput = () => { num.value = range.value; apply(range.value, true); };
+  range.oninput = () => { num.value = range.value; setOn(c, paths, range.value, true); };
   range.onchange = () => settle();
-  num.oninput = () => { range.value = num.value; apply(num.value, true); };
-  num.onchange = () => settle();
+  num.oninput = () => { if (num.value !== "") { range.value = num.value; setOn(c, paths, num.value, true); } };
+  num.onchange = () => { settle(); const now = E.at(st.cur, paths[0]); if (now && c.applies(now, ctxNow())) num.value = r2(c.get(now, ctxNow())); };
+  let label = c.label;
+  if (c.id.startsWith("ink")) {
+    const d = +c.id.slice(3), ink = st.hooks.deck.press.inks[d], dot = el("span", "dot");
+    dot.style.background = riso.inks[ink]?.hex ?? "#000";
+    label = riso.inks[ink]?.name ?? ink;
+    row.classList.add("edrum");
+    row.append(dot);
+  }
   row.append(el("span", null, label), range, num);
   return row;
 }
-function chips(label, options, current, onpick) {
-  const row = el("div", "echips");
-  if (label) row.append(el("span", null, label));
-  for (const [v, text] of options) {
-    const b = el("button", v === current ? "on" : "", text);
-    b.onclick = () => onpick(v);
-    row.append(b);
-  }
-  return row;
-}
-function toggle(label, on, set) {
-  const row = el("label", "etoggle"), i = el("input");
-  i.type = "checkbox"; i.checked = !!on;
-  i.onchange = () => set(i.checked);
-  row.append(i, el("span", null, label));
-  return row;
-}
-function dropdown(label, options, current, set) {
-  const row = el("label", "eselect"), s = el("select");
-  for (const [v, text] of options) s.append(new Option(text, v, false, String(v) === String(current)));
-  s.onchange = () => set(s.value);
-  row.append(el("span", null, label), s);
-  return row;
-}
-const setOrDrop = (o, k, v, dflt) => { if (v === dflt || v == null) delete o[k]; else o[k] = v; };
-const all = (objs, fn) => edit(() => objs.forEach(fn));
 
+const TITLES = { text: "text", shape: "shape", line: "line", ink: "ink", pattern: "pattern", print: "print", card: "card" };
 function styleTab() {
-  const objs = selObjs();
-  if (!objs.length) return cardSection();
-  const out = [];
-  const texts = objs.filter((o) => o.type === "text"), shapes = objs.filter((o) => ["rect", "ellipse", "triangle"].includes(o.type));
-  const lines = objs.filter((o) => o.type === "line"), inked = objs.filter((o) => o.type !== "group");
-  if (texts.length) out.push(wordSection(texts));
-  if (shapes.length) {
-    out.push(section("shape",
-      shapes.some((o) => o.type === "rect") && slider("corners", 0, 180, 1, (o) => o.corner ?? 0, (o, v) => setOrDrop(o, "corner", v, 0), shapes.filter((o) => o.type === "rect")),
-      slider("outline only", 0, 30, 0.5, (o) => o.stroke ?? 0, (o, v) => setOrDrop(o, "stroke", v, 0), shapes)));
+  const paths = st.sel.length ? st.sel : [[0]], objs = paths.map((p) => E.at(st.cur, p)).filter(Boolean);
+  const cx = ctxNow(), shown = C.controlsFor(objs, cx), out = [];
+  if (!st.sel.length) out.push(el("p", "hint", "Pick something on the card, or draw with the tools on the left. Double-click a group to go inside it."));
+  else if (objs.every((o) => o.type === "group")) out.push(el("p", "hint", "A group: double-click it to change what's in it."));
+  for (const name of C.SECTIONS) {
+    const here = shown.filter((c) => c.section === name);
+    if (here.length) out.push(section(TITLES[name], here.map((c) => control(c, paths))));
   }
-  if (lines.length) out.push(section("line", slider("weight", 0.5, 40, 0.5, (o) => o.weight ?? 1, (o, v) => (o.weight = v), lines)));
-  if (inked.length) out.push(inkSection(inked), patternSection(inked));
-  out.push(printSection(objs, inked));
-  out.push(arrangeSection(objs));
-  if (objs.some((o) => o.type === "group") && !inked.length) out.splice(0, 0, el("p", "hint", "A group: double-click it to change what's in it."));
+  if (st.sel.length) out.push(arrangeSection(objs));
   return out;
 }
 
-function cardSection() {
-  const f = st.cur.items[0], fo = [f];
-  return [
-    el("p", "hint", "Pick something on the card, or draw with the tools on the left. Double-click a group to go inside it."),
-    section("card",
-      slider("edge line", 0, 8, 0.25, (o) => o.border?.width ?? 0, (o, v) => { if (!v) delete o.border; else o.border = { swatch: o.border?.swatch ?? inkSwatch(), ...o.border, width: v }; }, fo),
-      slider("corners", 0, 40, 1, (o) => o.corner ?? 0, (o, v) => setOrDrop(o, "corner", v, 0), fo)),
-  ];
-}
-/** A swatch for the card's edge line: the first ink. */
-function inkSwatch() {
-  st.cur.swatches ??= {};
-  if (!st.cur.swatches.ink) st.cur.swatches.ink = { inks: { 0: 1 } };
-  return "ink";
-}
-
-function wordSection(texts) {
-  const t = texts[0], out = [];
-  if (texts.length === 1) {
-    const area = el("textarea");
-    area.value = t.text; area.rows = Math.min(4, (t.text.match(/\n/g)?.length ?? 0) + 1);
-    area.oninput = () => edit(() => (t.text = area.value), true);
-    area.onchange = () => settle();
-    out.push(area);
-  }
-  out.push(
-    dropdown("font", FONTS.map((f) => [f, f]), t.font ?? "Space Grotesk", (v) => all(texts, (o) => (o.font = v))),
-    dropdown("weight", WEIGHTS.map((w) => [w, String(w)]), t.weight ?? 400, (v) => all(texts, (o) => setOrDrop(o, "weight", +v, 400))),
-    el("div", "erow"),
-  );
-  out[out.length - 1].append(
-    toggle("italic", t.italic, (v) => all(texts, (o) => setOrDrop(o, "italic", v || null))),
-    toggle("capitals", t.caps, (v) => all(texts, (o) => setOrDrop(o, "caps", v || null))));
-  out.push(
-    slider("size", 6, 400, 0.5, (o) => o.size ?? 16, (o, v) => (o.size = v), texts),
-    chips("align", [["left", "left"], ["center", "center"], ["right", "right"]], t.align ?? "left", (v) => all(texts, (o) => setOrDrop(o, "align", v, "left"))),
-    chips("", [["top", "top"], ["middle", "middle"], ["bottom", "bottom"]], t.verticalAlign ?? "top", (v) => all(texts, (o) => setOrDrop(o, "verticalAlign", v, "top"))),
-    slider("letter spacing", -20, 80, 0.5, (o) => o.tracking ?? 0, (o, v) => setOrDrop(o, "tracking", v, 0), texts),
-    slider("line spacing", 0.5, 3, 0.05, (o) => o.leading ?? 1.25, (o, v) => setOrDrop(o, "leading", v, 1.25), texts),
-    slider("stretch across", 0.1, 4, 0.01, (o) => o.stretch?.[0] ?? 1, (o, v) => stretch(o, 0, v), texts),
-    slider("stretch down", 0.1, 4, 0.01, (o) => o.stretch?.[1] ?? 1, (o, v) => stretch(o, 1, v), texts),
-    slider("outline only", 0, 12, 0.25, (o) => o.outline ?? 0, (o, v) => setOrDrop(o, "outline", v, 0), texts),
-    slider("inset", 0, 80, 1, (o) => o.inset ?? 0, (o, v) => setOrDrop(o, "inset", v, 0), texts));
-  return section(texts.length === 1 ? "text" : `text · ${texts.length}`, out);
-}
-function stretch(o, i, v) {
-  const s = [...(o.stretch ?? [1, 1])];
-  s[i] = v;
-  if (s[0] === 1 && s[1] === 1) delete o.stretch; else o.stretch = s;
-}
-
-/** An object's inks, a swatch read through: { drum: amount or {from, to, …} }, or "paper". */
-function inksOf(o) {
-  if (o.swatch === "paper") return "paper";
-  if (o.swatch) return st.cur.swatches?.[o.swatch]?.inks ?? {};
-  return o.inks ?? {};
-}
-const amountOf = (v) => (typeof v === "object" ? Math.max(v.from, v.to) : v ?? 0);
-function fadeOf(inks) {
-  const g = Object.values(inks).find((v) => typeof v === "object");
-  return g ? { to: g.from ? g.to / g.from : 0, angle: g.angle ?? 0, radial: !!g.radial } : null;
-}
-/** Sets an object's inks from amounts per drum and one fade for them all. */
-function setInks(o, amounts, fade) {
-  const out = {};
-  for (const [d, a] of Object.entries(amounts)) {
-    if (!(a > 0)) continue;
-    out[d] = fade ? { from: r2(a), to: r2(a * fade.to), ...(fade.radial ? { radial: true } : { angle: fade.angle }) } : r2(a);
-  }
-  delete o.swatch;
-  o.inks = out;
-}
-function inkSection(objs) {
-  const o = objs[0], inks = inksOf(o), paper = inks === "paper";
-  const amounts = paper ? {} : Object.fromEntries(Object.entries(inks).map(([d, v]) => [d, amountOf(v)]));
-  const fade = paper ? null : fadeOf(inks);
-  const p = st.hooks.deck.press, out = [];
-  out.push(chips("", [["inks", "inks"], ["paper", "paper"]], paper ? "paper" : "inks", (v) => {
-    if (v === "paper") all(objs, (x) => { delete x.inks; x.swatch = "paper"; });
-    else all(objs, (x) => setInks(x, { 0: 1 }, null));
-  }));
-  if (paper) { out.push(el("p", "hint", "Paper: it prints as the bare paper, over what's under it when it knocks out.")); return section("ink", out); }
-  p.inks.forEach((ink, d) => {
-    const row = el("div", "edrum"), dot = el("span", "dot");
-    dot.style.background = riso.inks[ink]?.hex ?? "#000";
-    row.append(dot, el("span", "pass", `${d + 1}`));
-    const s = slider(riso.inks[ink]?.name ?? ink, 0, 1, 0.01, () => amounts[d] ?? 0, (x, v) => {
-      const cur = inksOf(x), am = cur === "paper" ? {} : Object.fromEntries(Object.entries(cur).map(([k, w]) => [k, amountOf(w)]));
-      am[d] = v;
-      setInks(x, am, cur === "paper" ? null : fadeOf(cur));
-    }, objs);
-    row.append(s);
-    out.push(row);
-  });
-  out.push(toggle("fade", !!fade, (v) => all(objs, (x) => { const cur = inksOf(x); if (cur === "paper") return; const am = Object.fromEntries(Object.entries(cur).map(([k, w]) => [k, amountOf(w)])); setInks(x, am, v ? { to: 0, angle: 90, radial: false } : null); })));
-  if (fade) {
-    const refade = (patch) => (x) => { const cur = inksOf(x); if (cur === "paper") return; const am = Object.fromEntries(Object.entries(cur).map(([k, w]) => [k, amountOf(w)])); setInks(x, am, { ...(fadeOf(cur) ?? { to: 0, angle: 90, radial: false }), ...patch(x) }); };
-    out.push(
-      slider("fades to", 0, 1, 0.01, () => fade.to, (x, v) => refade(() => ({ to: v }))(x), objs),
-      chips("", [["line", "across"], ["radial", "from the middle"]], fade.radial ? "radial" : "line", (v) => all(objs, refade(() => ({ radial: v === "radial" })))));
-    if (!fade.radial) out.push(slider("direction", 0, 360, 1, () => fade.angle, (x, v) => refade(() => ({ angle: v }))(x), objs));
-  }
-  return section("ink", out);
-}
-function patternSection(objs) {
-  const o = objs[0], pat = o.pattern;
-  const out = [dropdown("pattern", [["", "none: solid"], ...PATTERNS.map((k) => [k, k])], pat?.kind ?? "", (v) => all(objs, (x) => {
-    if (!v) delete x.pattern; else x.pattern = { ...(x.pattern ?? {}), kind: v };
-  }))];
-  if (pat) {
-    const P = (k, d) => (x) => x.pattern?.[k] ?? d;
-    const S = (k) => (x, v) => { x.pattern ??= { kind: pat.kind }; x.pattern[k] = v; };
-    out.push(
-      slider("angle", 0, 180, 1, P("angle", 45), S("angle"), objs),
-      slider("spacing", 2, 40, 0.5, P("spacing", 8), S("spacing"), objs),
-      slider("line weight", 0.02, 1, 0.01, P("weight", 0.4), S("weight"), objs),
-      slider("strands", 0, 1, 0.01, P("strands", 1), S("strands"), objs),
-      slider("gaps", 0, 1, 0.01, P("gaps", 0), S("gaps"), objs));
-  }
-  return section("pattern", out);
-}
-function printSection(objs, inked) {
-  const o = objs[0], out = [];
-  if (inked.length) {
-    out.push(
-      chips("inks", [["cover", "cover"], ["add", "add"], ["invert", "invert"]], o.mode ?? "cover", (v) => all(inked, (x) => setOrDrop(x, "mode", v, "cover"))),
-      toggle("knock out what's under it", o.knockout, (v) => all(inked, (x) => setOrDrop(x, "knockout", v || null))),
-      slider("overlap", -8, 8, 0.05, (x) => x.overlap ?? 0, (x, v) => setOrDrop(x, "overlap", v, 0), inked));
-  }
-  out.push(slider("turn", -180, 180, 0.1, (x) => x.rotate ?? 0, (x, v) => setOrDrop(x, "rotate", v, 0), objs.filter((x) => x.type !== "line")));
-  return section("print", out);
-}
+const chips = (options, onpick) => {
+  const row = el("div", "echips");
+  for (const [v, text] of options) { const b = el("button", null, text); b.onclick = () => onpick(v); row.append(b); }
+  return row;
+};
 function arrangeSection(objs) {
   const n = st.sel.length, out = [];
   const sameList = new Set(st.sel.map((p) => p.slice(0, -1).join("."))).size === 1;
@@ -593,12 +472,21 @@ function arrangeSection(objs) {
     b.onclick = () => edit((c) => E.align(c, st.sel, how, st.withCard));
     lineup.append(b);
   }
-  out.push(el("div", "sub", n > 1 ? "line up" : "line up with the card"), lineup);
-  if (n > 1) out.push(toggle("with the card", st.withCard, (v) => { st.withCard = v; }));
-  if (n > 2) out.push(el("div", "sub", "spread out"), chips("", [["x", "across"], ["y", "down"]], null, (v) => edit((c) => E.spread(c, st.sel, v === "x"))));
-  out.push(el("div", "sub", "order"), chips("", [["toBack", "to back"], ["back", "back"], ["front", "front"], ["toFront", "to front"]], null, (v) => order(v)));
-  const g = n === 1 && objs[0].type === "group";
-  if ((n > 1 && sameList) || g) out.push(chips("", g ? [["ungroup", "ungroup"]] : [["group", "group"]], null, (v) => (v === "group" ? doGroup() : doUngroup())));
+  out.push(el("div", "sub", n > 1 && !st.withCard ? "line up with each other" : "line up with the card"), lineup);
+  if (n > 1) {
+    const row = el("label", "etoggle"), i = el("input");
+    i.type = "checkbox"; i.checked = st.withCard;
+    i.onchange = () => { st.withCard = i.checked; renderPanel(); };
+    row.append(i, el("span", null, "with the card"));
+    out.push(row);
+  }
+  if (n > 2) out.push(el("div", "sub", "spread out"), chips([["x", "across"], ["y", "down"]], (v) => edit((c) => E.spread(c, st.sel, v === "x"))));
+  out.push(el("div", "sub", "order"), chips([["toBack", "to back"], ["back", "back"], ["front", "front"], ["toFront", "to front"]], (v) => order(v)));
+  const g = n === 1 && objs[0].type === "group", more = [];
+  if (n > 1 && sameList) more.push(["group", "group"]);
+  if (g) more.push(["ungroup", "ungroup"]);
+  more.push(["duplicate", "duplicate"], ["delete", "delete"]);
+  out.push(el("div", "sub", ""), chips(more, (v) => ({ group: doGroup, ungroup: doUngroup, duplicate, delete: doDelete })[v]()));
   return section("arrange", out);
 }
 function order(where) { let paths; edit((c) => { paths = E.reorder(c, st.sel, where); }); select(paths); }
@@ -615,6 +503,9 @@ function layersTab() {
     eye.title = eye.ariaLabel = st.hidden.has(o) ? "show while editing" : "hide while editing";
     eye.onclick = (e) => { e.stopPropagation(); st.hidden.has(o) ? st.hidden.delete(o) : st.hidden.add(o); show(); renderPanel(); };
     const name = el("span", "lname", labelOf(o));
+    const del = el("button", "del", "×");
+    del.title = del.ariaLabel = "delete";
+    del.onclick = (e) => { e.stopPropagation(); doDelete([path]); };
     row.append(eye, name);
     const parent = E.at(st.cur, path.slice(0, -1));
     if (E.MASKABLE.has(o.type) && parent?.type === "group") {
@@ -623,6 +514,7 @@ function layersTab() {
       m.onclick = (e) => { e.stopPropagation(); edit((c) => E.makeMask(c, path)); select([path.slice(0, -1)]); };
       row.append(m);
     }
+    row.append(del);
     row.onclick = (e) => {
       st.scope = path.length > 2 ? path.slice(0, -1) : null;
       select([path], e.shiftKey);
@@ -634,15 +526,20 @@ function layersTab() {
       const b = el("button", "mask on", "◐");
       b.title = b.ariaLabel = "stop masking: back to a shape";
       b.onclick = () => edit((c) => E.unmask(c, path, k));
-      mr.append(el("span", "eye"), el("span", "lname", `mask · ${KIND[m.type]}`), b);
+      const del = el("button", "del", "×");
+      del.title = del.ariaLabel = "delete this mask";
+      del.onclick = () => edit((c) => { const g = E.at(c, path); g.mask.splice(k, 1); if (!g.mask.length) delete g.mask; });
+      mr.append(el("span", "eye"), el("span", "lname", `mask · ${KIND[m.type]}`), b, del);
       list.append(mr);
     });
   }
   const tools = el("div", "erow");
-  const gb = el("button", "t", "group"), ub = el("button", "t", "ungroup");
-  gb.onclick = doGroup; ub.onclick = doUngroup;
-  gb.disabled = st.sel.length < 2; ub.disabled = !(st.sel.length === 1 && E.at(st.cur, st.sel[0])?.type === "group");
-  tools.append(gb, ub);
+  const gb = el("button", "t", "group"), ub = el("button", "t", "ungroup"), db = el("button", "t", "delete");
+  gb.onclick = doGroup; ub.onclick = doUngroup; db.onclick = () => doDelete();
+  gb.disabled = st.sel.length < 2 || new Set(st.sel.map((p) => p.slice(0, -1).join("."))).size > 1;
+  ub.disabled = !(st.sel.length === 1 && E.at(st.cur, st.sel[0])?.type === "group");
+  db.disabled = !st.sel.length;
+  tools.append(gb, ub, db);
   return [el("p", "hint", "Top of the list prints on top. ◐ on a box, oval or triangle in a group makes it the group's mask: only what's inside it prints. Hiding is only while you edit."), list, tools];
 }
 function labelOf(o) {
@@ -672,7 +569,7 @@ function keydown(e) {
   if (mod && e.key.toLowerCase() === "d" && st.sel.length) { duplicate(); e.preventDefault(); return; }
   if (mod && e.key.toLowerCase() === "a") { const list = E.at(st.cur, st.scope ?? [0])?.items ?? []; select(list.map((_, i) => [...(st.scope ?? [0]), i])); e.preventDefault(); return; }
   if (mod && (e.key === "]" || e.key === "[")) { order(e.key === "]" ? (e.shiftKey ? "toFront" : "front") : e.shiftKey ? "toBack" : "back"); e.preventDefault(); return; }
-  if ((e.key === "Delete" || e.key === "Backspace") && st.sel.length) { edit((c) => E.remove(c, st.sel)); select([]); e.preventDefault(); return; }
+  if ((e.key === "Delete" || e.key === "Backspace") && st.sel.length) { doDelete(); e.preventDefault(); return; }
   const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   if (arrows[e.key] && st.sel.length) {
     const [dx, dy] = arrows[e.key].map((v) => v * (e.shiftKey ? 10 : 1));
@@ -686,11 +583,16 @@ function keydown(e) {
   }
 }
 function duplicate() {
-  const objs = selObjs().map((o) => structuredClone(o));
+  if (!st.sel.length) return;
   let paths = [];
-  edit((c) => { paths = objs.map((o) => { E.moveBy(o, 10, 10); return E.add(c, o); }); });
+  edit((c) => { paths = E.duplicate(c, st.sel); });
   st.scope = null;
   select(paths);
+}
+function doDelete(paths = st.sel) {
+  if (!paths.length) return;
+  edit((c) => E.remove(c, paths));
+  select([]);
 }
 
 // ---- wiring -------------------------------------------------------------------------------------

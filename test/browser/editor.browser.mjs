@@ -1,0 +1,114 @@
+// The card editor in a real browser: each test opens a fresh copy of the default deck, edits a card
+// as a person would (pointer, keys, the panel), and checks what this browser saved.
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { start, newPage, openDefaultDeck, editValue, savedDeck, cardPoint, notice, saved } from "./helpers.mjs";
+
+let app;
+before(async () => { app = await start(); });
+after(async () => { await app?.stop(); });
+
+const ADAPTABILITY = 2; // its "ability" prints around (250, 190) on the card
+const ability = (deck) => deck.values[ADAPTABILITY].card.items[0].items.find((o) => o.text === "ability");
+const panelSections = (page) => page.$$eval("#e-panel section > .caps", (n) => n.map((x) => x.textContent));
+const drag = async (page, from, to) => {
+  await page.mouse.move(from.x, from.y); await page.mouse.down();
+  for (let i = 1; i <= 8; i++) await page.mouse.move(from.x + ((to.x - from.x) * i) / 8, from.y + ((to.y - from.y) * i) / 8);
+  await page.mouse.up();
+};
+
+test("select a word on the card, move it, undo and redo", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  await editValue(page, ADAPTABILITY);
+  const at = await cardPoint(page, 250, 190);
+  await page.mouse.click(at.x, at.y);
+  assert.ok((await panelSections(page)).includes("text"), "the word is selected");
+  assert.equal(await page.inputValue("#e-panel textarea"), "ability");
+  const x0 = ability(await savedDeck(page)).x;
+  await drag(page, at, await cardPoint(page, 290, 190));
+  await saved(page);
+  assert.ok(Math.abs(ability(await savedDeck(page)).x - (x0 + 40)) < 8, "moved about 40 to the right");
+  await page.keyboard.press("Meta+z"); await saved(page);
+  assert.equal(ability(await savedDeck(page)).x, x0);
+  await page.keyboard.press("Meta+Shift+z"); await saved(page);
+  assert.ok(ability(await savedDeck(page)).x > x0 + 30);
+  assert.deepEqual(page.errors, []);
+});
+
+test("every text setting saves, and a box drawn after them shows on the card", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  await editValue(page, ADAPTABILITY);
+  const at = await cardPoint(page, 250, 190);
+  await page.mouse.click(at.x, at.y);
+  for (const label of ["middle", "top", "middle", "center", "right"]) await page.click(`#e-panel .echips button:text-is("${label}")`);
+  await page.check("#e-panel .etoggle:has-text('italic') input");
+  await page.check("#e-panel .etoggle:has-text('capitals') input");
+  await page.selectOption("#e-panel .eselect:has-text('font') select", "Zorzal");
+  const outline = page.locator("#e-panel .eslider:has-text('outline only') input[type=number]");
+  await outline.fill("3"); await outline.press("Tab");
+  const size = page.locator("#e-panel .eslider:has-text('size') input[type=number]");
+  await size.fill("99999"); await size.press("Tab"); // past the end: brought back to the largest size
+  await saved(page);
+  assert.equal(await notice(page), null, "no notice that a change couldn't be saved");
+  const a = ability(await savedDeck(page));
+  assert.deepEqual([a.verticalAlign, a.align, a.italic, a.caps, a.font, a.outline?.width, a.size], ["middle", "right", true, true, "Zorzal", 3, 400]);
+
+  // The box: drawn, it's on the card (a click there picks it) and in the saved card.
+  await page.click("[data-tool=rect]");
+  await drag(page, await cardPoint(page, 30, 30), await cardPoint(page, 110, 100));
+  await page.mouse.click((await cardPoint(page, 200, 330)).x, (await cardPoint(page, 200, 330)).y); // pick something else
+  const inBox = await cardPoint(page, 70, 65);
+  await page.mouse.click(inBox.x, inBox.y);
+  assert.ok((await panelSections(page)).includes("shape"), "a click on the box picks it");
+  await saved(page);
+  const items = (await savedDeck(page)).values[ADAPTABILITY].card.items[0].items;
+  assert.equal(items.at(-1).type, "rect");
+  assert.ok(Math.abs(items.at(-1).x - 30) < 3 && Math.abs(items.at(-1).w - 80) < 3);
+  assert.deepEqual(page.errors, []);
+});
+
+test("delete: from the layers, and with the Delete key", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  await editValue(page, ADAPTABILITY);
+  const count = async () => (await savedDeck(page)).values[ADAPTABILITY].card.items[0].items.length;
+  await page.click("#e-tabs [data-tab=layers]");
+  const n0 = (await page.$$(".elayer:not(.maskrow)")).length;
+  await page.hover(".elayer >> nth=0");
+  await page.click(".elayer >> nth=0 >> button.del");
+  assert.equal((await page.$$(".elayer:not(.maskrow)")).length, n0 - 1);
+  await saved(page);
+  assert.equal(await count(), 2);
+  await page.click(".elayer >> nth=0");
+  await page.keyboard.press("Backspace");
+  await saved(page);
+  assert.equal(await count(), 1);
+  await page.keyboard.press("Meta+z"); await page.keyboard.press("Meta+z"); await saved(page);
+  assert.equal(await count(), 3);
+  assert.deepEqual(page.errors, []);
+});
+
+test("moving between cards, editing the cover, and back to the deck", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  await editValue(page, ADAPTABILITY);
+  assert.equal(await page.textContent("#e-name"), "adaptability");
+  await page.click("#e-next");
+  assert.equal(await page.textContent("#e-name"), "adventure");
+  await page.click(".ecard >> nth=0");
+  assert.equal(await page.textContent("#e-name"), "the cover");
+  await page.click("[data-tool=text]");
+  const p = await cardPoint(page, 60, 320);
+  await page.mouse.click(p.x, p.y);
+  await page.keyboard.type("made by hand");
+  await page.keyboard.press("Escape"); // leaves the text
+  await page.keyboard.press("Escape"); // lets go of it
+  await page.keyboard.press("Escape"); // back to the deck
+  await page.waitForSelector("#editor", { state: "hidden" });
+  await saved(page);
+  const deck = await savedDeck(page);
+  assert.equal(deck.cover.items[0].items.at(-1).text, "made by hand");
+  assert.deepEqual(page.errors, []);
+});
