@@ -1109,8 +1109,8 @@ function insTools() {
   };
   // names in display order, the default first in SIZES etc.: shown small → large.
   bar.append(el("div", "sub", head ? "the heading" : `block ${st.insAt + 1}`));
-  const sizeRow = row("size", "size", ["normal", "small", "large"], ["M", "S", "L"]);
-  sizeRow.append(...[2, 1, 3].map((i) => sizeRow.children[i])); // S M L
+  const sizeRow = row("size", "size", ["normal", "xsmall", "small", "large"], ["M", "XS", "S", "L"]);
+  sizeRow.append(...[2, 3, 1, 4].map((i) => sizeRow.children[i])); // XS S M L
   bar.append(sizeRow, row("align", "align", ["left", "center", "right"], ["left", "centre", "right"], ALIGN_ICONS));
   if (!head) {
     const sp = row("space above", "space", ["normal", "none", "small", "large"], ["M", "–", "S", "L"]);

@@ -12,7 +12,7 @@ export const SCHEMA = "values-sort-deck";
 export const VERSION = 0;
 
 // An instruction card's look, by name; the first of each is the default, left out of the deck.
-export const SIZES = ["normal", "small", "large"];
+export const SIZES = ["normal", "xsmall", "small", "large"];
 export const ALIGNS = ["left", "center", "right"];
 export const SPACES = ["normal", "none", "small", "large"];
 export const PLACES = ["top", "center", "bottom"];

@@ -220,23 +220,27 @@ test("one toolbar: it acts on the block the cursor is in (size, align, space abo
   const pick = (label, n) => page.click(`${tools} .echips:has(> span:text-is("${label}")) button >> nth=${n}`);
   await block(page, 0).click();
   assert.equal(await page.textContent(`${tools} .sub`), "block 1");
-  await pick("size", 2); // L
+  await pick("size", 3); // L
   await pick("align", 1); // centre
   await pick("space above", 0); // none
   assert.equal(await block(page, 0).evaluate((a) => a === document.activeElement), true, "the block keeps the cursor");
   await page.click("#e-panel input.eheading");
   assert.equal(await page.textContent(`${tools} .sub`), "the heading");
   assert.equal(await page.locator(`${tools} .echips`).count(), 2, "the heading: size and align only");
-  await pick("size", 0); // S
+  await pick("size", 1); // S
   await pick("align", 2); // right
   await page.click('#e-panel button[title="words sit in the middle"]');
   await saved(page);
   const c = (await savedDeck(page)).instructions[0];
   assert.deepEqual([c.blocks[0].size, c.blocks[0].align, c.blocks[0].space], ["large", "center", "none"]);
   assert.deepEqual([c.headingSize, c.headingAlign, c.place], ["small", "right", "center"]);
+  await page.click("#e-panel input.eheading");
+  await pick("size", 0); // XS
+  await saved(page);
+  assert.equal((await savedDeck(page)).instructions[0].headingSize, "xsmall");
   // Back to the defaults: the fields go.
   await block(page, 0).click();
-  await pick("size", 1); await pick("align", 0); await pick("space above", 2);
+  await pick("size", 2); await pick("align", 0); await pick("space above", 2);
   await saved(page);
   const d = (await savedDeck(page)).instructions[0].blocks[0];
   assert.deepEqual([d.size, d.align, d.space], [undefined, undefined, undefined]);

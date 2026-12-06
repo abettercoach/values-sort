@@ -33,7 +33,7 @@
 
   // A card's look, by name (a field left out is the middle one): the text's size, the heading's
   // starting size (it shrinks to fit a line), the space above a block (the first: from the heading).
-  const SIZE = { small: 17, normal: 22, large: 30 }, HEAD = { small: 30, normal: 40, large: 52 };
+  const SIZE = { xsmall: 14, small: 17, normal: 22, large: 30 }, HEAD = { xsmall: 24, small: 30, normal: 40, large: 52 };
   const GAP = { none: 0, small: 14, normal: 40, large: 72 }, FIRST = { none: 0, small: 10, normal: 20, large: 44 };
   const INSET = 28, TOP = 34, BOTTOM = CARD - 28, FONT = "Space Grotesk";
   /** Every face the cards print with: loaded before they're laid out. */
