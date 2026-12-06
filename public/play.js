@@ -705,6 +705,7 @@ function adopt(st) {
 // from the room's objects into screen-pixel artwork, one placement per run between cards. Every
 // placement is pinned, so the print's screen and texture stay still on the screen.
 const ART = new URLSearchParams(location.search).get("art") !== "0"; // prototype: artwork by default; ?art=0 for the room's renderer
+const DECK_MODULE_VERSION = "0.1"; // bump when public/deck.mjs changes
 const AB = { art: null, cards: null, ready: false, owner: new WeakMap(), placed: new Map(), src: new Map(), at: new Map(), order: [] };
 const ARTWORK = { schema: "riso-artwork", version: 1, units: "px" };
 
@@ -866,13 +867,16 @@ async function startArt() {
   await new Promise((r) => { link.onload = r; link.onerror = r; });
   let deck, errors;
   try {
-    const { parseDeck } = await import("./deck.mjs");
+    // Versioned, so a browser that cached an older (or wrongly typed) copy fetches it afresh.
+    const { parseDeck } = await import("./deck.mjs?v=" + DECK_MODULE_VERSION);
     const env = { artwork: riso.artwork, inks: Object.keys(riso.inks), papers: Object.keys(riso.papers) };
     ({ deck, errors } = parseDeck(await fetch("decks/default.json").then((r) => r.text()), env));
   } catch (e) { errors = [{ path: "", message: String(e.message || e) }]; }
   if (!deck) {
     console.warn("deck", errors);
     toast("The deck didn't load: " + errors.map((e) => (e.path ? e.path + ": " : "") + e.message).join("; ").slice(0, 200));
+    // Without the deck there's no landing to show: leave it, so the board pans and zooms.
+    G2.intro = G2.introTo = 0; assemble();
     return;
   }
   AB.deckFile = deck;
