@@ -373,7 +373,7 @@ ov.addEventListener("pointerdown", (e) => {
   if (ART && G2.intro > 0.5 && e.pointerType === "touch") {
     // On touch there's no hover: a tap on a tip phrase opens it, a tap anywhere else closes it.
     const t = !(G2.top && onPile(sx, sy)) ? tipUnder(sx, sy) : null;
-    if (t) { G2.itip = { ...t, px: sx, py: sy }; assemble(); return; }
+    if (t) { G2.itip = { ...t, px: sx, py: sy, at: sy }; assemble(); return; }
     if (G2.itip) { G2.itip = null; assemble(); }
   }
   if (ART && G2.intro > 0.5 && !(G2.top && onPile(sx, sy))) {
@@ -453,7 +453,7 @@ ov.addEventListener("pointermove", (e) => {
     // On the landing, a tip phrase under the pointer opens its tip; the arrow follows the pointer.
     if (ART && G2.intro > 0.5) {
       const t = !(G2.top && onPile(sx, sy)) ? tipUnder(sx, sy) : null;
-      if (t || G2.itip) { G2.itip = t ? { ...t, px: sx, py: sy } : null; assemble(); }
+      if (t || G2.itip) { G2.itip = t ? { ...t, px: sx, py: sy, at: t.tip === G2.itip?.tip ? G2.itip.at : sy } : null; assemble(); }
     }
     const onIns = ART && G2.intro > 0.5 && !(G2.top && onPile(sx, sy)) && insAt(sx, sy) !== null;
     ov.style.cursor = tip ? "default" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
@@ -963,15 +963,25 @@ function tipArt(t) {
   const n = wrapLines(t.tip.text, size, bw - 2 * pad, "Space Grotesk").lines.length, bh = n * pitch + 2 * pad;
   let bx = p.x + half;
   if (bx + bw > W - 16) bx = p.x - half - bw;
-  const by = Math.max(16, Math.min(H - bh - 16, t.py - bh / 2)), q = (v) => Math.round(v * 10) / 10;
+  const by = Math.max(16, Math.min(H - bh - 16, t.at - bh / 2)), q = (v) => Math.round(v * 10) / 10; // where it opened
   const box = { x: q(bx), y: q(by), w: q(bw), h: q(bh), corner: q(6 * u) };
   const end = bx > t.px ? [bx, by + bh / 2] : [bx + bw, by + bh / 2];
   return { ...ARTWORK, items: [
     { type: "rect", ...box, swatch: "paper", knockout: true },
     { type: "rect", ...box, stroke: q(2 * u), inks: { 0: 1 } },
     { type: "text", x: q(bx), y: q(by), w: q(bw), h: q(bh), text: t.tip.text, font: "Space Grotesk", weight: 400, size: q(size), leading: 1.3, inks: { 1: 1 }, inset: q(pad) },
-    { type: "line", points: [q(t.px), q(t.py), q(end[0]), q(end[1])], weight: q(3 * u), arrow: "end", inks: { [S.press.drums.length]: 1 }, mode: "invert" },
+    ...arrowArt([q(t.px), q(t.py), q(end[0]), q(end[1])], q(3 * u), p, s * p.k),
   ] };
+}
+/** An arrow that inverts what it crosses: white over the landing's black, and on the instruction card
+ *  (centre p, side `side`, turned p.rot) black over paper and white over the card's type. */
+function arrowArt(points, weight, p, side) {
+  const landing = S.press.drums.length, line = { type: "line", points, weight, arrow: "end", mode: "invert" };
+  const card = { type: "rect", x: p.x - side / 2, y: p.y - side / 2, w: side, h: side, rotate: p.rot };
+  return [
+    { ...line, inks: { [landing]: 1 } },
+    { type: "group", mask: [card], items: [{ ...line, inks: { [landing]: 1 } }, { ...line, inks: { 1: 1 } }] },
+  ];
 }
 /** The black, the instruction pile and the button, in screen pixels. */
 function placeLanding(order, used) {
