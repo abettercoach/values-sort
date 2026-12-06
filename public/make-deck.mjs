@@ -153,6 +153,7 @@ function renderGrid() {
     const face = ed.faces.get(cardOf(v));
     if (face && face.sig === pressSig()) { t.append(face.canvas); t.classList.add("printed"); }
     if (v.hidden) t.append(el("div", "hid", "hidden"));
+    t.append(tileButtons(v));
     wireTile(t, v.id);
     ed.tiles.set(v.id, t);
     return t;
@@ -262,9 +263,35 @@ function printAll() {
 
 // ---- values: select, edit, drag ----------------------------------------------------------------
 
+// A value tile's buttons (on hover): edit its card, hide it in play (or show it), duplicate it, remove it.
+const TILE_ICONS = {
+  edit: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16l1-4 8-8 3 3-8 8z M11.5 5.5l3 3"/></svg>',
+  hide: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 10s3-5 7.5-5 7.5 5 7.5 5-3 5-7.5 5-7.5-5-7.5-5z"/><circle cx="10" cy="10" r="2.2"/></svg>',
+  show: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 10s3-5 7.5-5 7.5 5 7.5 5-3 5-7.5 5-7.5-5-7.5-5z"/><circle cx="10" cy="10" r="2.2"/><path d="M4 16L16 4"/></svg>',
+  duplicate: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="1.5"/><path d="M13 4.5H5.5a1 1 0 0 0-1 1V13"/></svg>',
+  remove: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 6l8 8M14 6l-8 8"/></svg>',
+};
+function tileButtons(v) {
+  const row = el("div", "tbtns");
+  const b = (kind, title, fn) => {
+    const x = el("button", "tbtn " + kind);
+    x.innerHTML = TILE_ICONS[kind]; x.title = title; x.setAttribute("aria-label", `${title}: ${v.word}`);
+    x.addEventListener("pointerdown", (e) => e.stopPropagation()); // a button, not a drag
+    x.addEventListener("dblclick", (e) => e.stopPropagation());
+    x.onclick = (e) => { e.stopPropagation(); fn(); };
+    return x;
+  };
+  row.append(
+    b("edit", "edit card", () => editCard(v.id)),
+    v.hidden ? b("show", "show in play", () => toggleHidden(v)) : b("hide", "hide in play", () => toggleHidden(v)),
+    b("duplicate", "duplicate", () => duplicateValue(v)),
+    b("remove", "remove from deck", () => removeValue(v)),
+  );
+  return row;
+}
 function wireTile(t, id) {
   t.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || e.target.closest(".tbtns")) return;
     const sx = e.clientX, sy = e.clientY;
     let drag = null;
     t.setPointerCapture(e.pointerId);
@@ -389,15 +416,23 @@ $("s-hidden").addEventListener("change", () => {
   v.hidden = $("s-hidden").checked;
   renderGrid(); changed();
 });
-$("s-remove").onclick = async () => {
-  const v = selected();
+/** Removes a value (and its card) from the deck, after asking. */
+async function removeValue(v) {
   if (!v || !(await ed.ui.ask(`Remove “${v.word}” from this deck?`, "Its card goes with it.", ["keep it", "remove"]))) return;
   ed.deck.values = ed.deck.values.filter((x) => x !== v);
-  closeStrip(); renderGrid(); changed();
-};
+  if (ed.sel === v.id) closeStrip();
+  renderGrid(); changed();
+}
+/** Hides a value in play, or shows it again. */
+function toggleHidden(v) {
+  v.hidden = !v.hidden;
+  if (ed.sel === v.id) $("s-hidden").checked = v.hidden;
+  renderGrid(); changed();
+}
+$("s-remove").onclick = () => removeValue(selected());
 $("s-close").onclick = closeStrip;
 $("s-design").onclick = () => ed.sel && editCard(ed.sel);
-$("s-duplicate").onclick = duplicateValue;
+$("s-duplicate").onclick = () => duplicateValue();
 
 let reprintTimer = 0;
 const reprintSoon = () => { clearTimeout(reprintTimer); reprintTimer = setTimeout(printAll, 250); };
@@ -420,8 +455,7 @@ function addValue() {
 }
 /** A new value just after the selected one, with a copy of its card: the word field is ready for
  *  the new word, which takes the old one's place on the card. */
-function duplicateValue() {
-  const v = selected();
+function duplicateValue(v = selected()) {
   if (!v) return;
   if (ed.deck.values.length >= LIMITS.values) return ed.ui.notice("This deck is full.", `A deck holds up to ${LIMITS.values} values.`);
   const copy = { ...structuredClone(v), id: newId(), hidden: false };
