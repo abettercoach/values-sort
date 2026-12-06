@@ -1,5 +1,6 @@
-// values-sort server: serves the static site in public/, each deck's board at /play/<deck>, and
-// runs the rooms' WebSocket relay at /room/<deck> (ADR-0003, server/room.js).
+// values-sort server: serves the static site in public/, each deck's board at /play/<deck>, keeps
+// the public decks (/decks, server/decks.js), and runs the rooms' WebSocket relay at /room/<deck>
+// (ADR-0003, server/room.js).
 //
 // Privacy (AGENTS.md hard rule 3): this server logs no requests and stores nothing about
 // players. The only log line is the startup message.
@@ -10,13 +11,13 @@ import { stat } from "node:fs/promises";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { attachRoom } from "./room.js";
-import { createDecks } from "./decks.js";
+import { createDecks, handleDecks } from "./decks.js";
 
 const ROOT = resolve(fileURLToPath(new URL("../public", import.meta.url)));
 // Licensed fonts can live outside the repo: set FONTS_DIR to serve /fonts/ from there.
 const FONTS = resolve(process.env.FONTS_DIR || join(ROOT, "fonts"));
 const PORT = Number(process.env.PORT) || 8000;
-const decks = createDecks(join(ROOT, "decks"));
+export const decks = createDecks(ROOT);
 
 const TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -53,15 +54,22 @@ function send(res, status, body) {
   res.end(body);
 }
 
-export const server = createServer(async (req, res) => {
-  if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, "Method not allowed");
+/** Sends a JSON answer: a value, or JSON text as it is. Never cached: decks change. */
+function sendJSON(res, status, value, head = false) {
+  const text = value === undefined ? "" : typeof value === "string" ? value : JSON.stringify(value);
+  res.writeHead(status, { ...HEADERS, "Cache-Control": "no-store", ...(text && { "Content-Type": "application/json; charset=utf-8", "Content-Length": Buffer.byteLength(text) }) });
+  res.end(head ? undefined : text);
+}
 
+export const server = createServer(async (req, res) => {
   let pathname;
   try {
     pathname = decodeURIComponent(new URL(req.url, "http://x").pathname);
   } catch {
     return send(res, 400, "Bad request");
   }
+  if (await handleDecks(decks, req, res, pathname, sendJSON)) return;
+  if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, "Method not allowed");
   if (pathname === "/healthz") return send(res, 200, "ok");
 
   const file = resolvePath(pathname);
