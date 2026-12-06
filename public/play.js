@@ -40,6 +40,7 @@ const G2 = {
   hud: [], // landing page, pile, help button and end card, rebuilt as the view changes
   ins: null, // the instruction pile on the landing: [{ j, x, y, rot, home }] in board units, bottom to top
   insW: 0, insHome: [0, 0], // its cards' size and its home, in board units
+  itip: null, // the open tip on the landing: { c, tip, px, py }
   lit: new Set(), // card instances put down during the landing: at full ink while the black is still thinning
   turns: new Map(), // value index -> { from, at }: cards easing into their turn after being put down
   deckUp: 0, deckUpTo: 0, // how far the deck has risen out of the corner on the landing (0 peeking, 1 up)
@@ -337,7 +338,7 @@ function turning(i, pl) {
 function turnSoon() { requestAnimationFrame(() => { assemble(); if (G2.turns.size) turnSoon(); }); }
 const topZ = () => Math.max(0, ...Object.values(G2.me.placed).map((p) => p.z || 0)) + 1;
 
-function showIntro(on) { G2.introTo = on ? 1 : 0; if (on) G2.lit.clear(); animate(); }
+function showIntro(on) { G2.introTo = on ? 1 : 0; if (on) G2.lit.clear(); else G2.itip = null; animate(); }
 
 // ---- pinch-zoom on touchscreens (#26) ------------------------------------------------------------
 
@@ -369,6 +370,12 @@ ov.addEventListener("pointerdown", (e) => {
   ov.setPointerCapture(e.pointerId);
   const sx = e.clientX, sy = e.clientY, [wx, wy] = toWorld(sx, sy);
   if (onHelp(sx, sy)) { showIntro(G2.introTo < 0.5); return; }
+  if (ART && G2.intro > 0.5 && e.pointerType === "touch") {
+    // On touch there's no hover: a tap on a tip phrase opens it, a tap anywhere else closes it.
+    const t = !(G2.top && onPile(sx, sy)) ? tipUnder(sx, sy) : null;
+    if (t) { G2.itip = { ...t, px: sx, py: sy }; assemble(); return; }
+    if (G2.itip) { G2.itip = null; assemble(); }
+  }
   if (ART && G2.intro > 0.5 && !(G2.top && onPile(sx, sy))) {
     const j = insAt(sx, sy);
     if (j !== null) {
@@ -443,6 +450,11 @@ ov.addEventListener("pointermove", (e) => {
     if (tip || G2.tip) { G2.tip = tip ? { tip, px: sx, py: sy } : null; assemble(); }
     // On the landing, hovering the deck brings it up out of the corner.
     if (ART && G2.intro > 0.5) { const up = onPile(sx, sy) ? 1 : 0; if (up !== G2.deckUpTo) { G2.deckUpTo = up; animate(); } }
+    // On the landing, a tip phrase under the pointer opens its tip; the arrow follows the pointer.
+    if (ART && G2.intro > 0.5) {
+      const t = !(G2.top && onPile(sx, sy)) ? tipUnder(sx, sy) : null;
+      if (t || G2.itip) { G2.itip = t ? { ...t, px: sx, py: sy } : null; assemble(); }
+    }
     const onIns = ART && G2.intro > 0.5 && !(G2.top && onPile(sx, sy)) && insAt(sx, sy) !== null;
     ov.style.cursor = tip ? "default" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
   }
@@ -855,18 +867,56 @@ function insStock(a) {
   ] }] };
 }
 /** One instruction card as artwork: its number, then its blocks of text and lists, on a card. */
+const MEASURE = document.createElement("canvas").getContext("2d");
+/** Lines as riso.artwork wraps them (words, then spaces; a word wider than the line stays whole), each
+ *  with where it starts in the text, so a phrase can be found on them. */
+function wrapLines(text, size, maxW, family, weight = 400) {
+  MEASURE.font = `${weight} ${size}px "${family}", "${UI_FONT}", sans-serif`;
+  const width = (t) => MEASURE.measureText(t).width, out = [];
+  let base = 0;
+  for (const para of text.split("\n")) {
+    let line = "", lineStart = base, pos = base;
+    for (const word of para.split(/(\s+)/)) {
+      if (!word) continue;
+      const next = line + word;
+      if (width(next) <= maxW || !line.trim()) { if (!line) lineStart = pos; line = next; pos += word.length; continue; }
+      out.push({ s: line.trimEnd(), start: lineStart });
+      const t = word.trimStart();
+      lineStart = pos + (word.length - t.length); line = t; pos += word.length;
+    }
+    out.push({ s: line, start: lineStart });
+    base += para.length + 1;
+  }
+  return { lines: out, width };
+}
+/** One instruction card as artwork (its number, then its blocks of text and lists), and its tips: each
+ *  phrase underlined, with the boxes (card units) a pointer finds it by. */
 function instructionArt(c, n) {
-  const items = [{ type: "text", x: 0, y: 6, w: CARD, h: 64, text: String(n), font: "Fraunces", weight: 900, italic: true, size: 40, inks: { 0: 1 }, inset: 28 }];
+  const INSET = 28, SIZE = 22, PITCH = SIZE * 1.3, FONT = "Space Grotesk";
+  const items = [{ type: "text", x: 0, y: 6, w: CARD, h: 64, text: String(n), font: "Fraunces", weight: 900, italic: true, size: 40, inks: { 0: 1 }, inset: INSET }];
+  const tips = c.tips.map((t) => ({ text: t.text, phrase: t.phrase, boxes: [] }));
   let y = 70;
   for (const b of c.blocks) {
     const text = b.type === "list" ? b.items.map((t) => "• " + t).join("\n") : b.text;
-    const lines = text.split("\n").reduce((n, para) => n + Math.max(1, Math.ceil(para.length / 24)), 0);
-    const h = lines * 22 * 1.3 + 32;
-    items.push({ type: "text", x: 0, y, w: CARD, h, text, font: "Space Grotesk", weight: 400, size: 22, leading: 1.3, inks: { 1: 1 }, inset: 28 });
+    const { lines, width } = wrapLines(text, SIZE, CARD - 2 * INSET, FONT);
+    const h = lines.length * PITCH + 2 * INSET;
+    items.push({ type: "text", x: 0, y, w: CARD, h, text, font: FONT, weight: 400, size: SIZE, leading: 1.3, inks: { 1: 1 }, inset: INSET });
+    for (const tip of tips) {
+      const at = text.indexOf(tip.phrase);
+      if (at < 0) continue;
+      const end = at + tip.phrase.length;
+      lines.forEach((l, li) => {
+        const a = Math.max(at, l.start), e = Math.min(end, l.start + l.s.length);
+        if (e <= a) return;
+        const x0 = INSET + width(l.s.slice(0, a - l.start)), w = width(l.s.slice(a - l.start, e - l.start)), top = y + INSET + li * PITCH;
+        items.push({ type: "line", points: [x0, top + SIZE * 1.12, x0 + w, top + SIZE * 1.12], weight: 2, inks: { 1: 0.4 } });
+        tip.boxes.push({ x: x0 - 4, y: top - 2, w: w + 8, h: PITCH + 4 });
+      });
+    }
     y += h - 16;
   }
-  return { schema: "riso-artwork", version: 1, units: "px", swatches: { ink: { inks: { 0: 1 } } },
-    items: [{ type: "frame", w: CARD, h: CARD, corner: 8, border: { width: 2.5, swatch: "ink" }, items }] };
+  return { art: { schema: "riso-artwork", version: 1, units: "px", swatches: { ink: { inks: { 0: 1 } } },
+    items: [{ type: "frame", w: CARD, h: CARD, corner: 8, border: { width: 2.5, swatch: "ink" }, items }] }, tips: tips.filter((t) => t.boxes.length) };
 }
 /** The instruction pile on the board: its cards' size (board units, set when the pile is dealt so they
  *  start a little bigger than the deck in the corner) and its home, the middle of the first view. */
@@ -892,6 +942,37 @@ function insAt(sx, sy) {
   }
   return null;
 }
+/** The tip under a point on screen, on the topmost instruction card there: { c, tip } or null. */
+function tipUnder(sx, sy) {
+  if (!G2.ins || !AB.insTips) return null;
+  const s = insGeom().s;
+  for (let j = G2.ins.length - 1; j >= 0; j--) {
+    const c = G2.ins[j], p = insPos(c), k = (s / CARD) * p.k, [rx, ry] = rotPt(sx, sy, p.x, p.y, -p.rot);
+    const lx = (rx - p.x) / k + CARD / 2, ly = (ry - p.y) / k + CARD / 2;
+    if (lx < 0 || ly < 0 || lx > CARD || ly > CARD) continue;
+    const tip = AB.insTips[c.j].find((t) => t.boxes.some((b) => lx >= b.x && lx <= b.x + b.w && ly >= b.y && ly <= b.y + b.h));
+    return tip ? { c, tip } : null; // the topmost card answers, tip or not
+  }
+  return null;
+}
+/** The open tip, beside its card: a paper box with a black edge and the tip's text, and an arrow from
+ *  the pointer to it, inverting the landing (white over the black, black over a card). */
+function tipArt(t) {
+  const u = screenUnit(), s = insGeom().s, p = insPos(t.c), half = (s * p.k) / 2 + 26 * u;
+  const size = 17 * u, pad = 20 * u, bw = 340 * u, pitch = size * 1.3;
+  const n = wrapLines(t.tip.text, size, bw - 2 * pad, "Space Grotesk").lines.length, bh = n * pitch + 2 * pad;
+  let bx = p.x + half;
+  if (bx + bw > W - 16) bx = p.x - half - bw;
+  const by = Math.max(16, Math.min(H - bh - 16, t.py - bh / 2)), q = (v) => Math.round(v * 10) / 10;
+  const box = { x: q(bx), y: q(by), w: q(bw), h: q(bh), corner: q(6 * u) };
+  const end = bx > t.px ? [bx, by + bh / 2] : [bx + bw, by + bh / 2];
+  return { ...ARTWORK, items: [
+    { type: "rect", ...box, swatch: "paper", knockout: true },
+    { type: "rect", ...box, stroke: q(2 * u), inks: { 0: 1 } },
+    { type: "text", x: q(bx), y: q(by), w: q(bw), h: q(bh), text: t.tip.text, font: "Space Grotesk", weight: 400, size: q(size), leading: 1.3, inks: { 1: 1 }, inset: q(pad) },
+    { type: "line", points: [q(t.px), q(t.py), q(end[0]), q(end[1])], weight: q(3 * u), arrow: "end", inks: { [S.press.drums.length]: 1 }, mode: "invert" },
+  ] };
+}
 /** The black, the instruction pile and the button, in screen pixels. */
 function placeLanding(order, used) {
   const a = ease(G2.intro);
@@ -906,6 +987,7 @@ function placeLanding(order, used) {
       put("ins:" + c.j, AB.ins[c.j], { x: p.x - (CARD / 2) * k, y: p.y - (CARD / 2) * k, scale: k, rotate: p.rot });
     }
   }
+  if (G2.itip && G2.intro > 0.5) { const t = tipArt(G2.itip); put("tip", t, { x: 0, y: 0 }, JSON.stringify(t)); }
   const art = buttonArt(G2.intro);
   put("button", art, { x: 0, y: 0 }, JSON.stringify(art));
 }
@@ -947,18 +1029,22 @@ async function startArt() {
   }
   AB.deckFile = deck;
   AB.cards = deck.values.map((v) => riso.artwork.parse(cardArt(v.card)).artwork);
-  // The instruction pile: the cover on top, then the instruction cards in order beneath it.
-  AB.ins = [deck.cover && insStock(deck.cover), ...deck.instructions.map((c, n) => insStock(instructionArt(c, n + 1)))].filter(Boolean).map((a) => riso.artwork.parse(a).artwork);
-  const tilt = [1.5, -2, 3, -1, 2.5, -3, 1, -2.5];
-  G2.ins = AB.ins.map((_, j) => ({ j, x: 0, y: 0, rot: tilt[j % tilt.length], home: true })).reverse(); // drawn bottom to top
-  G2.insW = (1.05 * 344 * screenUnit()) / S.cam.z; // a little bigger than the deck in the corner, at this zoom
-  G2.insHome = toWorld(W * 0.46, H * 0.5);
   // Every face the cards and screens name, loaded before any type is laid out.
   const faces = new Set();
   const walk = (o) => { if (Array.isArray(o)) o.forEach(walk); else if (o && typeof o === "object") { if (o.type === "text" || o.t === "text") faces.add(`${o.italic ? "italic " : ""}${o.weight ?? 500} 16px "${o.font || UI_FONT}"`); Object.values(o).forEach(walk); } };
   walk(deck.values); walk(deck.cover); walk(G2.scene); faces.add(`400 16px "${UI_FONT}"`); faces.add(`italic 900 16px "Fraunces"`);
   await Promise.all([...faces].map((f) => document.fonts.load(f).catch(() => {})));
   await document.fonts.ready;
+  // The instruction pile: the cover on top, then the instruction cards in order beneath it. Built once
+  // the fonts are in, so the tips' underlines are measured as the type prints.
+  const built = deck.instructions.map((c, n) => instructionArt(c, n + 1));
+  const cover = deck.cover ? [{ art: deck.cover, tips: [] }] : [];
+  AB.insTips = [...cover, ...built].map((b) => b.tips);
+  AB.ins = [...cover, ...built].map((b) => riso.artwork.parse(insStock(b.art)).artwork);
+  const tilt = [1.5, -2, 3, -1, 2.5, -3, 1, -2.5];
+  G2.ins = AB.ins.map((_, j) => ({ j, x: 0, y: 0, rot: tilt[j % tilt.length], home: true })).reverse(); // drawn bottom to top
+  G2.insW = (1.05 * 344 * screenUnit()) / S.cam.z; // a little bigger than the deck in the corner, at this zoom
+  G2.insHome = toWorld(W * 0.46, H * 0.5);
   AB.ready = true;
   artDraw = drawArt;
   invalidate();
