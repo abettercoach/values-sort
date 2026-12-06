@@ -417,8 +417,10 @@ var __risoArtwork = (() => {
       }
       out.items = list(ctx, "items", src.items, 1);
     }
+    if (!errors.length) PARSED.add(out);
     return { artwork: errors.length ? null : out, errors, warnings };
   }
+  var PARSED = /* @__PURE__ */ new WeakSet();
   function list(ctx, path, items, depth) {
     if (depth > ctx.limits.depth) {
       err(ctx, path, `nested deeper than ${ctx.limits.depth}`);
@@ -1174,7 +1176,7 @@ var __risoArtwork = (() => {
     const k = g0.x;
     const A = p.vec2(g0.y, g0.z);
     const B = p.vec2(g0.w, g1.x);
-    const hb = B * 0.5;
+    const hb = p.abs(B) * 0.5;
     const ctr = A + hb;
     const r1 = g1.y;
     const r2 = g1.z;
@@ -1229,13 +1231,27 @@ var __risoArtwork = (() => {
     let gl = p.getTexture(atlas, guv).r;
     if (k > 3.5 && k < 4.5 && p.abs(grow) > 1e-4) {
       const du = (uvB - uvA) / p.max(B, p.vec2(1e-6, 1e-6)) * p.abs(grow);
+      const rpx = p.abs(grow) / px;
+      const rings = p.clamp(p.ceil(rpx / 2), 1, 6);
+      const dirs = p.clamp(p.ceil(3.1416 * rpx), 8, 48);
       let lo2 = gl;
       let hi2 = gl;
-      for (let i = 0; i < 8; i++) {
-        const an = i * 0.785398;
-        const v8 = p.getTexture(atlas, p.clamp(guv + du * p.vec2(p.cos(an), p.sin(an)), uvLo, uvHi)).r;
-        lo2 = p.min(lo2, v8);
-        hi2 = p.max(hi2, v8);
+      for (let j = 1; j < 7; j++) {
+        if (j < rings + 0.5) {
+          const rr2 = j / rings;
+          const nd = p.max(8, p.ceil(dirs * rr2));
+          for (let i = 0; i < 48; i++) {
+            if (i < nd) {
+              const an = (i + 0.5 * p.mod(j, 2)) * (6.2831853 / nd);
+              const v8 = p.getTexture(
+                atlas,
+                p.clamp(guv + du * rr2 * p.vec2(p.cos(an), p.sin(an)), uvLo, uvHi)
+              ).r;
+              lo2 = p.min(lo2, v8);
+              hi2 = p.max(hi2, v8);
+            }
+          }
+        }
       }
       gl = p.mix(lo2, hi2, p.step(0, grow));
     }
@@ -1562,6 +1578,10 @@ var __risoArtwork = (() => {
   var NATIVE_TRACKING = typeof CanvasRenderingContext2D !== "undefined" && "letterSpacing" in CanvasRenderingContext2D.prototype;
   var D2R3 = Math.PI / 180;
   var BUDGET = 16;
+  var SQUEEZE_STEP = 0.7;
+  var SQUEEZE_MIN = 0.25;
+  var SQUEEZE_WITHIN = 6;
+  var SQUEEZE_RELAX = 30;
   function createTypesetter(p2, options) {
     const fallback = options.defaultFont ?? "sans-serif";
     const A = options.atlasSize ?? 2048;
@@ -1580,10 +1600,7 @@ var __risoArtwork = (() => {
       document.fonts.add(face);
       loads.push(
         face.load().then(
-          () => {
-            layouts.clear();
-            version++;
-          },
+          () => fontsChanged(),
           () => console.warn(`riso.artwork: couldn't load the font ${f.family} from ${f.url}`)
         )
       );
@@ -1625,12 +1642,6 @@ var __risoArtwork = (() => {
           }
           out.push(line.trimEnd());
           line = word.trimStart();
-        }
-        while (width(line) > maxW && line.length > 1) {
-          let n = line.length;
-          while (n > 1 && width(line.slice(0, n)) > maxW) n--;
-          out.push(line.slice(0, n));
-          line = line.slice(n);
         }
         out.push(line);
       }
@@ -1677,6 +1688,12 @@ var __risoArtwork = (() => {
       pending: false,
       fullKey: "",
       saturated: false,
+      // Fonts changed: start over at the next frame.
+      reset: false,
+      // Sharpness of all type, 1 down to SQUEEZE_MIN, when the atlas can't hold it at full; frames
+      // since it last started over.
+      squeeze: 1,
+      age: 0,
       // Starting over bumps the generation; the last piece of each text is kept while it's current.
       gen: 0,
       /** Texts drawn as gray bars this frame because their type wasn't set yet. */
@@ -1730,22 +1747,47 @@ var __risoArtwork = (() => {
       atlas.pending = false;
       atlas.bars = 0;
       if (key !== atlas.fullKey) atlas.saturated = false;
-      if (atlas.full) {
+      atlas.age++;
+      if (atlas.reset) {
+        atlas.reset = false;
+        atlas.fullKey = "";
+        startOver();
+      } else if (atlas.full) {
+        if (atlas.age <= SQUEEZE_WITHIN && atlas.squeeze > SQUEEZE_MIN) {
+          atlas.squeeze = Math.max(SQUEEZE_MIN, atlas.squeeze * SQUEEZE_STEP);
+          atlas.fullKey = key;
+          startOver();
+          return;
+        }
         if (key && key === atlas.fullKey) {
           atlas.saturated = true;
           return;
         }
         atlas.fullKey = key;
-        atlas.saturated = false;
-        atlas.map.clear();
-        atlas.gen++;
-        atlas.x = atlas.y = atlas.row = 0;
-        atlas.full = false;
-        actx.fillStyle = "#000";
-        actx.fillRect(0, 0, A, A);
-        img.setModified(true);
+        startOver();
+      } else if (atlas.squeeze < 1 && atlas.age > SQUEEZE_RELAX && (atlas.y + atlas.row) / A < 0.3) {
+        atlas.squeeze = Math.min(1, atlas.squeeze / SQUEEZE_STEP);
+        startOver();
       }
     }
+    function startOver() {
+      atlas.age = 0;
+      atlas.saturated = false;
+      atlas.map.clear();
+      atlas.gen++;
+      atlas.x = atlas.y = atlas.row = 0;
+      atlas.full = false;
+      actx.fillStyle = "#000";
+      actx.fillRect(0, 0, A, A);
+      img.setModified(true);
+    }
+    function fontsChanged() {
+      layouts.clear();
+      version++;
+      atlas.reset = true;
+    }
+    const onFonts = () => fontsChanged();
+    document.fonts?.addEventListener?.("loadingdone", onFonts);
     function emitText(o, t, emit, env) {
       const { lines, style: st2 } = layout(o);
       const [cx, cy] = apply(t, o.x + o.w / 2, o.y + o.h / 2);
@@ -1755,10 +1797,24 @@ var __risoArtwork = (() => {
       const angle = t.angle + (o.rotate ?? 0) * D2R3;
       const x0 = cx - hw;
       const y0 = cy - hh;
-      const box = [x0, y0, cx + hw, cy + hh];
-      if (!env.visible(cx, cy, hw, hh, angle)) return;
-      const dev = env.devicePx * s;
       const outline = o.outline && o.outline.width > 0 ? o.outline : null;
+      const m = st2.size * 0.3 + (outline ? outline.width : 0) + Math.max(Math.abs(o.overlap ?? 0), o.holdback ?? 0);
+      const area = lines.length ? [
+        Math.min(...lines.map((l) => l.x)) - m,
+        Math.min(...lines.map((l) => l.y)) - st2.size * st2.sy - m,
+        Math.max(...lines.map((l) => l.x + l.width)) + m,
+        Math.max(...lines.map((l) => l.y)) + st2.size * 0.35 * st2.sy + m
+      ] : [0, 0, o.w, o.h];
+      if (area[2] <= area[0] || area[3] <= area[1]) return;
+      const ax = ((area[0] + area[2]) / 2 - o.w / 2) * s;
+      const ay = ((area[1] + area[3]) / 2 - o.h / 2) * s;
+      const rcx = cx + Math.cos(angle) * ax - Math.sin(angle) * ay;
+      const rcy = cy + Math.sin(angle) * ax + Math.cos(angle) * ay;
+      const rhw = (area[2] - area[0]) / 2 * s;
+      const rhh = (area[3] - area[1]) / 2 * s;
+      const box = [rcx - rhw, rcy - rhh, rcx + rhw, rcy + rhh];
+      if (!env.visible(rcx, rcy, rhw, rhh, angle)) return;
+      const dev = env.devicePx * s;
       const fillParts = outline?.only ? [] : env.inkOf(o);
       const outlineParts = outline ? outline.swatch ? env.swatchInk(outline.swatch) : env.inkOf(o) : [];
       if (outline?.swatch) for (const part of outlineParts) part.ink = { ...part.ink, holdback: 0 };
@@ -1784,21 +1840,12 @@ var __risoArtwork = (() => {
         }
         return;
       }
-      const res = 2 ** (Math.ceil(2 * Math.log2(Math.max(dev, 1 / 64))) / 2);
-      const m = st2.size * 0.3 + (outline ? outline.width : 0);
-      let crop = [0, 0, o.w, o.h];
-      if (lines.length) {
-        const lx0 = Math.min(...lines.map((l) => l.x)) - m;
-        const lx1 = Math.max(...lines.map((l) => l.x + l.width)) + m;
-        const ly0 = Math.min(...lines.map((l) => l.y)) - st2.size * st2.sy - m;
-        const ly1 = Math.max(...lines.map((l) => l.y)) + st2.size * 0.35 * st2.sy + m;
-        crop = [Math.max(0, lx0), Math.max(0, ly0), Math.min(o.w, lx1), Math.min(o.h, ly1)];
-        if (crop[2] <= crop[0] || crop[3] <= crop[1]) return;
-      }
+      const res = 2 ** (Math.ceil(2 * Math.log2(Math.max(dev, 1 / 64))) / 2) * atlas.squeeze;
+      let crop = area;
       if (Math.max(crop[2] - crop[0], crop[3] - crop[1]) * res > A / 2) {
-        const vis = env.visible(cx, cy, hw, hh, angle);
+        const vis = env.visible(rcx, rcy, rhw, rhh, angle);
         if (!vis) return;
-        const v = vis.map((x) => x / s);
+        const v = vis.map((x, i) => x / s + area[i % 2]);
         crop = [
           Math.max(crop[0], v[0]),
           Math.max(crop[1], v[1]),
@@ -1903,7 +1950,12 @@ var __risoArtwork = (() => {
       get bars() {
         return atlas.bars;
       },
-      atlas: img
+      atlas: img,
+      fontsChanged,
+      /** Stops listening for fonts. */
+      remove() {
+        document.fonts?.removeEventListener?.("loadingdone", onFonts);
+      }
     };
   }
   function put(c, s, tr, stroke) {
@@ -1920,6 +1972,13 @@ var __risoArtwork = (() => {
   }
 
   // src/artwork.js
+  function ready(artwork2, options) {
+    if (artwork2 && typeof artwork2 === "object" && PARSED.has(artwork2)) return artwork2;
+    const r = parse(artwork2, { limits: options.limits });
+    if (!r.artwork)
+      throw new Error(`riso.artwork: ${r.errors.map((e) => `${e.path}: ${e.message}`).join("; ")}`);
+    return r.artwork;
+  }
   var Placed = class {
     /**
      * @param {Art} art
@@ -1941,18 +2000,28 @@ var __risoArtwork = (() => {
      * @param {PlaceOptions} options
      */
     move(options) {
+      let moved = false;
       for (
         const k of
         /** @type {const} */
         ["x", "y", "scale", "rotate", "pinned", "frame"]
       ) {
-        if (options[k] !== void 0) this[k] = options[k];
+        if (options[k] !== void 0 && /** @type {any} */
+        this[k] !== options[k]) {
+          this[k] = options[k];
+          moved = true;
+        }
       }
-      this.art.changed();
+      if (moved) this.art.changed();
     }
-    /** Replaces its artwork (after an edit). @param {any} artwork */
-    set(artwork2) {
-      this.artwork = artwork2;
+    /**
+     * Replaces its artwork (after an edit). Like place(): parsed artwork as it is, anything else
+     * parsed now (throws if it doesn't).
+     * @param {any} artwork
+     * @param {ParseOptions} [options]
+     */
+    set(artwork2, options = {}) {
+      this.artwork = ready(artwork2, options);
       this.art.changed();
     }
     /** Takes it off the press. */
@@ -2037,21 +2106,14 @@ var __risoArtwork = (() => {
       return this.type.layout(textObject).lines;
     }
     /**
-     * Places artwork (parsed, or anything `parse()` accepts) on the press. Throws if it doesn't
-     * parse; parse untrusted artwork yourself with `{ untrusted: true }` first.
+     * Places artwork on the press: as it is if it came out of `parse()`, else parsed now with
+     * `options.limits` (default `LIMITS`); throws if it doesn't parse. Parse untrusted artwork
+     * yourself with `{ untrusted: true }` first.
      * @param {any} artwork
-     * @param {PlaceOptions} [options]
+     * @param {PlaceOptions & ParseOptions} [options]
      */
     place(artwork2, options = {}) {
-      let a = artwork2;
-      if (!(a && a.schema === "riso-artwork" && Array.isArray(a.items) && a.__parsed)) {
-        const r = parse(artwork2);
-        if (!r.artwork)
-          throw new Error(`riso.artwork: ${r.errors.map((e) => `${e.path}: ${e.message}`).join("; ")}`);
-        a = r.artwork;
-        Object.defineProperty(a, "__parsed", { value: true });
-      }
-      const pl = new Placed(this, a, options);
+      const pl = new Placed(this, ready(artwork2, options), options);
       this.placed.push(pl);
       this.changed();
       return pl;
@@ -2069,7 +2131,9 @@ var __risoArtwork = (() => {
      */
     order(list2) {
       const rest = this.placed.filter((p2) => !list2.includes(p2));
-      this.placed = [...list2.filter((p2) => this.placed.includes(p2)), ...rest];
+      const next = [...list2.filter((p2) => this.placed.includes(p2)), ...rest];
+      if (next.every((p2, i) => p2 === this.placed[i])) return;
+      this.placed = next;
       this.changed();
     }
     changed() {
@@ -2162,9 +2226,19 @@ var __risoArtwork = (() => {
         });
       }
     }
-    /** Frees the GPU resources. */
+    /**
+     * Sets all type again, as if a font had just loaded. Fonts the page loads (a stylesheet,
+     * `FontFace`) are noticed by themselves as they finish loading; call this after anything else
+     * that changes how a font measures or draws.
+     */
+    fontsChanged() {
+      this.type.fontsChanged();
+      this.settled = false;
+    }
+    /** Frees the GPU resources and stops listening for fonts. */
     remove() {
       this.waiting = [];
+      this.type.remove();
       this.renderer.remove();
     }
   };
