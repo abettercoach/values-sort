@@ -79,6 +79,7 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 | `public/cards.json` / `public/scenes.json` | Card designs, swatches, press settings / landing, pile, help, end card |
 | `public/fonts/` | Zorzal and Sato (commercial web licenses) |
 | `public/fonts-ofl/` | Free fonts the cards use, self-hosted (SIL OFL; licenses in each folder) |
+| `public/instruction-art.js` | Instruction cards as artwork (heading, blocks, underlined tips): one file for the board and the maker, so they print the same |
 | `public/riso-strands-artwork.js` | riso.strands' artwork package, vendored with the press |
 | `public/deck.mjs` / `public/decks/` | The deck file format and checker (browser and Node) / decks, the stand-in default |
 | `public/make.html` / `public/make*.mjs` | The deck maker (`/make`): home (`make.mjs`), the deck screen (`make-deck.mjs`), its press (`make-print.mjs`), your decks in the browser (`make-store.mjs`), the card editor (`make-editor.mjs`, its changes to a card in `make-card-edit.mjs`), the word on a card (`make-word.mjs`) |

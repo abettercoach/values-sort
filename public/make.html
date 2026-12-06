@@ -80,7 +80,10 @@
   .band .caps { margin-bottom: 26px; }
   .cover-tile { position: relative; width: var(--tile); height: var(--tile); margin: 0 auto 26px; transform: rotate(-2deg); }
   .ins { display: grid; grid-template-columns: 70px 70px; gap: 22px 10px; justify-content: center; }
-  .ins-card { width: 70px; height: 70px; background: var(--paper); color: var(--ink); border-radius: 4px; display: flex; align-items: center; justify-content: center; font: italic 900 20px/1 "Fraunces", serif; }
+  .ins-card { position: relative; width: 70px; height: 70px; background: var(--paper); color: var(--ink); border-radius: 4px; display: flex; align-items: center; justify-content: center; font: italic 900 20px/1 "Fraunces", serif; cursor: default; }
+  .ins-card canvas { position: absolute; left: -2.8px; top: -2.8px; width: 75.6px; height: 75.6px; clip-path: inset(2.8px round 4px); opacity: 0; transition: opacity 0.25s ease-out; }
+  .ins-card.printed canvas { opacity: 1; }
+  .ins-card.add { border: 1.5px dashed #f4efe388; background: none; color: var(--paper); font: 300 28px/1 "Fraunces", serif; cursor: pointer; }
   .ins-card:nth-child(4n+1) { transform: rotate(1.5deg); } .ins-card:nth-child(4n+2) { transform: rotate(-2deg); }
   .ins-card:nth-child(4n+3) { transform: rotate(2deg); } .ins-card:nth-child(4n) { transform: rotate(-1deg); }
 
@@ -234,6 +237,18 @@
   .echips button, .eicons button, #e-panel button.t { font: 400 12px/1 "IBM Plex Mono", monospace; color: var(--paper); background: none; border: 1.5px solid #f5f0e466; border-radius: 5px; padding: 6px 9px; cursor: pointer; }
   .echips button.on, .echips button:hover, .eicons button:hover, #e-panel button.t:hover { background: var(--paper); color: var(--black); border-color: var(--paper); }
   #e-panel button.t:disabled { opacity: 0.35; pointer-events: none; }
+  #editor.ins #e-rail > *, #editor.ins #e-tabs { visibility: hidden; }
+  #e-panel textarea[data-block], #e-panel textarea[data-tip] { font: 400 15px/1.4 "Space Grotesk", sans-serif; }
+  #e-panel .eblock, #e-panel .etip { margin-bottom: 6px; }
+  #e-panel input.eheading { width: 100%; font: italic 900 22px/1.2 "Fraunces", serif; color: var(--paper); background: transparent; border: 1.5px solid #f5f0e466; border-radius: 5px; padding: 6px 8px; margin-bottom: 12px; }
+  #e-panel input.eheading::placeholder { color: #f5f0e466; }
+  #e-panel .eblockhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+  #e-panel .eblockhead .sub { margin: 0; }
+  #e-panel .eblockbtns { display: flex; gap: 4px; }
+  #e-panel .eblockbtns button.t, #e-panel .etip .eblockhead button.t { padding: 3px 7px; }
+  #e-panel .ephrase { font: 400 14px/1.3 "Space Grotesk", sans-serif; text-decoration: underline; text-underline-offset: 3px; }
+  #e-panel .erow { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+  #e-panel button.t.sure { background: #c8452f; border-color: #c8452f; }
   .echips.icons button { padding: 3px 6px; line-height: 0; }
   .echips.icons svg { stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; fill: none; }
   .echips.icons + .echips.icons > span { visibility: hidden; }
@@ -376,6 +391,7 @@
 <script src="https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.min.js"></script>
 <script src="riso-strands.js"></script>
 <script src="riso-strands-artwork.js"></script>
+<script src="instruction-art.js"></script>
 <script type="module" src="make.mjs"></script>
 </body>
 </html>

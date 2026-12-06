@@ -1,5 +1,6 @@
 // The card editor (storyboard "the card editor"): one card at a time, printed live by its own press
-// on the deck's paper. Tools on the left draw text, boxes, ovals and lines; the panel on the right
+// on the deck's paper. An instruction card is words, not a design: for one, the panel holds its
+// blocks of text and lists and its tips, and the card prints as the board shows it. Tools on the left draw text, boxes, ovals and lines; the panel on the right
 // has two tabs, style (the word, the shape, ink, pattern, print, arrange) and layers (order, groups,
 // masks). The deck's cards run along the bottom; ‹ › step through them. Every change is kept as it's
 // made (the deck screen saves it); undo and redo last while the maker is open.
@@ -7,6 +8,7 @@
 import * as E from "./make-card-edit.mjs";
 import * as C from "./make-card-controls.mjs";
 import { newPress, applyPress, fontsOf, CARD } from "./make-print.mjs";
+import { LIMITS } from "./deck.mjs?v=0.1";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -29,8 +31,8 @@ const PLAIN = new Set(["Plain card", "Plain cover"]);
 
 const st = {
   hooks: null, // from the deck screen: { deck, mine, targets(), faceOf(t), labelOf(t), cardOf(t), save(t, card), addValue(), close(t) }
-  target: null, // "cover" or a value's id
-  cur: null, // the card being edited (artwork JSON)
+  target: null, // "cover", "ins:<n>" (instruction card n, from 0) or a value's id
+  cur: null, // the card being edited (artwork JSON; an instruction card's { blocks, tips })
   sel: [], // selected paths
   scope: null, // the group double-clicked into, if any
   tool: "select",
@@ -71,6 +73,8 @@ function go(target) {
   st.cur = structuredClone(st.hooks.cardOf(target));
   st.sel = []; st.scope = null; st.hidden = new WeakSet();
   if (!st.history.has(target)) st.history.set(target, { undo: [], redo: [] });
+  $("editor").classList.toggle("ins", isIns());
+  if (isIns()) { st.tab = "style"; if (!st.cur.blocks.length) st.cur.blocks.push({ type: "text", text: "" }); }
   setTool("select");
   fitView();
   show(); renderTop(); renderStrip(); renderPanel();
@@ -124,7 +128,13 @@ function zoomAt(f, px = st.W / 2, py = st.H / 2) {
 const X = (u) => st.ox + u * st.k, Y = (u) => st.oy + u * st.k;
 const unit = (p) => ({ x: (p.x - st.ox) / st.k, y: (p.y - st.oy) / st.k });
 
-const viewCard = () => E.viewCard(st.cur, (o) => st.hidden.has(o));
+/** The instruction card being edited (its index), or -1. */
+const insN = () => (st.target?.startsWith("ins:") ? +st.target.slice(4) : -1);
+const isIns = () => insN() >= 0;
+const viewCard = () => (isIns() ? instructionCards.art(st.cur, insN() + 1).art : E.viewCard(st.cur, (o) => st.hidden.has(o)));
+/** An instruction card's lines wrap by its fonts' measures: they're loaded before it's laid out. */
+let insFontsReady = null;
+const insFonts = () => (insFontsReady ??= Promise.all(['400 22px "Space Grotesk"', 'italic 900 40px "Fraunces"'].map((f) => document.fonts.load(f).catch(() => {}))));
 /** Why the press can't print the card as it is, or null. */
 function problem() {
   const r = riso.artwork.parse(viewCard());
@@ -135,7 +145,8 @@ function problem() {
 function show() {
   const r = riso.artwork.parse(viewCard());
   if (!r.artwork) { status(`This card can't print: ${r.errors[0]?.message}`); return; }
-  fontsOf(st.cur).then(paint);
+  if (isIns()) insFonts().then(() => { if (isIns()) st.placed?.set(riso.artwork.parse(viewCard()).artwork); paint(); });
+  else fontsOf(st.cur).then(paint);
   if (!st.placed) st.placed = st.art.place(r.artwork, { x: st.ox, y: st.oy, scale: st.k, pinned: true });
   else st.placed.set(r.artwork);
   paint();
@@ -376,7 +387,7 @@ function local(e) { const r = $("e-over").getBoundingClientRect(); return { x: e
 function down(e) {
   const p = local(e);
   if (e.button === 1 || (e.button === 0 && space)) { $("e-over").setPointerCapture(e.pointerId); drag = { kind: "pan", x: p.x, y: p.y }; $("e-over").classList.add("panning"); e.preventDefault(); return; }
-  if (e.button !== 0) return;
+  if (e.button !== 0 || isIns()) return;
   $("e-over").setPointerCapture(e.pointerId);
   if (st.tool !== "select") { drag = { kind: "draw", x0: p.x, y0: p.y, x: p.x, y: p.y }; return; }
   const h = e.target.dataset?.h;
@@ -401,7 +412,7 @@ function down(e) {
 function move(e) {
   const p = local(e);
   if (!drag) {
-    if (st.tool === "select") { const r = hitAt(p.x, p.y), np = pick(r?.path); if (key(np ?? []) !== key(hover ?? [])) { hover = np; overlay(); } }
+    if (st.tool === "select" && !isIns()) { const r = hitAt(p.x, p.y), np = pick(r?.path); if (key(np ?? []) !== key(hover ?? [])) { hover = np; overlay(); } }
     return;
   }
   if (drag.kind === "pan") { setView(st.zoom, st.ox + p.x - drag.x, st.oy + p.y - drag.y); drag.x = p.x; drag.y = p.y; return; }
@@ -631,8 +642,8 @@ function setTab(t) {
 }
 function renderPanel() {
   const box = $("e-panel");
-  if (box.contains(document.activeElement) && document.activeElement.matches("textarea, input[type=number]") && st.pending != null) return; // mid-typing: leave the fields be
-  box.replaceChildren(...(st.tab === "layers" ? layersTab() : styleTab()));
+  if (box.contains(document.activeElement) && document.activeElement.matches("textarea, input[type=number], input.eheading") && st.pending != null) return; // mid-typing: leave the fields be
+  box.replaceChildren(...(isIns() ? insPanel() : st.tab === "layers" ? layersTab() : styleTab()));
   renderTop();
 }
 
@@ -879,6 +890,10 @@ function keydown(e) {
   if (mod && e.key === "0") { fitView(); e.preventDefault(); return; }
   if (mod && e.key.toLowerCase() === "z") { undo(e.shiftKey); e.preventDefault(); return; }
   if (mod && e.key.toLowerCase() === "y") { undo(true); e.preventDefault(); return; }
+  if (isIns()) { // words, not objects: only moving between cards
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") { step(e.key === "ArrowLeft" ? -1 : 1); e.preventDefault(); }
+    return;
+  }
   if (mod && e.key.toLowerCase() === "g") { e.shiftKey ? doUngroup() : doGroup(); e.preventDefault(); return; }
   if (mod && e.key.toLowerCase() === "d" && st.sel.length) { duplicate(); e.preventDefault(); return; }
   if (mod && (e.key.toLowerCase() === "c" || e.key.toLowerCase() === "x") && st.sel.length) { copy(e.key.toLowerCase() === "x"); e.preventDefault(); return; }
@@ -929,6 +944,117 @@ function doDelete(paths = st.sel) {
   select([]);
 }
 
+// ---- an instruction card: its blocks, its tips, the card itself ---------------------------------
+
+/** Rows for a field of words: enough for its lines, wrapped at about 34 letters, up to 10. */
+const rowsFor = (t) => Math.max(2, Math.min(10, t.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 34)), 0)));
+const swap = (list, i, j) => { if (j >= 0 && j < list.length) [list[i], list[j]] = [list[j], list[i]]; };
+const blockText = (b) => (b.type === "list" ? b.items.map((t) => "• " + t).join("\n") : b.text);
+function smallButton(label, title, fn, disabled = false) {
+  const b = el("button", "t", label);
+  b.title = title; b.setAttribute("aria-label", title); b.disabled = disabled; b.onclick = fn;
+  return b;
+}
+function insPanel() {
+  const c = st.cur, n = insN(), out = [];
+
+  // Its heading: in place of the card's number.
+  const heading = el("input", "eheading");
+  heading.type = "text"; heading.value = c.heading ?? ""; heading.maxLength = LIMITS.name;
+  heading.placeholder = String(n + 1); heading.setAttribute("aria-label", "Heading");
+  heading.oninput = () => edit((c) => { if (heading.value) c.heading = heading.value; else delete c.heading; }, true);
+  heading.onchange = () => settle();
+
+  // Its blocks: text, or a list (one item a line).
+  const blocks = c.blocks.map((b, i) => {
+    const box = el("div", "eblock"), head = el("div", "eblockhead"), btns = el("span", "eblockbtns");
+    head.append(el("span", "sub", b.type === "list" ? "list" : "text"), btns);
+    btns.append(
+      smallButton("↑", "move up", () => edit((c) => swap(c.blocks, i, i - 1)), i === 0),
+      smallButton("↓", "move down", () => edit((c) => swap(c.blocks, i, i + 1)), i === c.blocks.length - 1),
+      smallButton("×", "delete this block", () => edit((c) => c.blocks.splice(i, 1))),
+    );
+    const area = el("textarea");
+    area.dataset.block = i;
+    area.value = b.type === "list" ? b.items.join("\n") : b.text;
+    area.rows = rowsFor(area.value);
+    area.maxLength = LIMITS.text;
+    area.placeholder = b.type === "list" ? "one item a line" : "what to do";
+    area.oninput = () => edit((c) => {
+      const blk = c.blocks[i];
+      if (blk.type === "list") blk.items = area.value.split("\n").slice(0, LIMITS.listItems);
+      else blk.text = area.value;
+    }, true);
+    area.onchange = () => settle();
+    box.append(head, area);
+    return box;
+  });
+  const full = c.blocks.length >= LIMITS.blocks;
+  const adds = el("div", "erow");
+  adds.append(
+    smallButton("+ text", "add a block of text", () => edit((c) => c.blocks.push({ type: "text", text: "" })), full),
+    smallButton("+ list", "add a list", () => edit((c) => c.blocks.push({ type: "list", items: [""] })), full),
+  );
+  out.push(section(`instruction card ${n + 1}`, el("div", "sub", "heading"), heading, blocks, adds));
+
+  // Its tips: words on the card that open a note.
+  const all = c.blocks.map(blockText).join("\n");
+  const tips = c.tips.map((t, i) => {
+    const box = el("div", "etip"), head = el("div", "eblockhead");
+    head.append(el("span", "ephrase", `“${t.phrase}”`), smallButton("×", "delete this tip", () => edit((c) => c.tips.splice(i, 1))));
+    box.append(head);
+    if (!all.includes(t.phrase)) box.append(el("div", "hint", "These words aren't on the card any more, so the tip doesn't show."));
+    const area = el("textarea");
+    area.dataset.tip = i;
+    area.value = t.text;
+    area.rows = rowsFor(area.value);
+    area.maxLength = LIMITS.text;
+    area.placeholder = "what the tip says";
+    area.oninput = () => edit((c) => { c.tips[i].text = area.value; }, true);
+    area.onchange = () => settle();
+    box.append(area);
+    return box;
+  });
+  const add = smallButton("add tip", "add a tip to the words selected in the text", addTip, c.tips.length >= LIMITS.tips);
+  add.addEventListener("pointerdown", (e) => e.preventDefault()); // the text keeps its selection
+  out.push(section("tips", c.tips.length ? null : el("div", "hint", "Select words in the text above, then add a tip: on the board, they're underlined and open it."), tips, add));
+
+  // The card: a new one, its place, removing it.
+  const count = st.hooks.targets().filter((t) => t.startsWith("ins:")).length;
+  const row = el("div", "erow");
+  const del = smallButton("delete card", "delete this instruction card", () => {
+    if (!del.classList.contains("sure")) { del.classList.add("sure"); del.textContent = "delete it?"; return; }
+    deckChange(() => st.hooks.removeInstruction(n));
+  });
+  row.append(
+    smallButton("‹ earlier", "move this card earlier", () => deckChange(() => st.hooks.moveInstruction(n, -1)), n === 0),
+    smallButton("later ›", "move this card later", () => deckChange(() => st.hooks.moveInstruction(n, 1)), n === count - 1),
+    del,
+  );
+  out.push(section("card", row, smallButton("+ new card after this one", "a new instruction card after this one", () => deckChange(() => st.hooks.addInstruction(n)), count >= LIMITS.instructions)));
+  return out;
+}
+/** A tip on the words selected in one of the card's blocks. */
+function addTip() {
+  const a = document.activeElement;
+  const words = a?.dataset?.block != null ? a.value.slice(a.selectionStart, a.selectionEnd).trim() : "";
+  if (!words) return status("Select words in the card's text first, then add a tip.");
+  if (words.includes("\n")) return status("A tip goes on words in one line.");
+  if (words.length > LIMITS.name) return status(`A tip goes on a few words: up to ${LIMITS.name} letters.`);
+  const had = st.cur.tips.findIndex((t) => t.phrase === words);
+  if (had < 0) edit((c) => c.tips.push({ phrase: words, text: "" }));
+  const i = had < 0 ? st.cur.tips.length - 1 : had;
+  $("e-panel").querySelector(`textarea[data-tip="${i}"]`)?.focus();
+}
+/** A change to the deck's instruction cards (a new one, moved, removed): where to go after it. */
+function deckChange(fn) {
+  settle();
+  const to = fn();
+  for (const t of [...st.history.keys()]) if (t.startsWith("ins:")) st.history.delete(t); // their places changed
+  if (to) go(to);
+  renderStrip();
+}
+
 // ---- tooltips: the editor's own, quicker than the browser's ------------------------------------
 
 let tipTimer = 0;
@@ -958,6 +1084,8 @@ function tipOut(e) {
 // ---- wiring -------------------------------------------------------------------------------------
 
 export function wireEditor() {
+  // Leaving the page mid-typing: the change is kept, and saved now.
+  addEventListener("pagehide", () => { if (st.target) { settle(); st.hooks.flush?.(); } });
   const ov = $("e-over");
   ov.addEventListener("pointerdown", down);
   ov.addEventListener("pointermove", move);

@@ -130,7 +130,9 @@ export function parseDeck(json, env, options = {}) {
     if (blocks.length > LIMITS.blocks) return fail(`${P}.blocks`, `more than ${LIMITS.blocks} blocks`);
     const tips = c.tips === undefined ? [] : Array.isArray(c.tips) ? c.tips : fail(`${P}.tips`, "not a list") ?? [];
     if (tips.length > LIMITS.tips) return fail(`${P}.tips`, `more than ${LIMITS.tips} tips`);
+    const heading = str(`${P}.heading`, c.heading, LIMITS.name);
     deck.instructions.push({
+      ...(heading && { heading }),
       blocks: blocks.map((b, j) => {
         const B = `${P}.blocks[${j}]`;
         if (b?.type === "text") return { type: "text", text: str(`${B}.text`, b.text, LIMITS.text, true) };

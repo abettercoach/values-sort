@@ -23,6 +23,7 @@ const ed = {
   gen: 0, // bumped when what's printed changes, so stale print jobs stop
   tiles: new Map(), // value id → its tile
   faces: new WeakMap(), // card artwork → { sig, canvas }
+  insFaces: new Map(), // an instruction card's key (insKey) → its still
   ui: null, // { notice, ask, home }
 };
 
@@ -112,10 +113,21 @@ function renderBand() {
   const ins = el("div", "ins");
   ed.deck.instructions.forEach((c, i) => {
     const t = el("div", "ins-card", String(i + 1));
+    t.dataset.face = "ins:" + i;
     const first = c.blocks[0];
-    t.title = first ? (first.type === "text" ? first.text : first.items.join(" · ")) : "";
+    t.title = (first ? (first.type === "text" ? first.text : first.items.join(" · ")) + "\n" : "") + "double-click to edit";
+    t.addEventListener("dblclick", () => editCard("ins:" + i));
+    const face = ed.insFaces.get(insKey(c, i));
+    if (face) { t.append(face); t.classList.add("printed"); }
     ins.append(t);
   });
+  if (ed.deck.instructions.length < LIMITS.instructions) {
+    const add = el("button", "ins-card add", "+");
+    add.title = "a new instruction card";
+    add.setAttribute("aria-label", "New instruction card");
+    add.onclick = () => { const t = addInstruction(ed.deck.instructions.length - 1); if (t) editCard(t); };
+    ins.append(add);
+  }
   band.append(ins);
 }
 
@@ -150,6 +162,43 @@ function cardOf(v) {
   return plainCards.get(v.word);
 }
 const pressSig = () => JSON.stringify(ed.deck.press);
+/** An instruction card's still is kept by what it says, where it is, and the press. */
+const insKey = (c, i) => `${i}|${JSON.stringify(c)}|${pressSig()}`;
+/** The fonts an instruction card is measured in (its lines wrap by them), loaded first. */
+const insFonts = () => Promise.all(['400 22px "Space Grotesk"', 'italic 900 40px "Fraunces"'].map((f) => document.fonts.load(f).catch(() => {})));
+
+// ---- instruction cards: a new one, moving one, removing one ------------------------------------
+
+const insIndex = (t) => (typeof t === "string" && t.startsWith("ins:") ? +t.slice(4) : -1);
+/** An instruction card as the deck keeps it: only finished words. Blocks, list lines and tips still
+ *  empty (just added, being written) stay in the editor, not in the deck. */
+function finished(c) {
+  const blocks = c.blocks
+    .map((b) => (b.type === "list" ? { ...b, items: b.items.filter((t) => t.trim()) } : b))
+    .filter((b) => (b.type === "list" ? b.items.length : b.text.trim()));
+  const heading = c.heading?.trim();
+  return { ...(heading && { heading }), blocks, tips: c.tips.filter((t) => t.phrase.trim() && t.text.trim()) };
+}
+/** A new instruction card (nothing on it yet) after card `after`. Returns its target. */
+function addInstruction(after) {
+  if (ed.deck.instructions.length >= LIMITS.instructions) return null;
+  const at = Math.min(ed.deck.instructions.length, after + 1);
+  ed.deck.instructions.splice(at, 0, { blocks: [], tips: [] });
+  changed(); renderBand(); printAll();
+  return "ins:" + at;
+}
+function moveInstruction(i, d) {
+  const list = ed.deck.instructions, j = i + d;
+  if (j < 0 || j >= list.length) return "ins:" + i;
+  [list[i], list[j]] = [list[j], list[i]];
+  changed(); renderBand(); printAll();
+  return "ins:" + j;
+}
+function removeInstruction(i) {
+  ed.deck.instructions.splice(i, 1);
+  changed(); renderBand(); printAll();
+  return ed.deck.instructions.length ? "ins:" + Math.min(i, ed.deck.instructions.length - 1) : "cover";
+}
 
 /** Prints whatever isn't printed in this press yet: the cover, then the values in order. */
 function printAll() {
@@ -165,6 +214,14 @@ function printAll() {
       requestAnimationFrame(() => host.classList.add("printed"));
     };
     put(document.querySelector("[data-face=cover]"), await printCard(coverArt, TILE));
+    await insFonts();
+    for (const [i, c] of deck.instructions.entries()) {
+      if (g !== ed.gen) return;
+      const k = insKey(c, i);
+      if (ed.insFaces.size > 120) ed.insFaces.clear(); // stills of earlier wordings
+      if (!ed.insFaces.has(k)) ed.insFaces.set(k, await printCard(instructionCards.art(c, i + 1).art, TILE));
+      if (g === ed.gen) put(document.querySelector(`[data-face="ins:${i}"]`), ed.insFaces.get(k));
+    }
     for (const v of deck.values) {
       if (g !== ed.gen) return;
       const art = cardOf(v), had = ed.faces.get(art);
@@ -361,31 +418,37 @@ const coverOf = () => ed.deck.cover ?? plainCover(ed.deck.name, ed.deck.line);
 const valueOf = (id) => ed.deck.values.find((x) => x.id === id);
 const editorHooks = {
   get deck() { return ed.deck; },
-  targets: () => ["cover", ...ed.deck.values.map((v) => v.id)],
-  labelOf: (t) => (t === "cover" ? "the cover" : valueOf(t)?.word ?? ""),
-  cardOf: (t) => (t === "cover" ? coverOf() : cardOf(valueOf(t))),
+  targets: () => ["cover", ...ed.deck.instructions.map((_, i) => "ins:" + i), ...ed.deck.values.map((v) => v.id)],
+  labelOf: (t) => (t === "cover" ? "the cover" : insIndex(t) >= 0 ? `instruction card ${insIndex(t) + 1}` : valueOf(t)?.word ?? ""),
+  /** A card's artwork; an instruction card's words ({ blocks, tips }). */
+  cardOf: (t) => (t === "cover" ? coverOf() : insIndex(t) >= 0 ? ed.deck.instructions[insIndex(t)] : cardOf(valueOf(t))),
+  addInstruction, moveInstruction, removeInstruction,
+  flush: () => save(),
   /** The card's latest still: printed for its card as it is, or the one on its tile meanwhile. */
   faceOf: (t) => {
     if (t === "cover") return document.querySelector("[data-face=cover] canvas");
+    if (insIndex(t) >= 0) return document.querySelector(`[data-face="${t}"] canvas`);
     const v = valueOf(t), f = v && ed.faces.get(cardOf(v));
     return f?.sig === pressSig() ? f.canvas : ed.tiles.get(t)?.querySelector("canvas") ?? null;
   },
   save: (t, card) => {
     if (t === "cover") ed.deck.cover = card;
+    else if (insIndex(t) >= 0) { if (!ed.deck.instructions[insIndex(t)]) return; ed.deck.instructions[insIndex(t)] = finished(card); renderBand(); }
     else { const v = valueOf(t); if (!v) return; v.card = card; }
     changed(); reprintSoon();
   },
   addValue: () => addValue(),
   close: (t) => {
     renderGrid(); printAll();
-    if (t && t !== "cover") { select(t); ed.tiles.get(t)?.scrollIntoView({ block: "nearest" }); }
+    renderBand();
+    if (t && t !== "cover" && insIndex(t) < 0) { select(t); ed.tiles.get(t)?.scrollIntoView({ block: "nearest" }); }
   },
 };
 wireEditor();
 
 /** Opens the card editor on a value's card (or "cover"). */
 function editCard(id) {
-  if (id !== "cover" && !valueOf(id)) return;
+  if (id !== "cover" && !valueOf(id) && !ed.deck.instructions[insIndex(id)]) return;
   closePanels();
   openEditor(editorHooks, id);
 }

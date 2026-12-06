@@ -92,6 +92,15 @@ test("instruction cards: text and list blocks, tips with a phrase and text", () 
   assert.deepEqual(paths(parseDeck(d, env)), ["instructions[0].blocks[2].type", "instructions[1].tips[0].phrase"]);
 });
 
+test("instruction cards: an optional heading, kept as given", () => {
+  const d = def();
+  d.instructions[0].heading = "How to sort";
+  assert.equal(parseDeck(d, env).deck.instructions[0].heading, "How to sort");
+  assert.equal("heading" in parseDeck(def(), env).deck.instructions[0], false, "none: no heading field");
+  d.instructions[1].heading = "x".repeat(500);
+  assert.deepEqual(paths(parseDeck(d, env)), ["instructions[1].heading"]);
+});
+
 test("limits: too many values, too long a word, too big a file", () => {
   const d = def();
   d.values = Array.from({ length: LIMITS.values + 1 }, (_, i) => ({ id: "v" + i, word: "w" }));

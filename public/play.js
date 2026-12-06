@@ -919,58 +919,9 @@ function insStock(a) {
     { type: "rect", ...edge, stroke: 2.5, swatch: "paper", knockout: true },
   ] }] };
 }
-/** One instruction card as artwork: its number, then its blocks of text and lists, on a card. */
-const MEASURE = document.createElement("canvas").getContext("2d");
-/** Lines as riso.artwork wraps them (words, then spaces; a word wider than the line stays whole), each
- *  with where it starts in the text, so a phrase can be found on them. */
-function wrapLines(text, size, maxW, family, weight = 400) {
-  MEASURE.font = `${weight} ${size}px "${family}", "${UI_FONT}", sans-serif`;
-  const width = (t) => MEASURE.measureText(t).width, out = [];
-  let base = 0;
-  for (const para of text.split("\n")) {
-    let line = "", lineStart = base, pos = base;
-    for (const word of para.split(/(\s+)/)) {
-      if (!word) continue;
-      const next = line + word;
-      if (width(next) <= maxW || !line.trim()) { if (!line) lineStart = pos; line = next; pos += word.length; continue; }
-      out.push({ s: line.trimEnd(), start: lineStart });
-      const t = word.trimStart();
-      lineStart = pos + (word.length - t.length); line = t; pos += word.length;
-    }
-    out.push({ s: line, start: lineStart });
-    base += para.length + 1;
-  }
-  return { lines: out, width };
-}
-/** One instruction card as artwork (its number, then its blocks of text and lists), and its tips: each
- *  phrase underlined, with the boxes (card units) a pointer finds it by. */
-function instructionArt(c, n) {
-  const INSET = 28, SIZE = 22, PITCH = SIZE * 1.3, FONT = "Space Grotesk";
-  const items = [{ type: "text", x: 0, y: 6, w: CARD, h: 64, text: String(n), font: "Fraunces", weight: 900, italic: true, size: 40, inks: { 0: 1 }, inset: INSET }];
-  const tips = c.tips.map((t) => ({ text: t.text, phrase: t.phrase, boxes: [] }));
-  let y = 70;
-  for (const b of c.blocks) {
-    const text = b.type === "list" ? b.items.map((t) => "• " + t).join("\n") : b.text;
-    const { lines, width } = wrapLines(text, SIZE, CARD - 2 * INSET, FONT);
-    const h = lines.length * PITCH + 2 * INSET;
-    items.push({ type: "text", x: 0, y, w: CARD, h, text, font: FONT, weight: 400, size: SIZE, leading: 1.3, inks: { 1: 1 }, inset: INSET });
-    for (const tip of tips) {
-      const at = text.indexOf(tip.phrase);
-      if (at < 0) continue;
-      const end = at + tip.phrase.length;
-      lines.forEach((l, li) => {
-        const a = Math.max(at, l.start), e = Math.min(end, l.start + l.s.length);
-        if (e <= a) return;
-        const x0 = INSET + width(l.s.slice(0, a - l.start)), w = width(l.s.slice(a - l.start, e - l.start)), top = y + INSET + li * PITCH;
-        items.push({ type: "line", points: [x0, top + SIZE * 1.12, x0 + w, top + SIZE * 1.12], weight: 2, inks: { 1: 0.4 } });
-        tip.boxes.push({ x: x0 - 4, y: top - 2, w: w + 8, h: PITCH + 4 });
-      });
-    }
-    y += h - 16;
-  }
-  return { art: { schema: "riso-artwork", version: 1, units: "px", swatches: { ink: { inks: { 0: 1 } } },
-    items: [{ type: "frame", w: CARD, h: CARD, corner: 8, border: { width: 2.5, swatch: "ink" }, items }] }, tips: tips.filter((t) => t.boxes.length) };
-}
+// Instruction cards and the lines they wrap to: instruction-art.js (shared with the deck maker).
+const wrapLines = (...a) => instructionCards.wrapLines(...a);
+const instructionArt = (c, n) => instructionCards.art(c, n);
 /** The instruction pile on the board: its cards' size (board units, set when the pile is dealt so they
  *  start a little bigger than the deck in the corner) and its home, the middle of the first view. */
 function insGeom() { const z = G2.lcam.z; return { s: G2.insW * z, size: G2.insW, cx: G2.insHome[0], cy: G2.insHome[1] }; }
