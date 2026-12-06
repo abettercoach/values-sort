@@ -21,16 +21,16 @@ test("a value tile's buttons: hide and show, duplicate, remove (after asking), e
   await press(page, 3, "hide");
   await saved(page);
   assert.equal((await savedDeck(page)).values[3].hidden, true);
+  const lifted = await page.$eval(".vcard >> nth=3", (t) => getComputedStyle(t).transform);
+  assert.notEqual(lifted, "none", "the card stays lifted: it doesn't snap back under the pointer");
   await press(page, 3, "show");
   await saved(page);
   assert.equal((await savedDeck(page)).values[3].hidden, false);
 
   await press(page, 3, "duplicate");
-  await page.keyboard.type("kindness"); // the copy's word is ready to type
-  await page.keyboard.press("Tab");
   await saved(page);
   let vs = (await savedDeck(page)).values;
-  assert.deepEqual([vs.length, vs[4].word], [v0.length + 1, "kindness"]);
+  assert.deepEqual([vs.length, vs[4].word, vs[4].card], [v0.length + 1, v0[3].word, v0[3].card]);
 
   await press(page, 4, "remove");
   await page.click(".popup:not([hidden]) button:text-is('keep it')");
@@ -46,5 +46,41 @@ test("a value tile's buttons: hide and show, duplicate, remove (after asking), e
   await press(page, 2, "edit");
   await page.waitForSelector("#editor:not([hidden])");
   assert.equal(await page.textContent("#e-name"), v0[2].word);
+  assert.deepEqual(page.errors, []);
+});
+
+test("no bottom bar: a click on a card opens nothing; + new value opens its card with the word ready", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  await page.click(".vcard >> nth=0");
+  assert.equal(await page.$("#strip"), null);
+  assert.equal(await page.isVisible("#editor"), false);
+  const n0 = (await savedDeck(page)).values.length;
+  await page.click("#grid .vnew");
+  await page.waitForSelector("#editor:not([hidden])");
+  await page.keyboard.type("courage"); // the word field has the focus, its text selected
+  await page.keyboard.press("Tab");
+  await page.fill("#e-panel textarea.emeaning", "doing what's right while afraid");
+  await page.press("#e-panel textarea.emeaning", "Tab");
+  await saved(page);
+  const v = (await savedDeck(page)).values.at(-1);
+  assert.equal((await savedDeck(page)).values.length, n0 + 1);
+  assert.deepEqual([v.word, v.meaning], ["courage", "doing what's right while afraid"]);
+  assert.equal(v.card.items[0].items[0].text, "courage", "a plain card follows its word");
+  assert.equal(await page.textContent("#e-name"), "courage");
+  assert.deepEqual(page.errors, []);
+});
+
+test("the word, in the card's style: on a designed card, the word on the card follows it", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  await page.dblclick(".vcard >> nth=10"); // belonging
+  await page.waitForSelector("#editor:not([hidden])");
+  await page.fill("#e-panel input.eword", "togetherness");
+  await page.press("#e-panel input.eword", "Tab");
+  await saved(page);
+  const v = (await savedDeck(page)).values[10];
+  assert.equal(v.word, "togetherness");
+  assert.ok(v.card.items[0].items.some((o) => o.text === "togetherness"), "the word on the card changed too");
   assert.deepEqual(page.errors, []);
 });

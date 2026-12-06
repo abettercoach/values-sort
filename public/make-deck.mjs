@@ -8,8 +8,7 @@
 // a selection never reprints; a change to the press reprints them all.
 
 import { parseDeck, LIMITS } from "./deck.mjs?v=0.1";
-import { renameOnCard, wordRuns } from "./make-word.mjs";
-import { env, findMine, updateMine, addMine, removeMine, plainCard, plainCover, isPlainCard, isPlainCover } from "./make-store.mjs";
+import { env, findMine, updateMine, addMine, removeMine, plainCard, plainCover, isPlainCover } from "./make-store.mjs";
 import { setPress, printCard, enqueue, TILE } from "./make-print.mjs";
 import { openEditor, wireEditor, refreshStrip } from "./make-editor.mjs";
 import { reorderable, justDragged } from "./make-reorder.mjs";
@@ -33,7 +32,6 @@ const ed = {
 /** Opens a deck: { mine: lid } or { public: id }. False if it can't be found or read. */
 export async function openDeck(route, ui) {
   ed.ui = ui;
-  ed.sel = null;
   if (route.mine) {
     const m = findMine(route.mine);
     if (!m) return false;
@@ -147,7 +145,7 @@ function renderGrid() {
   const grid = $("grid");
   ed.tiles.clear();
   const tiles = ed.deck.values.map((v) => {
-    const t = el("div", "vcard" + (v.hidden ? " hidden" : "") + (v.id === ed.sel ? " sel" : ""));
+    const t = el("div", "vcard" + (v.hidden ? " hidden" : ""));
     t.dataset.id = v.id; t.tabIndex = 0;
     t.setAttribute("role", "button"); t.setAttribute("aria-label", v.word + (v.hidden ? " (hidden)" : ""));
     const face = ed.faces.get(cardOf(v));
@@ -302,12 +300,12 @@ function wireTile(t, id) {
     const up = (ev) => {
       t.removeEventListener("pointermove", move); t.removeEventListener("pointerup", up); t.removeEventListener("pointercancel", up);
       if (drag) drag.drop(ev.type === "pointerup");
-      else if (ev.type === "pointerup") select(id);
+
     };
     t.addEventListener("pointermove", move); t.addEventListener("pointerup", up); t.addEventListener("pointercancel", up);
   });
   t.addEventListener("dblclick", () => editCard(id));
-  t.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(id); } });
+  t.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); editCard(id); } });
 }
 
 /** Drag to reorder: the card follows the pointer, its place stays as an outline, and a bar shows
@@ -362,77 +360,25 @@ function startDrag(t, id, ev) {
   };
 }
 
-function select(id) {
-  ed.sel = id;
-  for (const [vid, t] of ed.tiles) t.classList.toggle("sel", vid === id);
-  const v = ed.deck.values.find((x) => x.id === id);
-  if (!v) return closeStrip();
-  $("strip").hidden = false;
-  $("values").classList.add("with-strip");
-  $("s-word").value = v.word;
-  $("s-meaning").value = v.meaning;
-  $("s-hidden").checked = v.hidden;
-  $("s-design").textContent = isPlainCard(v.card) || !v.card ? "plain card · edit card" : "edit card";
-  wordNote(v);
-}
-function closeStrip() {
-  ed.sel = null;
-  for (const t of ed.tiles.values()) t.classList.remove("sel");
-  $("strip").hidden = true;
-  $("values").classList.remove("with-strip");
-}
-const selected = () => ed.deck?.values.find((v) => v.id === ed.sel);
-
-// Renaming starts each time from the word and card the field had when it was focused, so typing
-// through a short word on the way to a long one doesn't lose a split word's cut.
-let renaming = null; // { id, word, card } while the word field has focus
-const wordNote = (v) => {
-  const designed = v.card && !isPlainCard(v.card);
-  const note = $("s-note");
-  note.hidden = !designed;
-  if (designed) note.textContent = wordRuns(renaming?.id === v.id ? renaming.card : v.card, renaming?.id === v.id ? renaming.word : v.word).length
-    ? "Changing the word changes it on the card too. Edit the card if it doesn't look right."
-    : "This card's design doesn't show the word, so it won't change. Edit the card to change it.";
-};
-$("s-word").addEventListener("focus", () => { const v = selected(); if (v) renaming = { id: v.id, word: v.word, card: v.card }; });
-$("s-word").addEventListener("input", () => {
-  const v = selected(), w = $("s-word").value.trim().slice(0, LIMITS.name);
-  if (!v || !w) return; // a value needs a word: an empty field keeps the last one
-  v.word = w;
-  if (isPlainCard(v.card)) { v.card = plainCard(w); reprintSoon(); }
-  else if (!v.card) reprintSoon();
-  else if (renaming?.id === v.id) {
-    const r = renameOnCard(renaming.card, renaming.word, w);
-    if (r.follows) { v.card = r.card; reprintSoon(); }
-  }
-  ed.tiles.get(v.id)?.setAttribute("aria-label", w);
-  changed();
-});
-$("s-word").addEventListener("blur", () => { const v = selected(); renaming = null; if (v) $("s-word").value = v.word; });
-$("s-meaning").addEventListener("input", () => { const v = selected(); if (v) { v.meaning = $("s-meaning").value.slice(0, LIMITS.text); changed(); } });
-$("s-hidden").addEventListener("change", () => {
-  const v = selected();
-  if (!v) return;
-  v.hidden = $("s-hidden").checked;
-  renderGrid(); changed();
-});
 /** Removes a value (and its card) from the deck, after asking. */
 async function removeValue(v) {
   if (!v || !(await ed.ui.ask(`Remove “${v.word}” from this deck?`, "Its card goes with it.", ["keep it", "remove"]))) return;
   ed.deck.values = ed.deck.values.filter((x) => x !== v);
-  if (ed.sel === v.id) closeStrip();
   renderGrid(); changed();
 }
 /** Hides a value in play, or shows it again. */
 function toggleHidden(v) {
   v.hidden = !v.hidden;
-  if (ed.sel === v.id) $("s-hidden").checked = v.hidden;
-  renderGrid(); changed();
+  renderGrid(); changed(); hold(v.id);
 }
-$("s-remove").onclick = () => removeValue(selected());
-$("s-close").onclick = closeStrip;
-$("s-design").onclick = () => ed.sel && editCard(ed.sel);
-$("s-duplicate").onclick = () => duplicateValue();
+/** Keeps a tile lifted (as on hover) until the pointer leaves it: its grid was just redrawn under
+ *  the pointer, by one of its own buttons. */
+function hold(id) {
+  const t = ed.tiles.get(id);
+  if (!t) return;
+  t.classList.add("held");
+  t.addEventListener("pointerleave", () => t.classList.remove("held"), { once: true });
+}
 
 let reprintTimer = 0;
 const reprintSoon = () => { clearTimeout(reprintTimer); reprintTimer = setTimeout(printAll, 250); };
@@ -453,24 +399,19 @@ function addValue() {
   renderGrid(); changed(); printAll();
   return id;
 }
-/** A new value just after the selected one, with a copy of its card: the word field is ready for
- *  the new word, which takes the old one's place on the card. */
-function duplicateValue(v = selected()) {
+/** A new value just after `v`, with a copy of its card. Its word, changed in the card editor, takes
+ *  the old one's place on the card. */
+function duplicateValue(v) {
   if (!v) return;
   if (ed.deck.values.length >= LIMITS.values) return ed.ui.notice("This deck is full.", `A deck holds up to ${LIMITS.values} values.`);
   const copy = { ...structuredClone(v), id: newId(), hidden: false };
   ed.deck.values.splice(ed.deck.values.indexOf(v) + 1, 0, copy);
-  renderGrid(); changed(); printAll();
-  select(copy.id);
-  ed.tiles.get(copy.id)?.scrollIntoView({ block: "nearest" });
-  $("s-word").focus(); $("s-word").select();
+  renderGrid(); changed(); printAll(); hold(v.id);
 }
+/** A new value: its card opens in the editor, its word ready to type. */
 function newValue() {
   const id = addValue();
-  if (!id) return;
-  select(id);
-  ed.tiles.get(id)?.scrollIntoView({ block: "nearest" });
-  $("s-word").select(); $("s-word").focus();
+  if (id) editCard(id, { word: true });
 }
 
 // ---- the card editor (make-editor.mjs) ---------------------------------------------------------
@@ -501,19 +442,23 @@ const editorHooks = {
     changed(); reprintSoon();
   },
   addValue: () => addValue(),
+  /** A value's word and meaning (the editor's style tab, with nothing picked on the card). */
+  valueOf: (t) => { const v = valueOf(t); return v && { word: v.word, meaning: v.meaning }; },
+  setWord: (t, w) => { const v = valueOf(t); if (!v) return; v.word = w; ed.tiles.get(t)?.setAttribute("aria-label", w); changed(); },
+  setMeaning: (t, m) => { const v = valueOf(t); if (!v) return; v.meaning = m.slice(0, LIMITS.text); changed(); },
   close: (t) => {
     renderGrid(); printAll();
     renderBand();
-    if (t && t !== "cover" && insIndex(t) < 0) { select(t); ed.tiles.get(t)?.scrollIntoView({ block: "nearest" }); }
+    if (t && t !== "cover" && insIndex(t) < 0) ed.tiles.get(t)?.scrollIntoView({ block: "nearest" });
   },
 };
 wireEditor();
 
-/** Opens the card editor on a value's card (or "cover"). */
-function editCard(id) {
+/** Opens the card editor on a value's card (or "cover", or "ins:<n>"); `opts.word`: its word ready to type. */
+function editCard(id, opts) {
   if (id !== "cover" && !valueOf(id) && !ed.deck.instructions[insIndex(id)]) return;
   closePanels();
-  openEditor(editorHooks, id);
+  openEditor(editorHooks, id, opts);
 }
 
 // ---- top bar: …, press, public, play -----------------------------------------------------------
@@ -523,7 +468,6 @@ function closePanels() {
   $("panel").hidden = true;
   $("deck-press").classList.remove("on");
   $("values").classList.remove("with-panel");
-  closeStrip();
 }
 
 $("deck-back").onclick = (e) => { e.preventDefault(); save(); ed.ui.home(); };
@@ -532,7 +476,6 @@ document.addEventListener("pointerdown", (e) => { if (!$("deck-menu").hidden && 
 addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.defaultPrevented || $("deck").hidden || !$("editor").hidden || document.querySelector(".popup:not([hidden])")) return;
   if (!$("deck-menu").hidden) $("deck-menu").hidden = true;
-  else if (!$("strip").hidden) closeStrip();
   else if (!$("panel").hidden) togglePress();
 });
 
@@ -592,7 +535,6 @@ $("copy-make").onclick = () => {
 
 const togglePress = () => {
   const open = $("panel").hidden;
-  closeStrip();
   $("panel").hidden = !open;
   $("deck-press").classList.toggle("on", open);
   $("values").classList.toggle("with-panel", open);

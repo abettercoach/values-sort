@@ -329,10 +329,15 @@ test("duplicate a value: a copy of its card, with the new word in the old one's 
   const page = await newPage(app.browser);
   await openDefaultDeck(page, app.url);
   const BELONGING = 10;
-  await page.click(`.vcard >> nth=${BELONGING}`);
-  await page.click("#s-duplicate");
-  await page.keyboard.type("kindness");
-  await page.keyboard.press("Tab");
+  await page.hover(`.vcard >> nth=${BELONGING}`);
+  await page.click(`.vcard >> nth=${BELONGING} >> .tbtn.duplicate`);
+  assert.ok(await page.$eval(`.vcard >> nth=${BELONGING}`, (t) => t.classList.contains("held")), "the card stays lifted under the pointer");
+  // The copy's word: in the card editor, with nothing on the card picked.
+  await page.hover(`.vcard >> nth=${BELONGING + 1}`);
+  await page.click(`.vcard >> nth=${BELONGING + 1} >> .tbtn.edit`);
+  await page.waitForSelector("#editor:not([hidden])");
+  await page.fill("#e-panel input.eword", "kindness");
+  await page.press("#e-panel input.eword", "Tab");
   await saved(page);
   const { values } = await savedDeck(page);
   const [a, b] = [values[BELONGING], values[BELONGING + 1]];

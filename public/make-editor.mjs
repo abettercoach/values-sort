@@ -10,6 +10,8 @@ import * as C from "./make-card-controls.mjs";
 import { newPress, applyPress, fontsOf, CARD } from "./make-print.mjs";
 import { LIMITS } from "./deck.mjs?v=0.1";
 import { reorderable, justDragged } from "./make-reorder.mjs";
+import { renameOnCard, wordRuns } from "./make-word.mjs";
+import { plainCard } from "./make-store.mjs";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -50,12 +52,13 @@ const st = {
 // ---- opening, closing, moving between cards ---------------------------------------------------
 
 /** Opens the editor on one of the deck's cards. */
-export async function openEditor(hooks, target) {
+export async function openEditor(hooks, target, opts = {}) {
   st.hooks = hooks;
   document.body.classList.add("in-editor");
   $("editor").hidden = false;
   await ensurePress();
   go(target);
+  if (opts.word) { const w = $("e-panel").querySelector("input.eword"); w?.focus(); w?.select(); }
 }
 export const editorOpen = () => !$("editor").hidden;
 
@@ -654,7 +657,7 @@ function setTab(t) {
 }
 function renderPanel() {
   const box = $("e-panel");
-  if (box.contains(document.activeElement) && document.activeElement.matches("textarea, input[type=number], input.eheading") && st.pending != null) return; // mid-typing: leave the fields be
+  if (box.contains(document.activeElement) && document.activeElement.matches("textarea, input[type=number], input.eheading, input.eword") && st.pending != null) return; // mid-typing: leave the fields be
   box.replaceChildren(...(isIns() ? insPanel() : st.tab === "layers" ? layersTab() : styleTab()));
   renderTop();
 }
@@ -727,6 +730,8 @@ const TITLES = { text: "text", shape: "shape", line: "line", ink: "ink", pattern
 function styleTab() {
   const paths = st.sel.length ? st.sel : [[0]], objs = paths.map((p) => E.at(st.cur, p)).filter(Boolean);
   const cx = ctxNow(), shown = C.controlsFor(objs, cx), out = [];
+  const value = !st.sel.length && st.hooks.valueOf?.(st.target);
+  if (value) out.push(valueSection(value));
   if (!st.sel.length) out.push(el("p", "hint", "Pick something on the card, or draw with the tools on the left. Double-click a group to go inside it."));
   else if (objs.every((o) => o.type === "group")) out.push(el("p", "hint", "A group: double-click it, or ⌘-click what's in it, to change what's in it."));
   for (const name of C.SECTIONS) {
@@ -735,6 +740,43 @@ function styleTab() {
   }
   if (st.sel.length) out.push(arrangeSection(objs));
   return out;
+}
+
+// ---- a value's word and meaning (the card's style, with nothing picked) ---------------------------
+
+// Renaming starts each time from the word and card as they were when the field was focused, so typing
+// through a short word on the way to a long one doesn't lose a split word's cut.
+let renaming = null; // { word, card } while the word field has focus
+function valueSection(value) {
+  const word = el("input", "eword"), meaning = el("textarea", "emeaning"), note = el("div", "hint");
+  word.type = "text"; word.value = value.word; word.maxLength = LIMITS.name; word.setAttribute("aria-label", "Word");
+  meaning.value = value.meaning; meaning.rows = rowsFor(value.meaning); meaning.maxLength = LIMITS.text;
+  meaning.placeholder = "add what it means, in a line"; meaning.setAttribute("aria-label", "Meaning");
+  const plain = () => st.cur?.name === "Plain card";
+  const showNote = () => {
+    const from = renaming ?? { word: st.hooks.valueOf(st.target).word, card: st.cur };
+    note.hidden = plain();
+    note.textContent = wordRuns(from.card, from.word).length
+      ? "Changing the word changes it on the card too."
+      : "This card's design doesn't show the word, so the card won't change with it.";
+  };
+  word.onfocus = () => { renaming = { word: st.hooks.valueOf(st.target).word, card: structuredClone(st.cur) }; };
+  word.oninput = () => {
+    const w = word.value.trim().slice(0, LIMITS.name);
+    if (!w || !renaming) return; // a value needs a word: an empty field keeps the last one
+    st.hooks.setWord(st.target, w);
+    if (plain()) { st.cur = plainCard(w); show(); keep(); } // a plain card is its word: no undo step
+    else {
+      const r = renameOnCard(renaming.card, renaming.word, w);
+      if (r.follows) edit(() => { st.cur = structuredClone(r.card); }, true);
+    }
+    renderTop();
+  };
+  word.onchange = () => settle();
+  word.onblur = () => { renaming = null; word.value = st.hooks.valueOf(st.target)?.word ?? word.value; showNote(); };
+  meaning.oninput = () => st.hooks.setMeaning(st.target, meaning.value);
+  showNote();
+  return section("value", el("div", "sub", "word"), word, note, el("div", "sub", "meaning"), meaning);
 }
 
 const chips = (options, onpick) => {

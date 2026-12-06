@@ -99,7 +99,6 @@
   .ins-card .del:hover { background: #c8452f; color: var(--paper); }
 
   #values { grid-column: 2; grid-row: 3; overflow-y: auto; padding: 22px 32px 60px; transition: padding 0.2s; }
-  #values.with-strip { padding-bottom: 180px; }
   #values.with-panel { padding-right: 512px; }
   #values .caps { color: var(--ink); margin-bottom: 26px; }
   #grid { position: relative; display: grid; grid-template-columns: repeat(auto-fill, var(--tile)); gap: 40px; padding-top: 10px; }
@@ -117,6 +116,8 @@
   .vcard.ghost { outline: 1.5px solid #0004; transform: none; }
   .vcard.ghost canvas, .vcard.ghost .hid { visibility: hidden; }
   /* A value tile's buttons, on its top edge on hover; the instruction cards' × in the same style. */
+  .vcard.held { transform: translateY(-10px) rotate(-3deg); outline: 3px solid var(--ink); transition: none; }
+  .vcard.held .tbtns { opacity: 1; pointer-events: auto; }
   .vcard .tbtns { position: absolute; top: -12px; right: -10px; z-index: 2; display: flex; gap: 5px; opacity: 0; transition: opacity 0.12s; pointer-events: none; }
   .vcard:hover .tbtns, .vcard:focus-within .tbtns { opacity: 1; pointer-events: auto; }
   .vcard.ghost .tbtns, .vfloat .tbtns { display: none; }
@@ -132,22 +133,6 @@
   .vnew:hover { border-width: 3px; }
 
   /* A value selected: the strip along the bottom. */
-  #strip { position: fixed; left: 220px; right: 0; bottom: 0; height: 140px; background: var(--black); color: var(--paper); display: flex; align-items: center; gap: 36px; padding: 0 64px 0 32px; z-index: 4; }
-  #strip[hidden] { display: none; }
-  #strip label.f { display: flex; flex-direction: column; gap: 6px; }
-  #strip input[type=text] { font: 400 22px/1.2 "Fraunces", serif; color: var(--paper); background: transparent; border: 0; border-bottom: 1.5px solid var(--paper); outline: 0; padding: 4px 0; width: 280px; }
-  #strip #s-meaning { width: 420px; font-size: 18px; }
-  #strip .note { width: 280px; font: 400 12px/1.4 "IBM Plex Mono", monospace; color: #f5f0e4b0; }
-  #strip .note[hidden] { display: none; }
-  #strip input::placeholder { color: #f5f0e477; font-style: italic; }
-  #strip .side { display: flex; flex-direction: column; gap: 12px; }
-  #strip .toggle { display: flex; align-items: center; gap: 10px; font: 400 15px/1 "IBM Plex Mono", monospace; cursor: pointer; }
-  #strip .toggle input { appearance: none; width: 46px; height: 26px; border: 1.5px solid var(--paper); border-radius: 13px; position: relative; cursor: pointer; margin: 0; }
-  #strip .toggle input::after { content: ""; position: absolute; left: 3px; top: 3px; width: 17px; height: 17px; border-radius: 50%; background: var(--paper); transition: left 0.15s; }
-  #strip .toggle input:checked { background: var(--paper); }
-  #strip .toggle input:checked::after { left: 22px; background: var(--black); }
-  #strip button.t { font: 400 16px/1 "Fraunces", serif; color: var(--paper); background: transparent; border: 1.5px solid var(--paper); border-radius: 6px; padding: 10px 16px; cursor: pointer; white-space: nowrap; }
-  #strip button.t:hover { background: var(--paper); color: var(--black); }
   #s-close { position: absolute; right: 18px; top: 8px; background: none; border: 0; color: var(--paper); font-size: 30px; cursor: pointer; }
 
   /* The press: a black panel over the right side; the cards behind it reprint. */
@@ -259,6 +244,9 @@
   #editor.ins #e-rail > *, #editor.ins #e-tabs { visibility: hidden; }
   #e-panel textarea[data-block], #e-panel textarea[data-tip] { font: 400 15px/1.4 "Space Grotesk", sans-serif; }
   #e-panel .eblock, #e-panel .etip { margin-bottom: 6px; }
+  #e-panel input.eword { width: 100%; font: 400 22px/1.2 "Fraunces", serif; color: var(--paper); background: transparent; border: 1.5px solid #f5f0e466; border-radius: 5px; padding: 6px 8px; margin-bottom: 4px; }
+  #e-panel textarea.emeaning { font: italic 400 16px/1.35 "Fraunces", serif; }
+  #e-panel .hint[hidden] { display: none; }
   #e-panel input.eheading { width: 100%; font: italic 900 22px/1.2 "Fraunces", serif; color: var(--paper); background: transparent; border: 1.5px solid #f5f0e466; border-radius: 5px; padding: 6px 8px; margin-bottom: 12px; }
   #e-panel input.eheading::placeholder { color: #f5f0e466; }
   #e-panel .eblockhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
@@ -345,16 +333,6 @@
   <div id="values">
     <div class="caps" id="values-head"></div>
     <div id="grid"><div id="dropbar" hidden></div></div>
-  </div>
-  <div id="strip" hidden>
-    <label class="f"><span class="caps">word</span><input type="text" id="s-word" maxlength="80" autocomplete="off"><span class="note" id="s-note" hidden></span></label>
-    <label class="f"><span class="caps">meaning</span><input type="text" id="s-meaning" maxlength="2000" placeholder="add what it means, in a line" autocomplete="off"></label>
-    <div class="side">
-      <label class="toggle"><input type="checkbox" id="s-hidden"> hidden in play</label>
-      <button class="t" id="s-remove">remove from deck</button>
-    </div>
-    <div class="side"><button class="t" id="s-design">edit card</button><button class="t" id="s-duplicate" title="A new value with a copy of this card: type its word and it takes this one's place on the card">duplicate</button></div>
-    <button id="s-close" aria-label="Close">×</button>
   </div>
   <div id="panel" hidden>
     <h3>press <button id="panel-close" aria-label="Close the press">×</button></h3>
