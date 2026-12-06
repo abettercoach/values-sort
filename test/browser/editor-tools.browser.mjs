@@ -306,3 +306,19 @@ test("a text's width, from the panel: where its lines wrap", async () => {
   assert.deepEqual([a1.w, a1.size], [80, a0.size]);
   assert.deepEqual(page.errors, []);
 });
+
+test("the side arrows line up with the card, on a big screen too", async () => {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 2560, height: 1600 }]) {
+    const page = await newPage(app.browser);
+    await page.setViewportSize(viewport);
+    await open(page);
+    const a = await cardPoint(page, 0, 180), b = await cardPoint(page, 360, 180);
+    for (const id of ["#e-prev", "#e-next"]) {
+      const r = await page.locator(id).boundingBox();
+      assert.ok(Math.abs(r.y + r.height / 2 - a.y) < 2, `${id} at the card's middle (${viewport.width}×${viewport.height})`);
+    }
+    const prev = await page.locator("#e-prev").boundingBox(), next = await page.locator("#e-next").boundingBox();
+    assert.ok(Math.abs(a.x - (prev.x + prev.width) - (next.x - b.x)) < 2, "the card is midway between them");
+    assert.deepEqual(page.errors, []);
+  }
+});
