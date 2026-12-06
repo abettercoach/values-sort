@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Values Sort · deck maker</title>
+<link rel="stylesheet" href="fonts-ofl/fonts.css">
+<style>
+  /* The maker's home: the one plain page. Only the squares are printed (make.mjs). */
+  :root { --page: #e6e5e1; --ink: #23211e; --quiet: #77736c; --square: 200px; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.4 "Fraunces", serif; }
+  main { max-width: 1240px; margin: 0 auto; padding: 24px 32px 80px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1.5px solid var(--quiet); padding-bottom: 20px; }
+  h1 { margin: 0; font: italic 900 30px/1.1 "Fraunces", serif; }
+  h2 { margin: 36px 0 22px; font: 600 13px/1 "IBM Plex Mono", monospace; letter-spacing: 1.5px; text-transform: uppercase; }
+  button.plain { font: 400 20px/1 "Fraunces", serif; color: var(--ink); background: transparent; border: 1.5px solid var(--ink); border-radius: 6px; padding: 12px 22px; cursor: pointer; }
+  button.plain:hover { background: var(--ink); color: var(--page); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, var(--square)); gap: 40px 48px; }
+  .deck { width: var(--square); }
+  .square { position: relative; width: var(--square); height: var(--square); }
+  .square canvas { position: absolute; display: block; opacity: 0; transition: opacity 0.25s ease-out; }
+  .square.printed canvas { opacity: 1; }
+  .square .base { inset: 0; width: 100%; height: 100%; }
+  /* The cover is its own still, so it can lift off its backs: clipped to the card, bleed and all. */
+  .square .cover { left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(-3deg); transition: transform 0.2s ease-out, opacity 0.25s ease-out; }
+  @media (hover: hover) { .deck:hover .cover { transform: translate(-50%, calc(-50% - 14px)) rotate(-7deg); } }
+  .deck.lost .square { filter: grayscale(1); opacity: 0.5; }
+  .name { margin-top: 10px; text-align: center; font-size: 18px; }
+  .status { text-align: center; font: 400 11px/1.4 "IBM Plex Mono", monospace; color: var(--quiet); overflow-wrap: anywhere; }
+  .empty { font: 400 13px/1.4 "IBM Plex Mono", monospace; color: var(--quiet); }
+
+  /* New deck: hover (or a first tap on touch) shows Blank or Default. */
+  .new { position: relative; width: var(--square); height: var(--square); border: 1.5px solid var(--ink); border-radius: 3px; background: transparent; cursor: pointer; padding: 0; color: var(--ink); }
+  .new .plus { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; transition: opacity 0.15s; }
+  .new .plus b { font: 300 64px/0.8 "Fraunces", serif; }
+  .new .plus span, .new .label { font: 600 11px/1 "IBM Plex Mono", monospace; letter-spacing: 1.5px; text-transform: uppercase; }
+  .new .label { position: absolute; top: 10px; left: 0; right: 0; text-align: center; color: var(--quiet); opacity: 0; transition: opacity 0.15s; }
+  .new .choices { position: absolute; inset: 34px 8px 8px; display: flex; gap: 8px; opacity: 0; pointer-events: none; transition: opacity 0.15s; }
+  .new .choices button { flex: 1; font: 400 20px/1 "Fraunces", serif; color: var(--ink); background: transparent; border: 1.5px solid var(--ink); border-radius: 4px; cursor: pointer; }
+  .new .choices button:hover, .new .choices button:focus-visible { background: var(--ink); color: var(--page); }
+  .new.open, .new:focus-within { border-width: 3px; }
+  .new.open .plus, .new:focus-within .plus { opacity: 0; }
+  .new.open .label, .new.open .choices, .new:focus-within .label, .new:focus-within .choices { opacity: 1; pointer-events: auto; }
+  @media (hover: hover) {
+    .new:hover { border-width: 3px; }
+    .new:hover .plus { opacity: 0; }
+    .new:hover .label, .new:hover .choices { opacity: 1; pointer-events: auto; }
+  }
+
+  .notice { position: fixed; top: 92px; right: 32px; width: 420px; max-width: calc(100vw - 32px); background: var(--page); border: 2px solid var(--ink); border-radius: 6px; padding: 18px 20px 16px; box-shadow: 7px 7px 0 var(--quiet); }
+  .notice p { margin: 0 0 6px; font-weight: 700; font-size: 20px; }
+  .notice code { display: block; font: 400 13px/1.4 "IBM Plex Mono", monospace; color: var(--quiet); overflow-wrap: anywhere; }
+  .notice div { text-align: right; margin-top: 14px; }
+  .notice button { font-size: 18px; padding: 8px 20px; }
+  #press { position: absolute; left: -10000px; top: 0; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>deck maker</h1>
+    <button class="plain" id="open">open a deck file</button>
+    <input type="file" id="file" accept=".json,application/json" hidden>
+  </header>
+  <h2>your decks · on this device</h2>
+  <div class="grid" id="yours"></div>
+  <h2>public decks · anyone can play them</h2>
+  <div class="grid" id="public"></div>
+</main>
+<div class="notice" id="notice" role="alertdialog" aria-labelledby="notice-title" hidden>
+  <p id="notice-title"></p><code id="notice-detail"></code>
+  <div><button class="plain" id="notice-ok">ok</button></div>
+</div>
+<div id="press" aria-hidden="true"></div>
+<script src="https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.min.js"></script>
+<script src="riso-strands.js"></script>
+<script src="riso-strands-artwork.js"></script>
+<script type="module" src="make.mjs"></script>
+</body>
+</html>

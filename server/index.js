@@ -1,5 +1,6 @@
-// values-sort server: serves the static site in public/, each deck's board at /play/<deck>, keeps
-// the public decks (/decks, server/decks.js), and runs the rooms' WebSocket relay at /room/<deck>
+// values-sort server: serves the static site in public/, each deck's board at /play/<deck> and the
+// deck maker at /make, keeps the public decks (/decks, server/decks.js), and runs the rooms'
+// WebSocket relay at /room/<deck>
 // (ADR-0003, server/room.js).
 //
 // Privacy (AGENTS.md hard rule 3): this server logs no requests and stores nothing about
@@ -45,6 +46,7 @@ function inside(base, urlPath) {
 function resolvePath(pathname) {
   // A deck's board is the game's page; the page reads the deck's id from its address.
   if (pathname.startsWith("/play/")) return decks.has(pathname.slice("/play/".length)) ? join(ROOT, "index.html") : null;
+  if (pathname === "/make") return join(ROOT, "make.html"); // the deck maker
   if (pathname.startsWith("/fonts/")) return inside(FONTS, pathname.slice("/fonts".length));
   return inside(ROOT, pathname.endsWith("/") ? pathname + "index.html" : pathname);
 }

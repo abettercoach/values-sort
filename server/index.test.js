@@ -31,6 +31,13 @@ test("serves the landing page with no-referrer and no caching", async () => {
   assert.equal(r.headers["cache-control"], "no-cache");
 });
 
+test("serves the deck maker at /make", async () => {
+  const r = await get("/make");
+  assert.equal(r.status, 200);
+  assert.match(r.headers["content-type"], /text\/html/);
+  assert.match(r.body, /deck maker/);
+});
+
 test("serves JS, JSON and fonts with the right types", async () => {
   assert.match((await get("/play.js")).headers["content-type"], /text\/javascript/);
   assert.match((await get("/cards.json")).headers["content-type"], /application\/json/);

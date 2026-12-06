@@ -111,7 +111,11 @@ key that updates it at the same link; every published deck is listed.
 2. ~~The server keeps public decks (publish, list, fetch), in memory for the prototype.~~ Done (above). The
    owner approved this for the prototype; a privacy discussion comes before any release (rule 3).
 3. The maker: home (your decks, public decks), deck view, the press panel with a live reprint, publish and
-   "Play this deck".
+   "Play this deck". **Home is built** (`/make`, `public/make.html` + `make.mjs`; storyboard "the maker's
+   home" on the owner's board): your decks in this browser (`values-sort-maker-1`), New deck (blank or a
+   copy of the default), open a deck file, the public list. Each square is a still printed by one hidden
+   press, deck after deck. Not yet: clicking a deck (the deck screen is next), the standard instruction
+   cards for a blank deck, deleting a deck.
 4. The maker: cover and instruction card editing.
 5. The card editor.
 
