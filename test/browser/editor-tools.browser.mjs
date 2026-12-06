@@ -316,6 +316,8 @@ test("the side arrows line up with the card, on a big screen too", async () => {
     for (const id of ["#e-prev", "#e-next"]) {
       const r = await page.locator(id).boundingBox();
       assert.ok(Math.abs(r.y + r.height / 2 - a.y) < 2, `${id} at the card's middle (${viewport.width}×${viewport.height})`);
+      const g = await page.locator(`${id} svg`).boundingBox();
+      assert.ok(Math.abs(g.x + g.width / 2 - (r.x + r.width / 2)) < 1 && Math.abs(g.y + g.height / 2 - (r.y + r.height / 2)) < 1, `${id}'s arrow in the middle of its button`);
     }
     const prev = await page.locator("#e-prev").boundingBox(), next = await page.locator("#e-next").boundingBox();
     assert.ok(Math.abs(a.x - (prev.x + prev.width) - (next.x - b.x)) < 2, "the card is midway between them");

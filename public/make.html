@@ -187,7 +187,8 @@
   #e-rail button:hover { border-color: #f5f0e466; }
   #e-rail button.on { background: var(--paper); color: var(--black); }
   #e-stage { grid-column: 2; grid-row: 2; position: relative; min-height: 0; min-width: 0; overflow: hidden; }
-  #e-stage > button { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; width: 44px; height: 64px; border-radius: 6px; background: #1d1c1acc; border: 0; color: var(--paper); font: 300 44px/1 "Fraunces", serif; cursor: pointer; }
+  #e-stage > button { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; width: 44px; height: 64px; border-radius: 6px; background: #1d1c1acc; border: 0; color: var(--paper); cursor: pointer; display: grid; place-items: center; padding: 0; }
+  #e-stage > button svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
   #e-prev { left: 10px; } #e-next { right: 10px; }
   #e-stage > button:disabled { opacity: 0.25; cursor: default; }
   #e-sheet { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); } /* centred, like the arrows, when the stage is bigger than the press */
@@ -352,9 +353,9 @@
     <button data-tool="line" title="line (L)"><span>╱</span><small>line</small></button>
   </div>
   <div id="e-stage">
-    <button id="e-prev" aria-label="Previous card">‹</button>
+    <button id="e-prev" aria-label="Previous card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7"/></svg></button>
     <div id="e-sheet"><div id="e-canvas"></div><svg id="e-over" xmlns="http://www.w3.org/2000/svg"></svg></div>
-    <button id="e-next" aria-label="Next card">›</button>
+    <button id="e-next" aria-label="Next card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
   </div>
   <div id="e-side">
     <div id="e-tabs" role="tablist"><button data-tab="style" class="on">style</button><button data-tab="layers">layers</button></div>
