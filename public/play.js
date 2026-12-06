@@ -783,6 +783,8 @@ function drawArt() {
     const c = AB.owner.get(o);
     if (!c) { run.push(o); continue; }
     if (seen.has(c) || !c.box) continue;
+    // Under the full black the board's cards (yours and others') aren't drawn: they'd show through it.
+    if (G2.intro >= 0.999 && c.key !== "pile" && c.key !== "drag") { seen.add(c); continue; }
     seen.add(c); flush();
     const b = c.box, s = (b.s / CARD) * z, key = "card:" + c.key + ":" + c.i;
     used.add(key);
@@ -852,13 +854,10 @@ function insAt(sx, sy) {
 function placeLanding(order, used) {
   const a = ease(G2.intro);
   const put = (key, artwork, at, src) => { used.add(key); order.push(placeArt(key, artwork, at, src)); };
-  // The black adds to every drum (keeps the darker), so nothing on the board shows through it, and as
-  // it thins every drum lets the board's ink back at the same rate: no ghosts, no snaps at the end.
-  // A four-pass black, deeper than one pass.
-  if (a > 0.004) {
-    const v = Math.round(a * 1000) / 1000, inks = Object.fromEntries(press.drums.map((_, i) => [String(i), v]));
-    put("black", { ...ARTWORK, items: [{ type: "rect", x: 0, y: 0, w: W, h: H, mode: "add", inks }] }, { x: 0, y: 0 }, `${W}x${H}:${a.toFixed(3)}`);
-  }
+  // One pass of black, added to drum 0 (keeps the darker), so its dust and texture show and the board's
+  // own drum-0 ink stays under it as it thins. The board's cards aren't drawn while the black is full
+  // (see drawArt), so nothing shows through it then.
+  if (a > 0.004) put("black", { ...ARTWORK, items: [{ type: "rect", x: 0, y: 0, w: W, h: H, mode: "add", inks: { 0: Math.round(a * 1000) / 1000 } }] }, { x: 0, y: 0 }, `${W}x${H}:${a.toFixed(3)}`);
   if (G2.ins && G2.intro > 0.02) {
     const s = insGeom().s;
     for (const c of G2.ins) {
