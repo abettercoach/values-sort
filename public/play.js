@@ -40,6 +40,7 @@ const G2 = {
   hud: [], // landing page, pile, help button and end card, rebuilt as the view changes
   ins: null, // the instruction pile on the landing: [{ j, x, y, rot, home }] in board units, bottom to top
   insW: 0, insHome: [0, 0], // its cards' size and its home, in board units
+  tipAt: null, // where the open tip's card was last put: { tip, x, y }
   itip: null, // the open tip on the landing: { c, tip, lx, ly } (where on its card it was opened, card units)
   lit: new Set(), // card instances put down during the landing: at full ink while the black is still thinning
   turns: new Map(), // value index -> { from, at }: cards easing into their turn after being put down
@@ -970,28 +971,49 @@ function tipCard(tip) {
   TIP_CARDS.set(tip, a);
   return a;
 }
-/** Where the tip card lies: the instruction cards' size; above the deck in the corner when there's room,
- *  otherwise beside the card it explains on the side facing the middle of the screen (failing that, slid
- *  up, then left, along the edge), always whole on screen. A little turned. */
+/** Where the tip card lies: the instruction cards' size, a little turned, in the emptiest, best balanced
+ *  spot on screen. Spots on a grid are scored (lower is better) by:
+ *    overlap: how much it would cover (the instruction cards, the deck, the button; the card it explains
+ *             counts four times),
+ *    balance: how far everything's centre of weight would sit from the screen's centre with it there,
+ *    pull:    a light pull towards the card it explains, so the arrow stays short.
+ *  It only moves when a new spot is clearly better, so it doesn't jitter while cards move. */
+const TIP_WEIGHTS = { overlap: 10, balance: 3, pull: 1 };
 function tipGeom(t) {
-  const u = screenUnit(), pile = pileGeom(), side = insGeom().s, h = side / 2, m = 16;
-  const fit = (x, y) => [Math.min(W - h - m, Math.max(h + m, x)), Math.min(H - h - m, Math.max(h + m, y))];
-  const home = fit(pile.cx - 30 * u, H - 178 * u - pile.s / 2 - 24 * u - h); // above the raised deck
-  let at = home;
-  if (t) {
-    const p = insPos(t.c), r = ((insGeom().s * p.k + side) / 2) * 1.08; // centres this far apart (in x or y) don't overlap
-    const clear = ([x, y]) => Math.abs(x - p.x) > r || Math.abs(y - p.y) > r;
-    // Blocked: towards the middle of the screen from the card, just clear of it (a card right and low
-    // gets its tip to its left and a little up), then the old slide along the edge as a fallback.
-    let dx = W / 2 - p.x, dy = H / 2 - p.y;
-    const len = Math.hypot(dx, dy) || 1; dx /= len; dy /= len;
-    const reach = (r + 8) / Math.max(Math.abs(dx), Math.abs(dy), 0.35); // a little past touching
-    const ways = [home, fit(p.x + dx * reach, p.y + dy * reach)];
-    for (let k = 1; k <= 14; k++) ways.push(fit(home[0], home[1] - (k * h) / 2), fit(home[0] - (k * h) / 2, home[1]), fit(home[0] - (k * h) / 2, home[1] - (k * h) / 2));
-    ways.push(fit(p.x - r, p.y), fit(p.x + r, p.y), fit(p.x, p.y - r), fit(p.x, p.y + r));
-    at = ways.find(clear) || home;
+  const side = insGeom().s, h = side / 2, m = 16, rot = -4;
+  if (!t) return { x: W / 2, y: H / 2, side, rot };
+  // What's on screen: boxes (centre, half-size) with how much they weigh against covering them.
+  const box = (x, y, hw, hh, w) => ({ x, y, hw, hh, w });
+  const things = [];
+  for (const c of G2.ins) { const p = insPos(c), half = (insGeom().s * p.k) / 2; things.push(box(p.x, p.y, half, half, c === t.c ? 4 : 1)); }
+  const pile = pileGeom(), hb = helpGeom();
+  things.push(box(pile.cx, pile.cy, pile.s / 2, pile.s / 2, 1), box(hb.cx, hb.cy, hb.r, hb.r, 1));
+  // Area on screen (for weight) and overlap with a spot.
+  const span = (a0, a1, lo, hi) => Math.max(0, Math.min(a1, hi) - Math.max(a0, lo));
+  const visible = (b) => span(b.x - b.hw, b.x + b.hw, 0, W) * span(b.y - b.hh, b.y + b.hh, 0, H);
+  let mass = 0, mx = 0, my = 0;
+  for (const b of things) { const a = visible(b); mass += a; mx += a * b.x; my += a * b.y; }
+  const src = insPos(t.c), diag = Math.hypot(W, H), area = side * side;
+  const score = (x, y) => {
+    let cover = 0;
+    for (const b of things) cover += b.w * span(x - h, x + h, b.x - b.hw, b.x + b.hw) * span(y - h, y + h, b.y - b.hh, b.y + b.hh);
+    const cx = (mx + area * x) / (mass + area), cy = (my + area * y) / (mass + area);
+    return TIP_WEIGHTS.overlap * (cover / area) + TIP_WEIGHTS.balance * (Math.hypot(cx - W / 2, cy - H / 2) / diag) + TIP_WEIGHTS.pull * (Math.hypot(x - src.x, y - src.y) / diag);
+  };
+  const lo = [h + m, h + m], hi = [Math.max(h + m, W - h - m), Math.max(h + m, H - h - m)], step = Math.max(24, side / 4);
+  let best = null;
+  for (let y = lo[1]; y <= hi[1] + 0.5; y += step) for (let x = lo[0]; x <= hi[0] + 0.5; x += step) {
+    const v = score(x, y);
+    if (!best || v < best.v) best = { x, y, v };
   }
-  return { x: at[0], y: at[1], side, rot: -4 };
+  // Steady: keep the last spot for this tip unless the best is clearly better.
+  const last = G2.tipAt;
+  if (last && last.tip === t.tip && last.x >= lo[0] - 1 && last.x <= hi[0] + 1 && last.y >= lo[1] - 1 && last.y <= hi[1] + 1) {
+    const v = score(last.x, last.y);
+    if (v <= best.v + 0.08) best = { x: last.x, y: last.y, v };
+  }
+  G2.tipAt = { tip: t.tip, x: best.x, y: best.y };
+  return { x: best.x, y: best.y, side, rot };
 }
 /** The open tip's card, and an arrow from the phrase that opened it (wherever its card is now) to the tip
  *  card's nearest side. The arrow inverts the landing (white over the black, black over a card). */
