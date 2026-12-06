@@ -34,9 +34,9 @@ test("a tip on words selected in the text; a list block", async () => {
   const page = await newPage(app.browser);
   await openCard(page, 0);
   const tips0 = (await savedDeck(page)).instructions[0].tips.length;
-  // Select "three piles" in the first block, then "add tip".
+  // Select "three piles" in the first block, then "+ tip".
   await block(page, 0).evaluate((a) => { const i = a.value.indexOf("three piles"); a.focus(); a.setSelectionRange(i, i + "three piles".length); });
-  await page.click("#e-panel button:text-is('add tip')");
+  await page.click("#e-panel .etools button[data-mark=tip]");
   await page.keyboard.type("Yes, Maybe and No."); // the new tip's field has the focus
   await page.click("#e-panel button:text-is('+ list')");
   await block(page, 1).fill("one\ntwo");
@@ -47,7 +47,7 @@ test("a tip on words selected in the text; a list block", async () => {
   assert.deepEqual(card.tips.at(-1), { phrase: "three piles", text: "Yes, Maybe and No." });
   assert.deepEqual(card.blocks[1], { type: "list", items: ["one", "two"] });
   // With nothing selected, no tip: a note says what to do.
-  await page.click("#e-panel button:text-is('add tip')");
+  await page.click("#e-panel .etools button[data-mark=tip]");
   assert.match(await page.textContent("#e-status"), /Select words/);
   assert.equal((await savedDeck(page)).instructions[0].tips.length, tips0 + 1);
   assert.deepEqual(page.errors, []);
@@ -102,7 +102,7 @@ test("unfinished words aren't kept: an empty tip, an empty new card", async () =
   await openCard(page, 0);
   const tips0 = (await savedDeck(page)).instructions[0].tips.length;
   await block(page, 0).evaluate((a) => { a.focus(); a.setSelectionRange(0, 4); });
-  await page.click("#e-panel button:text-is('add tip')");
+  await page.click("#e-panel .etools button[data-mark=tip]");
   await saved(page);
   assert.equal((await savedDeck(page)).instructions[0].tips.length, tips0, "a tip with no words yet isn't kept");
   assert.equal(await page.isVisible("#notice"), false, "and nothing says the deck couldn't be saved");
@@ -210,5 +210,70 @@ test("drag to reorder in the strip: instruction cards (the one being edited goes
   const words = (await savedDeck(page)).values.map((v) => v.word);
   assert.deepEqual(words, [words0[2], words0[0], words0[1], ...words0.slice(3)]);
   assert.equal(await page.textContent("#e-name"), words0[0], "still editing the same value");
+  assert.deepEqual(page.errors, []);
+});
+
+test("one toolbar: it acts on the block the cursor is in (size, align, space above), or the heading", async () => {
+  const page = await newPage(app.browser);
+  await openCard(page, 0);
+  const tools = "#e-panel .etools";
+  const pick = (label, n) => page.click(`${tools} .echips:has(> span:text-is("${label}")) button >> nth=${n}`);
+  await block(page, 0).click();
+  assert.equal(await page.textContent(`${tools} .sub`), "block 1");
+  await pick("size", 2); // L
+  await pick("align", 1); // centre
+  await pick("space above", 0); // none
+  assert.equal(await block(page, 0).evaluate((a) => a === document.activeElement), true, "the block keeps the cursor");
+  await page.click("#e-panel input.eheading");
+  assert.equal(await page.textContent(`${tools} .sub`), "the heading");
+  assert.equal(await page.locator(`${tools} .echips`).count(), 2, "the heading: size and align only");
+  await pick("size", 0); // S
+  await pick("align", 2); // right
+  await page.click('#e-panel button[title="words sit in the middle"]');
+  await saved(page);
+  const c = (await savedDeck(page)).instructions[0];
+  assert.deepEqual([c.blocks[0].size, c.blocks[0].align, c.blocks[0].space], ["large", "center", "none"]);
+  assert.deepEqual([c.headingSize, c.headingAlign, c.place], ["small", "right", "center"]);
+  // Back to the defaults: the fields go.
+  await block(page, 0).click();
+  await pick("size", 1); await pick("align", 0); await pick("space above", 2);
+  await saved(page);
+  const d = (await savedDeck(page)).instructions[0].blocks[0];
+  assert.deepEqual([d.size, d.align, d.space], [undefined, undefined, undefined]);
+  assert.deepEqual(page.errors, []);
+});
+
+test("bold and italic on selected words; they stay on their words as the text around them changes", async () => {
+  const page = await newPage(app.browser);
+  await openCard(page, 0);
+  const text = await block(page, 0).inputValue(), w = "three piles", at = text.indexOf(w);
+  await block(page, 0).evaluate((a, [s, e]) => { a.focus(); a.setSelectionRange(s, e); }, [at, at + w.length]);
+  await page.click('#e-panel .etools button[data-mark="bold"]');
+  assert.ok(await page.$eval('#e-panel .etools button[data-mark="bold"]', (b) => b.classList.contains("on")), "B shows the words are bold");
+  await page.keyboard.press("Meta+i");
+  // Typing at the start of the block: the bold words move along with their text.
+  await block(page, 0).evaluate((a) => a.setSelectionRange(0, 0));
+  await page.keyboard.type("Now: ");
+  await block(page, 0).press("Tab");
+  await saved(page);
+  const b = (await savedDeck(page)).instructions[0].blocks[0];
+  const s = b.text.indexOf(w);
+  assert.deepEqual([b.bold, b.italic], [[[s, s + w.length]], [[s, s + w.length]]]);
+  // B again on the same words: no longer bold.
+  await block(page, 0).evaluate((a, [s, e]) => { a.focus(); a.setSelectionRange(s, e); }, [s, s + w.length]);
+  await page.click('#e-panel .etools button[data-mark="bold"]');
+  await block(page, 0).press("Tab");
+  await saved(page);
+  assert.equal((await savedDeck(page)).instructions[0].blocks[0].bold, undefined);
+  assert.deepEqual(page.errors, []);
+});
+
+test("too much text for the card: it's made smaller, and past that the panel says so", async () => {
+  const page = await newPage(app.browser);
+  await openCard(page, 0);
+  await block(page, 0).fill("Sort each card into one of three piles. ".repeat(6));
+  assert.equal(await page.isVisible("#e-panel .hint:has-text('more here than fits')"), false, "made smaller, it fits");
+  await block(page, 0).fill("Sort each card into one of three piles. ".repeat(20));
+  assert.equal(await page.isVisible("#e-panel .hint:has-text('more here than fits')"), true, "shown as it's typed");
   assert.deepEqual(page.errors, []);
 });

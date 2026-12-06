@@ -12,6 +12,7 @@ import { LIMITS } from "./deck.mjs?v=0.1";
 import { reorderable, justDragged } from "./make-reorder.mjs";
 import { renameOnCard, wordRuns } from "./make-word.mjs";
 import { plainCard } from "./make-store.mjs";
+import * as M from "./make-marks.mjs";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -78,7 +79,7 @@ function go(target) {
   st.sel = []; st.scope = null; st.hidden = new WeakSet();
   if (!st.history.has(target)) st.history.set(target, { undo: [], redo: [] });
   $("editor").classList.toggle("ins", isIns());
-  if (isIns()) { st.tab = "style"; if (!st.cur.blocks.length) st.cur.blocks.push({ type: "text", text: "" }); }
+  if (isIns()) { st.tab = "style"; st.insAt = 0; if (!st.cur.blocks.length) st.cur.blocks.push({ type: "text", text: "" }); }
   setTool("select");
   fitView();
   show(); renderTop(); renderStrip(); renderPanel();
@@ -139,10 +140,10 @@ const unit = (p) => ({ x: (p.x - st.ox) / st.k, y: (p.y - st.oy) / st.k });
 /** The instruction card being edited (its index), or -1. */
 const insN = () => (st.target?.startsWith("ins:") ? +st.target.slice(4) : -1);
 const isIns = () => insN() >= 0;
-const viewCard = () => (isIns() ? instructionCards.art(st.cur, insN() + 1).art : E.viewCard(st.cur, (o) => st.hidden.has(o)));
+const viewCard = () => (isIns() ? insArt().art : E.viewCard(st.cur, (o) => st.hidden.has(o)));
 /** An instruction card's lines wrap by its fonts' measures: they're loaded before it's laid out. */
 let insFontsReady = null;
-const insFonts = () => (insFontsReady ??= Promise.all(['400 22px "Space Grotesk"', 'italic 900 40px "Fraunces"'].map((f) => document.fonts.load(f).catch(() => {}))));
+const insFonts = () => (insFontsReady ??= Promise.all(instructionCards.FACES.map((f) => document.fonts.load(f).catch(() => {}))));
 /** Why the press can't print the card as it is, or null. */
 function problem() {
   const r = riso.artwork.parse(viewCard());
@@ -153,7 +154,7 @@ function problem() {
 function show() {
   const r = riso.artwork.parse(viewCard());
   if (!r.artwork) { status(`This card can't print: ${r.errors[0]?.message}`); return; }
-  if (isIns()) insFonts().then(() => { if (isIns()) st.placed?.set(riso.artwork.parse(viewCard()).artwork); paint(); });
+  if (isIns()) insFonts().then(() => { insArtMemo.key = ""; if (isIns()) st.placed?.set(riso.artwork.parse(viewCard()).artwork); paint(); });
   else fontsOf(st.cur).then(paint);
   if (!st.placed) st.placed = st.art.place(r.artwork, { x: st.ox, y: st.oy, scale: st.k, pinned: true });
   else st.placed.set(r.artwork);
@@ -346,6 +347,11 @@ function overlay() {
   ov.replaceChildren();
   if (!st.placed) return;
   const poly = (cs, cls) => ov.append(svg("polygon", { points: cs.map((c) => c.join(",")).join(" "), class: cls }));
+  if (isIns()) { // the heading or block the panel's toolbar acts on
+    const bx = insArt().boxes, b = insAt() === "heading" ? bx.heading : bx.blocks[st.insAt];
+    if (b) poly(boxCorners(b), "insat");
+    return;
+  }
   if (st.scope) { const cs = corners(st.scope); if (cs) poly(cs, "scope"); }
   if (hover && !inSel(hover)) { const cs = corners(hover); if (cs) poly(cs, "hover"); }
   if (together()) {
@@ -1020,23 +1026,134 @@ function smallButton(label, title, fn, disabled = false) {
   b.title = title; b.setAttribute("aria-label", title); b.disabled = disabled; b.onclick = fn;
   return b;
 }
+// The panel's one toolbar acts on what the cursor was last in: the heading, or one block (st.insAt).
+const ALIGN_ICONS = {
+  left: '<svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true"><path d="M3 4.5h12M3 8h8M3 11.5h11M3 15h6"/></svg>',
+  center: '<svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true"><path d="M3 4.5h12M5 8h8M3.5 11.5h11M6 15h6"/></svg>',
+  right: '<svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true"><path d="M3 4.5h12M7 8h8M4 11.5h11M9 15h6"/></svg>',
+};
+const PLACE_ICONS = {
+  top: '<svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true"><rect x="3" y="2.5" width="12" height="13" rx="1"/><path d="M6 6h6M6 8.5h4"/></svg>',
+  center: '<svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true"><rect x="3" y="2.5" width="12" height="13" rx="1"/><path d="M6 8h6M6 10.5h4"/></svg>',
+  bottom: '<svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true"><rect x="3" y="2.5" width="12" height="13" rx="1"/><path d="M6 10h6M6 12.5h4"/></svg>',
+};
+const insArtMemo = { key: "", val: null };
+/** The card's artwork as laid out now, with its blocks' boxes (kept until the card changes). */
+function insArt() {
+  const k = insN() + "|" + JSON.stringify(st.cur);
+  if (insArtMemo.key !== k) Object.assign(insArtMemo, { key: k, val: instructionCards.art(st.cur, insN() + 1) });
+  return insArtMemo.val;
+}
+/** The note that the words don't fit, shown as they're typed. */
+function syncOver() { const n = $("e-panel").querySelector(".eover"); if (n) n.hidden = !insArt().over; }
+/** The heading or block the toolbar acts on: kept to one that's there. */
+function insAt() {
+  const n = st.cur.blocks.length;
+  if (st.insAt !== "heading" && !(st.insAt < n)) st.insAt = n ? n - 1 : "heading";
+  return st.insAt;
+}
+/** The field (heading or block) the toolbar acts on. */
+const atField = () => $("e-panel").querySelector(insAt() === "heading" ? "input.eheading" : `textarea[data-block="${st.insAt}"]`);
+/** The toolbar now acts on `at`: marked in the panel and on the card. */
+function setAt(at) {
+  if (st.insAt === at) return;
+  st.insAt = at;
+  const box = $("e-panel");
+  for (const e of box.querySelectorAll(".eat")) e.classList.toggle("cur", e.dataset.at === String(at));
+  box.querySelector(".etools")?.replaceWith(insTools());
+  overlay();
+}
+/** A change from the toolbar: the field keeps the cursor, and its selection. */
+function fromTools(fn) {
+  const f = atField(), s = f?.selectionStart, e = f?.selectionEnd;
+  edit(fn);
+  const g = atField();
+  if (g) { g.focus(); if (s != null) g.setSelectionRange(s, e); }
+  syncTools();
+}
+/** The selected letters in the current block: [start, end), or null. */
+function atRange() {
+  const f = atField();
+  return f && st.insAt !== "heading" ? [f.selectionStart, f.selectionEnd] : null;
+}
+/** B and I show whether the selected words (or the letters either side of the cursor) are bold, italic. */
+function syncTools() {
+  const bar = $("e-panel").querySelector(".etools"), r = atRange(), b = st.cur.blocks[st.insAt];
+  if (!bar || !r || !b) return;
+  for (const k of ["bold", "italic"]) {
+    const ranges = b[k] ?? [], [s, e] = r;
+    const on = s < e ? M.covers(ranges, s, e) : ranges.some(([x, y]) => x < s && s < y);
+    bar.querySelector(`button[data-mark="${k}"]`)?.classList.toggle("on", on);
+  }
+}
+function markWords(k) {
+  const r = atRange();
+  if (!r || r[0] === r[1]) return status(`Select words in the block first, then make them ${k}.`);
+  fromTools((c) => { const b = c.blocks[st.insAt]; b[k] = M.toggle(b[k] ?? [], r[0], r[1]); if (!b[k].length) delete b[k]; });
+}
+function insTools() {
+  const head = insAt() === "heading", bar = el("div", "etools");
+  const field = head ? { size: "headingSize", align: "headingAlign" } : { size: "size", align: "align", space: "space" };
+  const target = (c) => (head ? c : c.blocks[st.insAt]);
+  const row = (label, k, names, labels, icons) => {
+    const r = el("div", "echips" + (icons ? " icons" : "")), now = target(st.cur)?.[field[k]] ?? names[0];
+    r.append(el("span", null, label));
+    names.forEach((v, i) => {
+      const b = el("button", v === now ? "on" : null);
+      if (icons) { b.innerHTML = icons[v]; b.title = b.ariaLabel = `${label}: ${labels[i]}`; } else b.textContent = labels[i];
+      b.addEventListener("pointerdown", (e) => e.preventDefault()); // the field keeps the cursor
+      b.onclick = () => fromTools((c) => { const o = target(c); if (v === names[0]) delete o[field[k]]; else o[field[k]] = v; });
+      r.append(b);
+    });
+    return r;
+  };
+  // names in display order, the default first in SIZES etc.: shown small → large.
+  bar.append(el("div", "sub", head ? "the heading" : `block ${st.insAt + 1}`));
+  const sizeRow = row("size", "size", ["normal", "small", "large"], ["M", "S", "L"]);
+  sizeRow.append(...[2, 1, 3].map((i) => sizeRow.children[i])); // S M L
+  bar.append(sizeRow, row("align", "align", ["left", "center", "right"], ["left", "centre", "right"], ALIGN_ICONS));
+  if (!head) {
+    const sp = row("space above", "space", ["normal", "none", "small", "large"], ["M", "–", "S", "L"]);
+    sp.append(...[2, 3, 1, 4].map((i) => sp.children[i])); // – S M L
+    const words = el("div", "echips");
+    words.append(el("span", null, "words"));
+    for (const [k, label, title, fn] of [["bold", "B", "bold (⌘B)", () => markWords("bold")], ["italic", "I", "italic (⌘I)", () => markWords("italic")], ["tip", "+ tip", "a tip on the selected words", addTip]]) {
+      const b = el("button", "m-" + k, label);
+      b.dataset.mark = k; b.title = title;
+      b.addEventListener("pointerdown", (e) => e.preventDefault()); // the selection stays
+      b.onclick = fn;
+      if (k === "tip") b.disabled = st.cur.tips.length >= LIMITS.tips;
+      words.append(b);
+    }
+    bar.append(sp, words);
+  }
+  queueMicrotask(syncTools);
+  return bar;
+}
+
 function insPanel() {
-  const c = st.cur, n = insN(), out = [];
+  const c = st.cur, n = insN(), out = [], at = insAt();
 
   // Its heading: in place of the card's number.
   const heading = el("input", "eheading");
   heading.type = "text"; heading.value = c.heading ?? ""; heading.maxLength = LIMITS.name;
   heading.placeholder = String(n + 1); heading.setAttribute("aria-label", "Heading");
   heading.oninput = () => edit((c) => { if (heading.value) c.heading = heading.value; else delete c.heading; }, true);
+  heading.addEventListener("input", syncOver);
   heading.onchange = () => settle();
+  heading.onfocus = () => setAt("heading");
+  const headBox = el("div", "eat" + (at === "heading" ? " cur" : ""));
+  headBox.dataset.at = "heading";
+  headBox.append(el("div", "sub", "heading"), heading);
 
   // Its blocks: text, or a list (one item a line).
   const blocks = c.blocks.map((b, i) => {
-    const box = el("div", "eblock"), head = el("div", "eblockhead"), btns = el("span", "eblockbtns");
+    const box = el("div", "eblock eat" + (at === i ? " cur" : "")), head = el("div", "eblockhead"), btns = el("span", "eblockbtns");
+    box.dataset.at = i;
     head.append(el("span", "sub", b.type === "list" ? "list" : "text"), btns);
     btns.append(
-      smallButton("↑", "move up", () => edit((c) => swap(c.blocks, i, i - 1)), i === 0),
-      smallButton("↓", "move down", () => edit((c) => swap(c.blocks, i, i + 1)), i === c.blocks.length - 1),
+      smallButton("↑", "move up", () => { st.insAt = i - 1; edit((c) => swap(c.blocks, i, i - 1)); }, i === 0),
+      smallButton("↓", "move down", () => { st.insAt = i + 1; edit((c) => swap(c.blocks, i, i + 1)); }, i === c.blocks.length - 1),
       smallButton("×", "delete this block", () => edit((c) => c.blocks.splice(i, 1))),
     );
     const area = el("textarea");
@@ -1045,22 +1162,33 @@ function insPanel() {
     area.rows = rowsFor(area.value);
     area.maxLength = LIMITS.text;
     area.placeholder = b.type === "list" ? "one item a line" : "what to do";
+    area.onfocus = () => setAt(i);
     area.oninput = () => edit((c) => {
-      const blk = c.blocks[i];
+      const blk = c.blocks[i], before = blk.type === "list" ? blk.items.join("\n") : blk.text;
       if (blk.type === "list") blk.items = area.value.split("\n").slice(0, LIMITS.listItems);
       else blk.text = area.value;
+      const after = blk.type === "list" ? blk.items.join("\n") : blk.text;
+      for (const k of ["bold", "italic"]) if (blk[k]) { blk[k] = M.follow(blk[k], before, after); if (!blk[k].length) delete blk[k]; }
     }, true);
+    area.addEventListener("input", syncOver);
     area.onchange = () => settle();
+    area.addEventListener("keydown", (e) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      const k = { b: "bold", i: "italic" }[e.key.toLowerCase()];
+      if (k) { e.preventDefault(); e.stopPropagation(); markWords(k); }
+    });
     box.append(head, area);
     return box;
   });
   const full = c.blocks.length >= LIMITS.blocks;
   const adds = el("div", "erow");
   adds.append(
-    smallButton("+ text", "add a block of text", () => edit((c) => c.blocks.push({ type: "text", text: "" })), full),
-    smallButton("+ list", "add a list", () => edit((c) => c.blocks.push({ type: "list", items: [""] })), full),
+    smallButton("+ text", "add a block of text", () => { st.insAt = c.blocks.length; edit((c) => c.blocks.push({ type: "text", text: "" })); atField()?.focus(); }, full),
+    smallButton("+ list", "add a list", () => { st.insAt = c.blocks.length; edit((c) => c.blocks.push({ type: "list", items: [""] })); atField()?.focus(); }, full),
   );
-  out.push(section(`instruction card ${n + 1}`, el("div", "sub", "heading"), heading, blocks, adds));
+  const over = el("div", "hint eover", "There's more here than fits on the card, even made smaller: the end runs off. Take some words out, or put them on a new card.");
+  over.hidden = !insArt().over;
+  out.push(section(`instruction card ${n + 1}`, headBox, insTools(), blocks, adds, over));
 
   // Its tips: words on the card that open a note.
   const all = c.blocks.map(blockText).join("\n");
@@ -1080,11 +1208,17 @@ function insPanel() {
     box.append(area);
     return box;
   });
-  const add = smallButton("add tip", "add a tip to the words selected in the text", addTip, c.tips.length >= LIMITS.tips);
-  add.addEventListener("pointerdown", (e) => e.preventDefault()); // the text keeps its selection
-  out.push(section("tips", c.tips.length ? null : el("div", "hint", "Select words in the text above, then add a tip: on the board, they're underlined and open it."), tips, add));
+  out.push(section("tips", c.tips.length ? null : el("div", "hint", "Select words in a block, then + tip: on the board, they're underlined and open it."), tips));
 
-  // The card: a new one, its place, removing it.
+  // The card: where its words sit, a new one, its place, removing it.
+  const place = el("div", "echips icons");
+  place.append(el("span", null, "words sit"));
+  for (const [v, label] of [["top", "at the top"], ["center", "in the middle"], ["bottom", "at the bottom"]]) {
+    const b = el("button", (c.place ?? "top") === v ? "on" : null);
+    b.innerHTML = PLACE_ICONS[v]; b.title = b.ariaLabel = `words sit ${label}`;
+    b.onclick = () => edit((c) => { if (v === "top") delete c.place; else c.place = v; });
+    place.append(b);
+  }
   const count = st.hooks.targets().filter((t) => t.startsWith("ins:")).length;
   const row = el("div", "erow");
   const del = smallButton("delete card", "delete this instruction card", () => {
@@ -1096,7 +1230,7 @@ function insPanel() {
     smallButton("later ›", "move this card later", () => deckChange(() => st.hooks.moveInstruction(n, 1)), n === count - 1),
     del,
   );
-  out.push(section("card", row, smallButton("+ new card after this one", "a new instruction card after this one", () => deckChange(() => st.hooks.addInstruction(n)), count >= LIMITS.instructions)));
+  out.push(section("card", place, row, smallButton("+ new card after this one", "a new instruction card after this one", () => deckChange(() => st.hooks.addInstruction(n)), count >= LIMITS.instructions)));
   return out;
 }
 /** A tip on the words selected in one of the card's blocks. */
@@ -1165,6 +1299,7 @@ function tipOut(e) {
 export function wireEditor() {
   // Leaving the page mid-typing: the change is kept, and saved now.
   addEventListener("pagehide", () => { if (st.target) { settle(); st.hooks.flush?.(); } });
+  document.addEventListener("selectionchange", () => { if (isIns()) syncTools(); });
   const ov = $("e-over");
   ov.addEventListener("pointerdown", down);
   ov.addEventListener("pointermove", move);

@@ -11,12 +11,19 @@
 export const SCHEMA = "values-sort-deck";
 export const VERSION = 0;
 
+// An instruction card's look, by name; the first of each is the default, left out of the deck.
+export const SIZES = ["normal", "small", "large"];
+export const ALIGNS = ["left", "center", "right"];
+export const SPACES = ["normal", "none", "small", "large"];
+export const PLACES = ["top", "center", "bottom"];
+
 export const LIMITS = {
   values: 300, // values in a deck, hidden ones included
   instructions: 12, // instruction cards
   blocks: 12, // blocks on one instruction card
   listItems: 20,
   tips: 20, // tooltips on one instruction card
+  marks: 50, // bold, or italic, stretches in one block
   text: 2000, // characters in one text field
   name: 80, // deck name, line, word
   bytes: 2_000_000, // the whole file, as JSON
@@ -71,6 +78,18 @@ export function parseDeck(json, env, options = {}) {
     if (v === undefined) return dflt;
     if (typeof v !== "number" || !Number.isFinite(v)) return fail(path, "not a number");
     return Math.min(hi, Math.max(lo, v));
+  };
+  // A look by name: one of `names` (the first, the default, is left out of the deck), or missing.
+  const look = (path, v, names) => {
+    if (v === undefined || v === names[0]) return undefined;
+    return names.includes(v) ? v : fail(path, `one of ${names.join(", ")}`);
+  };
+  // Bold or italic words: [start, end) ranges into a text `len` letters long.
+  const marks = (path, v, len) => {
+    if (v === undefined) return undefined;
+    if (!Array.isArray(v) || v.length > LIMITS.marks) return fail(path, `a list of up to ${LIMITS.marks}`);
+    const ok = v.every((r) => Array.isArray(r) && r.length === 2 && r.every(Number.isInteger) && 0 <= r[0] && r[0] < r[1] && r[1] <= len);
+    return ok ? (v.length ? v.map((r) => [r[0], r[1]]) : undefined) : fail(path, `[start, end] pairs within the text`);
   };
   const artwork = (path, v) => {
     if (v === null || v === undefined) return null;
@@ -131,19 +150,29 @@ export function parseDeck(json, env, options = {}) {
     const tips = c.tips === undefined ? [] : Array.isArray(c.tips) ? c.tips : fail(`${P}.tips`, "not a list") ?? [];
     if (tips.length > LIMITS.tips) return fail(`${P}.tips`, `more than ${LIMITS.tips} tips`);
     const heading = str(`${P}.heading`, c.heading, LIMITS.name);
-    deck.instructions.push({
+    const kept = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+    deck.instructions.push(kept({
       ...(heading && { heading }),
+      headingSize: look(`${P}.headingSize`, c.headingSize, SIZES),
+      headingAlign: look(`${P}.headingAlign`, c.headingAlign, ALIGNS),
+      place: look(`${P}.place`, c.place, PLACES),
       blocks: blocks.map((b, j) => {
         const B = `${P}.blocks[${j}]`;
-        if (b?.type === "text") return { type: "text", text: str(`${B}.text`, b.text, LIMITS.text, true) };
-        if (b?.type === "list") {
+        let out;
+        if (b?.type === "text") out = { type: "text", text: str(`${B}.text`, b.text, LIMITS.text, true) };
+        else if (b?.type === "list") {
           if (!Array.isArray(b.items) || b.items.length > LIMITS.listItems) return fail(`${B}.items`, `a list of up to ${LIMITS.listItems}`);
-          return { type: "list", items: b.items.map((t, k) => str(`${B}.items[${k}]`, t, LIMITS.text, true)) };
-        }
-        return fail(`${B}.type`, `"text" or "list"`);
+          out = { type: "list", items: b.items.map((t, k) => str(`${B}.items[${k}]`, t, LIMITS.text, true)) };
+        } else return fail(`${B}.type`, `"text" or "list"`);
+        const len = typeof out.text === "string" ? out.text.length : out.items.every((t) => typeof t === "string") ? out.items.join("\n").length : 0;
+        return kept({
+          ...out,
+          size: look(`${B}.size`, b.size, SIZES), align: look(`${B}.align`, b.align, ALIGNS), space: look(`${B}.space`, b.space, SPACES),
+          bold: marks(`${B}.bold`, b.bold, len), italic: marks(`${B}.italic`, b.italic, len),
+        });
       }),
       tips: tips.map((t, j) => ({ phrase: str(`${P}.tips[${j}].phrase`, t?.phrase, LIMITS.name, true), text: str(`${P}.tips[${j}].text`, t?.text, LIMITS.text, true) })),
-    });
+    }));
   });
 
   const vals = src.values ?? [];

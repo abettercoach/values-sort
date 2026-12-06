@@ -215,6 +215,7 @@
   #e-tip[hidden] { display: none; }
   #e-over .hover { stroke: #2f7bff99; stroke-width: 1; }
   #e-over .selpart { stroke: #2f7bff88; stroke-width: 1; }
+  #e-over .insat { stroke: #2f7bff; stroke-width: 1.5; stroke-dasharray: 5 4; fill: none; }
   #e-over .scope { stroke: #2f7bff66; stroke-width: 1; stroke-dasharray: 4 3; }
   #e-over .handle { fill: #fff; stroke: #2f7bff; stroke-width: 1.5; cursor: nwse-resize; }
   #e-over .guide { stroke: #e8486b; stroke-width: 1; }
@@ -251,7 +252,21 @@
   #e-panel input.eheading::placeholder { color: #f5f0e466; }
   #e-panel .eblockhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
   #e-panel .eblockhead .sub { margin: 0; }
-  #e-panel .eblockbtns { display: flex; gap: 4px; }
+  #e-panel .eblockbtns { display: flex; gap: 4px; visibility: hidden; }
+  #e-panel .eblock:hover .eblockbtns, #e-panel .eblock.cur .eblockbtns, #e-panel .eblock:focus-within .eblockbtns { visibility: visible; }
+  /* What the toolbar acts on: a bar on its left. */
+  #e-panel .eat { border-left: 3px solid transparent; padding-left: 9px; margin-left: -12px; }
+  #e-panel .eat.cur { border-left-color: #2f7bff; }
+  #e-panel .eat input.eheading { margin-bottom: 6px; }
+  /* The toolbar: stays in view while the blocks scroll under it. */
+  #e-panel .etools { position: sticky; top: -6px; z-index: 1; background: var(--black); padding: 2px 0 6px; margin: 6px 0 10px; border-bottom: 1px solid #f5f0e41f; }
+  #e-panel .etools .sub { margin: 6px 0 8px; color: #2f7bff; }
+  #e-panel .etools .echips { margin-bottom: 6px; }
+  #e-panel .etools .echips > span { width: 92px; }
+  #e-panel .etools button { min-width: 30px; }
+  #e-panel .etools button.m-bold { font-weight: 700; }
+  #e-panel .etools button.m-italic { font-style: italic; font-family: "Fraunces", serif; font-size: 14px; }
+  #e-panel .etools button:disabled { opacity: 0.35; pointer-events: none; }
   #e-panel .eblockbtns button.t, #e-panel .etip .eblockhead button.t { padding: 3px 7px; }
   #e-panel .ephrase { font: 400 14px/1.3 "Space Grotesk", sans-serif; text-decoration: underline; text-underline-offset: 3px; }
   #e-panel .erow { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }

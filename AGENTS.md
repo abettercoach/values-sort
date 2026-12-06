@@ -79,10 +79,10 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 | `public/cards.json` / `public/scenes.json` | Card designs, swatches, press settings / landing, pile, help, end card |
 | `public/fonts/` | Zorzal and Sato (commercial web licenses) |
 | `public/fonts-ofl/` | Free fonts the cards use, self-hosted (SIL OFL; licenses in each folder) |
-| `public/instruction-art.js` | Instruction cards as artwork (heading, blocks, underlined tips): one file for the board and the maker, so they print the same |
+| `public/instruction-art.js` | Instruction cards as artwork (heading, blocks with their size, alignment, spacing and bold and italic words, underlined tips; made smaller when there is too much): one file for the board and the maker, so they print the same |
 | `public/riso-strands-artwork.js` | riso.strands' artwork package, vendored with the press |
 | `public/deck.mjs` / `public/decks/` | The deck file format and checker (browser and Node) / decks, the stand-in default |
-| `public/make.html` / `public/make*.mjs` | The deck maker (`/make`): home (`make.mjs`), the deck screen (`make-deck.mjs`), its press (`make-print.mjs`), your decks in the browser (`make-store.mjs`), the card editor (`make-editor.mjs`, its changes to a card in `make-card-edit.mjs`), the word on a card (`make-word.mjs`), drag to reorder (`make-reorder.mjs`) |
+| `public/make.html` / `public/make*.mjs` | The deck maker (`/make`): home (`make.mjs`), the deck screen (`make-deck.mjs`), its press (`make-print.mjs`), your decks in the browser (`make-store.mjs`), the card editor (`make-editor.mjs`, its changes to a card in `make-card-edit.mjs`), the word on a card (`make-word.mjs`), drag to reorder (`make-reorder.mjs`), bold and italic words on instruction cards (`make-marks.mjs`) |
 | `public/compare.html` | Development page: the room's renderer and riso.artwork side by side |
 | `test/` | Tests for `public/` modules (`node --test`); `test/browser/` drives the maker in a real browser (playwright-core) |
 | `reference/` | The full Riso Room editor, UI sketches, and the 117-card deck board (not deployed) |

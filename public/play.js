@@ -1172,7 +1172,7 @@ async function startArt(deck) {
   // Every face the cards and screens name, loaded before any type is laid out.
   const faces = new Set();
   const walk = (o) => { if (Array.isArray(o)) o.forEach(walk); else if (o && typeof o === "object") { if (o.type === "text" || o.t === "text") faces.add(`${o.italic ? "italic " : ""}${o.weight ?? 500} 16px "${o.font || UI_FONT}"`); Object.values(o).forEach(walk); } };
-  walk(deck.values); walk(deck.cover); walk(G2.scene); faces.add(`400 16px "${UI_FONT}"`); faces.add(`italic 900 16px "Fraunces"`);
+  walk(deck.values); walk(deck.cover); walk(G2.scene); faces.add(`400 16px "${UI_FONT}"`); instructionCards.FACES.forEach((f) => faces.add(f));
   await Promise.all([...faces].map((f) => document.fonts.load(f).catch(() => {})));
   await document.fonts.ready;
   // The instruction pile: the cover on top, then the instruction cards in order beneath it. Built once

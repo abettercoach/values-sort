@@ -12,6 +12,7 @@ import { env, findMine, updateMine, addMine, removeMine, plainCard, plainCover, 
 import { setPress, printCard, enqueue, TILE } from "./make-print.mjs";
 import { openEditor, wireEditor, refreshStrip } from "./make-editor.mjs";
 import { reorderable, justDragged } from "./make-reorder.mjs";
+import { dropLines } from "./make-marks.mjs";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -176,7 +177,7 @@ const pressSig = () => JSON.stringify(ed.deck.press);
 /** An instruction card's still is kept by what it says, where it is, and the press. */
 const insKey = (c, i) => `${i}|${JSON.stringify(c)}|${pressSig()}`;
 /** The fonts an instruction card is measured in (its lines wrap by them), loaded first. */
-const insFonts = () => Promise.all(['400 22px "Space Grotesk"', 'italic 900 40px "Fraunces"'].map((f) => document.fonts.load(f).catch(() => {})));
+const insFonts = () => Promise.all(instructionCards.FACES.map((f) => document.fonts.load(f).catch(() => {})));
 
 // ---- instruction cards: a new one, moving one, removing one ------------------------------------
 
@@ -185,10 +186,16 @@ const insIndex = (t) => (typeof t === "string" && t.startsWith("ins:") ? +t.slic
  *  empty (just added, being written) stay in the editor, not in the deck. */
 function finished(c) {
   const blocks = c.blocks
-    .map((b) => (b.type === "list" ? { ...b, items: b.items.filter((t) => t.trim()) } : b))
+    .map((b) => {
+      if (b.type !== "list") return b;
+      const keep = b.items.map((t) => !!t.trim()), out = { ...b, items: b.items.filter((_, k) => keep[k]) };
+      for (const k of ["bold", "italic"]) if (b[k]) out[k] = dropLines(b[k], b.items, keep);
+      return out;
+    })
+    .map((b) => { const out = { ...b }; for (const k of ["bold", "italic"]) if (!out[k]?.length) delete out[k]; return out; })
     .filter((b) => (b.type === "list" ? b.items.length : b.text.trim()));
-  const heading = c.heading?.trim();
-  return { ...(heading && { heading }), blocks, tips: c.tips.filter((t) => t.phrase.trim() && t.text.trim()) };
+  const { heading: h, tips, blocks: _, ...look } = c, heading = h?.trim();
+  return { ...(heading && { heading }), ...look, blocks, tips: tips.filter((t) => t.phrase.trim() && t.text.trim()) };
 }
 /** A new instruction card (nothing on it yet) after card `after`. Returns its target. */
 function addInstruction(after) {

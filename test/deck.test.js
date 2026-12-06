@@ -101,6 +101,27 @@ test("instruction cards: an optional heading, kept as given", () => {
   assert.deepEqual(paths(parseDeck(d, env)), ["instructions[1].heading"]);
 });
 
+test("instruction cards: sizes, alignment, space, where the words sit, bold and italic words", () => {
+  const d = def();
+  const c = d.instructions[0], b = c.blocks[0], len = b.type === "list" ? b.items.join("\n").length : b.text.length;
+  Object.assign(c, { headingSize: "large", headingAlign: "center", place: "center" });
+  Object.assign(b, { size: "small", align: "right", space: "none", bold: [[0, 2]], italic: [[1, len]] });
+  const got = parseDeck(d, env).deck.instructions[0];
+  assert.deepEqual([got.headingSize, got.headingAlign, got.place], ["large", "center", "center"]);
+  const g = got.blocks[0];
+  assert.deepEqual([g.size, g.align, g.space, g.bold, g.italic], ["small", "right", "none", [[0, 2]], [[1, len]]]);
+
+  const plain = def();
+  Object.assign(plain.instructions[0], { headingSize: "normal", headingAlign: "left", place: "top" });
+  Object.assign(plain.instructions[0].blocks[0], { size: "normal", align: "left", space: "normal", bold: [] });
+  assert.deepEqual(parseDeck(plain, env).deck.instructions[0], parseDeck(def(), env).deck.instructions[0], "the defaults are left out");
+
+  const bad = def();
+  Object.assign(bad.instructions[0], { place: "middle" });
+  Object.assign(bad.instructions[0].blocks[0], { size: 40, bold: [[0, len + 1]], italic: [[3, 3]] });
+  assert.deepEqual(paths(parseDeck(bad, env)), ["instructions[0].place", "instructions[0].blocks[0].size", "instructions[0].blocks[0].bold", "instructions[0].blocks[0].italic"]);
+});
+
 test("limits: too many values, too long a word, too big a file", () => {
   const d = def();
   d.values = Array.from({ length: LIMITS.values + 1 }, (_, i) => ({ id: "v" + i, word: "w" }));

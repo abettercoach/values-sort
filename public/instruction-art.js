@@ -1,7 +1,11 @@
 // Instruction cards as artwork: shared by the board (play.js) and the deck maker, so a card prints the
 // same in both. A plain script (no module), like riso-strands.js: it sets globalThis.instructionCards.
-//   instructionCards.art(card, n) → { art, tips }: card n's artwork (its heading, or its number if it
-//     has none, then its blocks of text and lists) and its tips, each phrase underlined, with the boxes (card units) it's found by.
+//   instructionCards.art(card, n) → { art, tips, boxes, over }: card n's artwork (its heading, or its
+//     number if it has none, then its blocks of text and lists, each with its size, alignment, space
+//     above and bold and italic words; all of it at the card's top, middle or bottom) and its tips, each
+//     phrase underlined, with the boxes (card units) it's found by; boxes: the heading's and each
+//     block's (card units); over: true if the words don't fit even made smaller.
+//   instructionCards.FACES: the fonts it prints with, to load first.
 //   instructionCards.wrapLines(text, size, maxW, family, weight?) → { lines: [{ s, start }], width }
 (() => {
   const CARD = 360, UI_FONT = "Space Grotesk";
@@ -27,38 +31,131 @@
     return { lines: out, width };
   }
 
+  // A card's look, by name (a field left out is the middle one): the text's size, the heading's
+  // starting size (it shrinks to fit a line), the space above a block (the first: from the heading).
+  const SIZE = { small: 17, normal: 22, large: 30 }, HEAD = { small: 30, normal: 40, large: 52 };
+  const GAP = { none: 0, small: 14, normal: 40, large: 72 }, FIRST = { none: 0, small: 10, normal: 20, large: 44 };
+  const INSET = 28, TOP = 34, BOTTOM = CARD - 28, FONT = "Space Grotesk";
+  /** Every face the cards print with: loaded before they're laid out. */
+  const FACES = ['400 22px "Space Grotesk"', '700 22px "Space Grotesk"', 'italic 400 22px "Space Grotesk"', 'italic 700 22px "Space Grotesk"', 'italic 900 40px "Fraunces"'];
+
+  // A block's words as they print (a list's lines get bullets), with each letter's style: 1 bold, 2 italic.
+  function display(b) {
+    const src = b.type === "list" ? b.items.join("\n") : b.text;
+    const style = new Uint8Array(src.length);
+    for (const [k, bit] of [["bold", 1], ["italic", 2]]) for (const [a, e] of b[k] ?? []) for (let i = Math.max(0, a); i < Math.min(e, src.length); i++) style[i] |= bit;
+    if (b.type !== "list") return { text: src, style };
+    let text = "", at = 0;
+    const out = [];
+    src.split("\n").forEach((line, k) => {
+      if (k) { text += "\n"; out.push(0); }
+      text += "• " + line; out.push(0, 0);
+      for (let i = 0; i < line.length; i++) out.push(style[at + i]);
+      at += line.length + 1;
+    });
+    return { text, style: Uint8Array.from(out) };
+  }
+  const face = (s, size) => `${s & 2 ? "italic " : ""}${s & 1 ? 700 : 400} ${size}px "${FONT}", "${UI_FONT}", sans-serif`;
+  /** The width of text[a, e), each stretch in its own style. */
+  function measure(text, style, a, e, size) {
+    let w = 0;
+    for (let i = a; i < e; ) {
+      let j = i + 1;
+      while (j < e && style[j] === style[i]) j++;
+      MEASURE.font = face(style[i], size);
+      w += MEASURE.measureText(text.slice(i, j)).width;
+      i = j;
+    }
+    return w;
+  }
+  /** Lines of styled text, wrapped at maxW: [{ start, end }] into text. */
+  function wrapStyled(text, style, size, maxW) {
+    const out = [];
+    let base = 0;
+    for (const para of text.split("\n")) {
+      let ls = -1, le = base, pos = base;
+      for (const tok of para.split(/(\s+)/)) {
+        if (!tok) continue;
+        const ws = pos, we = pos + tok.length;
+        pos = we;
+        if (/^\s/.test(tok)) continue;
+        if (ls < 0) { ls = ws; le = we; continue; }
+        if (measure(text, style, ls, we, size) <= maxW) { le = we; continue; }
+        out.push({ start: ls, end: le });
+        ls = ws; le = we;
+      }
+      out.push(ls < 0 ? { start: base, end: base } : { start: ls, end: le });
+      base += para.length + 1;
+    }
+    return out;
+  }
+
   function art(c, n) {
-    const INSET = 28, SIZE = 22, PITCH = SIZE * 1.3, FONT = "Space Grotesk";
-    // The heading: as big as fits on a line (down to 26), wrapping past that.
+    const W = CARD - 2 * INSET;
+    // The heading: as big as fits on a line (down to two thirds of its size), wrapping past that.
     const head = c.heading?.trim() || String(n);
-    let hs = 40;
-    while (hs > 26 && wrapLines(head, hs, CARD - 2 * INSET, "Fraunces", 900).lines.length > 1) hs -= 2;
-    const headH = wrapLines(head, hs, CARD - 2 * INSET, "Fraunces", 900).lines.length * hs * 1.1;
-    const items = [{ type: "text", x: 0, y: 6, w: CARD, h: headH + 2 * INSET, text: head, font: "Fraunces", weight: 900, italic: true, size: hs, leading: 1.1, inks: { 0: 1 }, inset: INSET }];
+    const h0 = HEAD[c.headingSize] ?? HEAD.normal;
+    let hs = h0;
+    while (hs > Math.round(h0 * 0.65) && wrapLines(head, hs, W, "Fraunces", 900).lines.length > 1) hs -= 2;
+    const headH = wrapLines(head, hs, W, "Fraunces", 900).lines.length * hs * 1.1;
+
+    // Too much for the card: the spaces between blocks close up first, then the text gets smaller.
+    const blocks = c.blocks.map((b) => ({ b, ...display(b) }));
+    let gk = 1, sk = 1, laid;
+    const lay = () => blocks.map((x) => { const size = (SIZE[x.b.size] ?? SIZE.normal) * sk; return { ...x, size, lines: wrapStyled(x.text, x.style, size, W) }; });
+    const gapOf = (x, i) => (i ? GAP : FIRST)[x.b.space ?? "normal"] * gk;
+    const height = () => laid.reduce((h, x, i) => h + gapOf(x, i) + x.lines.length * x.size * 1.3, headH);
+    laid = lay();
+    for (const g of [0.75, 0.5, 0.25, 0]) { if (height() <= BOTTOM - TOP) break; gk = g; }
+    while (height() > BOTTOM - TOP && sk > 0.6) { sk = Math.round((sk - 0.05) * 100) / 100; laid = lay(); }
+    const free = BOTTOM - TOP - height();
+    const off = free <= 0 ? 0 : c.place === "center" ? free / 2 : c.place === "bottom" ? free : 0;
+
+    const items = [{ type: "text", x: 0, y: TOP - INSET + off, w: CARD, h: headH + 2 * INSET, text: head, font: "Fraunces", weight: 900, italic: true, size: hs, leading: 1.1, inks: { 0: 1 }, inset: INSET, ...(c.headingAlign && c.headingAlign !== "left" && { align: c.headingAlign }) }];
+    const boxes = { heading: { x: INSET - 6, y: TOP + off - 6, w: W + 12, h: headH + 12 }, blocks: [] };
     const tips = c.tips.map((t) => ({ text: t.text, phrase: t.phrase, boxes: [] }));
-    let y = 26 + headH;
-    for (const b of c.blocks) {
-      const text = b.type === "list" ? b.items.map((t) => "• " + t).join("\n") : b.text;
-      const { lines, width } = wrapLines(text, SIZE, CARD - 2 * INSET, FONT);
-      const h = lines.length * PITCH + 2 * INSET;
-      items.push({ type: "text", x: 0, y, w: CARD, h, text, font: FONT, weight: 400, size: SIZE, leading: 1.3, inks: { 1: 1 }, inset: INSET });
+    let y = TOP + off + headH;
+    laid.forEach((x, i) => {
+      y += gapOf(x, i);
+      const { text, style, size, lines } = x, pitch = size * 1.3, align = x.b.align;
+      const lefts = lines.map((l) => {
+        const w = measure(text, style, l.start, l.end, size);
+        return INSET + (align === "center" ? (W - w) / 2 : align === "right" ? W - w : 0);
+      });
+      lines.forEach((l, li) => {
+        const top = y + li * pitch;
+        // One text a stretch of one style (a plain line is one stretch), placed where the line puts it.
+        for (let a = l.start; a < l.end; ) {
+          let e = a + 1;
+          while (e < l.end && style[e] === style[a]) e++;
+          let s = a;
+          while (s < e && /\s/.test(text[s])) s++;
+          if (s < e) {
+            const x0 = lefts[li] + measure(text, style, l.start, s, size), w = measure(text, style, s, e, size);
+            items.push({ type: "text", x: x0 - INSET, y: top - INSET, w: w + 2 * INSET + 4, h: pitch + 2 * INSET, text: text.slice(s, e), font: FONT, weight: style[a] & 1 ? 700 : 400, ...(style[a] & 2 && { italic: true }), size, leading: 1.3, wrap: false, inks: { 1: 1 }, inset: INSET });
+          }
+          a = e;
+        }
+      });
       for (const tip of tips) {
         const at = text.indexOf(tip.phrase);
         if (at < 0 || !tip.phrase) continue;
         const end = at + tip.phrase.length;
         lines.forEach((l, li) => {
-          const a = Math.max(at, l.start), e = Math.min(end, l.start + l.s.length);
+          const a = Math.max(at, l.start), e = Math.min(end, l.end);
           if (e <= a) return;
-          const x0 = INSET + width(l.s.slice(0, a - l.start)), w = width(l.s.slice(a - l.start, e - l.start)), top = y + INSET + li * PITCH;
-          items.push({ type: "line", points: [x0, top + SIZE * 1.12, x0 + w, top + SIZE * 1.12], weight: 2, inks: { 1: 0.4 } });
-          tip.boxes.push({ x: x0 - 4, y: top - 2, w: w + 8, h: PITCH + 4 });
+          const x0 = lefts[li] + measure(text, style, l.start, a, size), w = measure(text, style, a, e, size), top = y + li * pitch;
+          items.push({ type: "line", points: [x0, top + size * 1.12, x0 + w, top + size * 1.12], weight: 2, inks: { 1: 0.4 } });
+          tip.boxes.push({ x: x0 - 4, y: top - 2, w: w + 8, h: pitch + 4 });
         });
       }
-      y += h - 16;
-    }
+      boxes.blocks.push({ x: INSET - 6, y: y - 6, w: W + 12, h: lines.length * pitch + 12 });
+      y += lines.length * pitch;
+    });
     return { art: { schema: "riso-artwork", version: 1, units: "px", swatches: { ink: { inks: { 0: 1 } } },
-      items: [{ type: "frame", w: CARD, h: CARD, corner: 8, border: { width: 2.5, swatch: "ink" }, items }] }, tips: tips.filter((t) => t.boxes.length) };
+      items: [{ type: "frame", w: CARD, h: CARD, corner: 8, border: { width: 2.5, swatch: "ink" }, items }] },
+      tips: tips.filter((t) => t.boxes.length), boxes, over: height() > BOTTOM - TOP };
   }
 
-  globalThis.instructionCards = { art, wrapLines };
+  globalThis.instructionCards = { art, wrapLines, FACES };
 })();
