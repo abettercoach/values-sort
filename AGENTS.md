@@ -77,8 +77,13 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 | `public/riso-strands.js` | The riso press: riso.strands 0.2.0-beta.3, vendored (credits in `riso-strands-NOTICE.md`) |
 | `public/cards.json` / `public/scenes.json` | Card designs, swatches, press settings / landing, pile, help, end card |
 | `public/fonts/` | Zorzal and Sato (commercial web licenses) |
+| `public/fonts-ofl/` | Free fonts the cards use, self-hosted (SIL OFL; licenses in each folder) |
+| `public/riso-strands-artwork.js` | riso.strands' artwork package, vendored with the press |
+| `public/deck.mjs` / `public/decks/` | The deck file format and checker (browser and Node) / decks, the stand-in default |
+| `public/compare.html` | Development page: the room's renderer and riso.artwork side by side |
+| `test/` | Tests for `public/` modules (`node --test`) |
 | `reference/` | The full Riso Room editor, UI sketches, and the 117-card deck board (not deployed) |
-| `tools/` | Dev scripts (`check.mjs` for `just lint`) |
+| `tools/` | Dev scripts (`check.mjs` for `just lint`; `convert-artwork.mjs`, `build-deck.mjs` build the decks) |
 | `HANDOFF.md` | How the prototype works and what comes next |
 | `docs/architecture.md` | Current design (living; updated with each accepted ADR) |
 | `docs/decisions/` | ADRs (numbered, short; accepted ADRs are not edited, only superseded) |

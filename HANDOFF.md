@@ -3,6 +3,77 @@
 Written 30 Nov 2026, at the end of the session that built the playtest MVP inside claude.ai. This is
 everything the next session needs to move it to its own repo, host it on Vercel, and keep going.
 
+## Current state (6 December 2026): the deck-first prototype
+
+**Read this first.** The rest of this file describes the original playtest prototype, which is still how
+`main` works.
+
+### Branches (all local; nothing below is pushed or merged yet)
+
+They stack, each on the one before:
+
+| Branch | What it adds | Status |
+|---|---|---|
+| `chore/4-riso-strands-beta` | riso.strands **0.2.0-beta.3** vendored (`public/` and `reference/`, with `riso-strands-NOTICE.md`); the room drives `press.view`; the game's print is pinned to the screen; phones print at quality `"normal"` | Ready for a PR (closes #4); owner's go-ahead needed to push |
+| `feat/artwork-renderer` | The game drawn through **riso-strands-artwork** (`public/riso-strands-artwork.js`); cards as artwork in `public/deck.json` (`tools/convert-artwork.mjs`); free fonts self-hosted in `public/fonts-ofl/` (OFL); `public/compare.html` shows both renderers side by side | Behind `?art=1` on that branch |
+| `prototype/deck-maker-player` | The deck file and the new player landing (below). Artwork is the default here; `?art=0` falls back to the room's renderer | The owner's design branch for a presentation; some of it won't ship |
+
+### The deck file (`public/deck.mjs`, version 0)
+
+One JSON format for the maker, the server and the player: name, line, language, press (names only: inks,
+paper, screens, drums, texture), cover (artwork), instruction cards (text and list blocks, plus tips:
+phrase and text), values (`id`, `word`, `meaning`, `hidden`, `card` as artwork). The deck only names fonts,
+inks and papers; the app supplies them (no font files, no images). `parseDeck(json, env, { untrusted })`
+checks it in the browser and in Node; tests in `test/deck.test.js`. The stand-in default deck is
+`public/decks/default.json`, built from today's cards by `tools/build-deck.mjs` (the owner will supply the
+real one). When `deck.mjs` changes, bump `DECK_MODULE_VERSION` in `play.js` (browsers cache modules).
+
+### The player landing (prototype branch, `public/play.js`)
+
+- **Page:** one dusty pass of black, printed on a drum the app adds after the deck's own (`landingDrum` in
+  `index.html`), so no card prints on it and every deck behaves alike. The board's cards fade in and out in
+  step with it (`cardInk`); the card in hand, the deck and cards put down during the landing stay at full ink.
+- **Instruction pile:** the deck's cover and instruction cards, square, stacked in the middle, read by
+  moving them. Their edge is the exact inverse of a value card's (`insStock`). The landing has its own
+  camera (`G2.lcam`): pan and zoom move only the pile; the board's camera stays put.
+- **Into play:** the value deck peeks from the bottom-right corner and rises on hover; dragging the first card
+  thins the black and flies the instruction cards into the button by how far it goes (springs back before
+  halfway). The bottom-left button (a little pile in a circle) toggles back to the landing.
+- **Tooltips:** tip phrases are underlined (`instructionArt`, `wrapLines`); hovering opens the tip as a card
+  in the emptiest, best balanced spot (`tipGeom`, weights in `TIP_WEIGHTS`), with an arrow pinned to the
+  phrase that inverts what it crosses (`arrowArt`); hidden while a card is dragged.
+
+### Workarounds to remember
+
+- `play.js` overrides `riso.artwork`'s `darkest()` so the landing drum never counts as the darkest drum
+  (asked of the engine as a public option).
+- Paper objects get `knockout: true` in conversion, to clear every drum as the room's Paper did.
+- The game waits for its own `@font-face` fonts before creating `riso.artwork` (subset files need
+  `unicode-range`, which the package's `fonts` option doesn't take).
+
+### Working on it
+
+- `just dev`, then http://localhost:8000. **Restart the server after changing `server/`**; files in `public/`
+  only need a reload. A private window starts without a saved sort.
+- Engine updates come as a release zip the owner copies into the repo folder (agents can't reach the
+  riso.strands repo). Unpack it outside the repo, copy the builds over, delete the zip, reconvert the deck.
+- Check visual changes in a browser (headless Chromium from Playwright's cache works for screenshots), and
+  compare renderers with `compare.html`.
+- The owner decides UX, copy and schemas (AGENTS.md rule 7): propose, sketch, then build what's approved.
+
+### Next, in order
+
+1. One board per deck: the game at `/play/<deck>`, a room per deck on the relay.
+2. The server keeps public decks (publish, list, fetch), in memory for the prototype. The owner approved
+   this for the prototype; a privacy discussion comes before any release (rule 3).
+3. The maker: home (your decks, public decks), deck view, the press panel with a live reprint, publish and
+   "Play this deck".
+4. The maker: cover and instruction card editing.
+5. The card editor.
+
+Open: do returning visitors mid-sort open on the landing or on their board; on touch, does the first touch
+on the peeking deck raise it.
+
 ## What it is
 
 A values card sort that several people play at once on one shared riso board. Each player sorts
