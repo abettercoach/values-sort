@@ -38,8 +38,9 @@ const G2 = {
   primary: null, // the touch that started the gesture: only it drags a card or pans
   inst: new Map(), // key -> card instance on the board
   hud: [], // landing page, pile, help button and end card, rebuilt as the view changes
-  ins: null, // the instruction pile on the landing: [{ j, x, y, rot, home }] in board units, bottom to top
-  insW: 0, insHome: [0, 0], // its cards' size and its home, in board units
+  ins: null, // the instruction pile on the landing: [{ j, x, y, rot, home }] in the landing's units, bottom to top
+  insW: 0, insHome: [0, 0], // its cards' size and its home, in the landing's units
+  lcam: null, // the landing's own camera: { x, y, z, z0 } (z0: where it started)
   tipAt: null, // where the open tip's card was last put: { tip, x, y }
   itip: null, // the open tip on the landing: { c, tip, lx, ly } (where on its card it was opened, card units)
   lit: new Set(), // card instances put down during the landing: at full ink while the black is still thinning
@@ -363,7 +364,8 @@ ov.addEventListener("pointerdown", (e) => {
     if (G2.touches.size === 1) G2.primary = e.pointerId;
     if (G2.touches.size >= 2) {
       // A second finger pinches, unless a card is in hand or the instructions are up.
-      if (G2.touches.size === 2 && (G2.introTo < 0.5 || ART) && (!G2.drag || G2.drag.kind === "pan")) { ov.setPointerCapture(e.pointerId); startPinch(); }
+      if (G2.touches.size === 2 && ART && G2.introTo > 0.5 && (!G2.drag || G2.drag.kind === "lpan")) { ov.setPointerCapture(e.pointerId); const g = pinchGeom(); G2.drag = { kind: "lpinch", d0: g.dist, z0: G2.lcam.z, at: toLanding(g.mid[0], g.mid[1]) }; }
+      else if (G2.touches.size === 2 && G2.introTo < 0.5 && (!G2.drag || G2.drag.kind === "pan")) { ov.setPointerCapture(e.pointerId); startPinch(); }
       return;
     }
   }
@@ -381,7 +383,8 @@ ov.addEventListener("pointerdown", (e) => {
     const j = insAt(sx, sy);
     if (j !== null) {
       const c = G2.ins.splice(j, 1)[0]; G2.ins.push(c); // brought to the top
-      G2.drag = { kind: "ins", ic: c, off: [c.x - wx, c.y - wy], sx, sy, moved: false };
+      const [lx, ly] = toLanding(sx, sy);
+      G2.drag = { kind: "ins", ic: c, off: [c.x - lx, c.y - ly], sx, sy, moved: false };
       assemble(); return;
     }
   }
@@ -397,7 +400,7 @@ ov.addEventListener("pointerdown", (e) => {
     return;
   }
   if (G2.intro > 0.5 && !ART) return; // the instructions are up: only the pile and the help button answer
-  if (G2.intro > 0.5) { if (e.pointerType === "touch") G2.drag = { kind: "pan", sx, sy, cam: { ...S.cam } }; return; } // the landing pans like the board
+  if (G2.intro > 0.5) { if (e.pointerType === "touch") G2.drag = { kind: "lpan", sx, sy, lcam: { ...G2.lcam } }; return; } // the landing pans on its own camera
   const i = myCardAt(wx, wy);
   if (i !== null) {
     const pl = G2.me.placed[i]; pl.z = topZ();
@@ -415,7 +418,8 @@ function dragTo(sx, sy) {
   const d = G2.drag, z = S.cam.z;
   if (d.kind === "pan") { S.cam = { ...d.cam, x: d.cam.x - (sx - d.sx) / z, y: d.cam.y - (sy - d.sy) / z }; cameraMoved(); return; }
   if (Math.hypot(sx - d.sx, sy - d.sy) > 4 && !d.moved) { d.moved = true; if (d.kind === "new" && !(ART && d.intro0 > 0.5)) showIntro(false); }
-  if (d.kind === "ins") { const [wx, wy] = toWorld(sx, sy); d.ic.x = wx + d.off[0]; d.ic.y = wy + d.off[1]; assemble(); return; }
+  if (d.kind === "ins") { const [lx, ly] = toLanding(sx, sy); d.ic.x = lx + d.off[0]; d.ic.y = ly + d.off[1]; assemble(); return; }
+  if (d.kind === "lpan") { G2.lcam = { ...d.lcam, x: d.lcam.x - (sx - d.sx) / d.lcam.z, y: d.lcam.y - (sy - d.sy) / d.lcam.z }; assemble(); return; }
   if (d.kind === "new" && ART && d.intro0 > 0.5) {
     // The first card off the deck: the farther it goes, the thinner the black and the nearer the
     // instruction cards to the button.
@@ -441,6 +445,13 @@ ov.addEventListener("pointermove", (e) => {
   e.stopImmediatePropagation();
   if (G2.touches.has(e.pointerId)) G2.touches.set(e.pointerId, [e.clientX, e.clientY]);
   if (G2.drag?.kind === "pinch") { if (G2.touches.size >= 2) pinchTo(); return; }
+  if (G2.drag?.kind === "lpinch") {
+    if (G2.touches.size >= 2) {
+      const d = G2.drag, g = pinchGeom(), z0 = G2.lcam.z0, z = Math.min(z0 * LCAM_ZOOM[1], Math.max(z0 * LCAM_ZOOM[0], d.z0 * g.dist / d.d0));
+      G2.lcam = { ...G2.lcam, z, x: d.at[0] - g.mid[0] / z, y: d.at[1] - g.mid[1] / z }; assemble();
+    }
+    return;
+  }
   if (e.pointerType === "touch" && e.pointerId !== G2.primary) return; // an extra finger
   const [wx, wy] = toWorld(e.clientX, e.clientY);
   G2.cursor = [Math.round(wx), Math.round(wy)];
@@ -465,6 +476,7 @@ ov.addEventListener("pointerup", (e) => {
   if (PRESET !== "play") return;
   e.stopImmediatePropagation();
   G2.touches.delete(e.pointerId);
+  if (G2.drag?.kind === "lpinch") { G2.drag = null; G2.primary = null; return; }
   if (G2.drag?.kind === "pinch") {
     // One finger left: it carries on panning.
     const [id, rest] = [...G2.touches.entries()][0] || [];
@@ -497,7 +509,14 @@ ov.addEventListener("pointerup", (e) => {
   assemble(); share();
 }, true);
 // The instructions are a page, not the board: no zooming or panning under them.
-ov.addEventListener("wheel", (e) => { if (PRESET === "play" && G2.introTo > 0.5 && !ART) { e.preventDefault(); e.stopImmediatePropagation(); } }, { capture: true, passive: false });
+ov.addEventListener("wheel", (e) => {
+  if (PRESET !== "play" || G2.introTo <= 0.5) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (!ART || !G2.lcam) return;
+  // The landing zooms and pans on its own camera; the board's stays put.
+  if (e.ctrlKey || e.metaKey) landingZoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.01)));
+  else landingPanBy(-e.deltaX, -e.deltaY);
+}, { capture: true, passive: false });
 for (const t of ["gesturestart", "gesturechange"]) addEventListener(t, (e) => { if (PRESET === "play" && G2.introTo > 0.5 && !ART) e.preventDefault(); }, { passive: false });
 ov.addEventListener("pointercancel", (e) => { if (PRESET === "play") { G2.touches.delete(e.pointerId); G2.drag = null; assemble(); } }, true);
 ov.addEventListener("dblclick", (e) => {
@@ -517,7 +536,7 @@ addEventListener("keydown", (e) => {
   else if (e.key === "?") showIntro(true);
   else if ((e.metaKey || e.ctrlKey) && ["=", "+", "-", "0"].includes(e.key)) {
     e.preventDefault();
-    if (G2.introTo > 0.5 && !ART) return;
+    if (G2.introTo > 0.5) { if (ART && G2.lcam) { if (e.key === "0") { G2.lcam = { ...G2.lcam, z: G2.lcam.z0 }; assemble(); } else landingZoomAt(W / 2, H / 2, e.key === "-" ? 0.8 : 1.25); } return; }
     if (e.key === "0") zoomAt(W / 2, H / 2, START_ZOOM / S.cam.z); else zoomAt(W / 2, H / 2, e.key === "-" ? 0.8 : 1.25);
   }
 }, true);
@@ -921,12 +940,22 @@ function instructionArt(c, n) {
 }
 /** The instruction pile on the board: its cards' size (board units, set when the pile is dealt so they
  *  start a little bigger than the deck in the corner) and its home, the middle of the first view. */
-function insGeom() { const z = S.cam.z; return { s: G2.insW * z, size: G2.insW, cx: G2.insHome[0], cy: G2.insHome[1] }; }
+function insGeom() { const z = G2.lcam.z; return { s: G2.insW * z, size: G2.insW, cx: G2.insHome[0], cy: G2.insHome[1] }; }
+/** The landing's own camera: it pans and zooms the instruction pile only (the board's camera stays put);
+ *  it starts where the board's camera is, and zooms between LCAM_ZOOM times that. */
+const LCAM_ZOOM = [0.35, 4];
+const toLanding = (sx, sy) => [G2.lcam.x + sx / G2.lcam.z, G2.lcam.y + sy / G2.lcam.z];
+function landingZoomAt(sx, sy, factor) {
+  const z0 = G2.lcam.z0, z = Math.min(z0 * LCAM_ZOOM[1], Math.max(z0 * LCAM_ZOOM[0], G2.lcam.z * factor)), [lx, ly] = toLanding(sx, sy);
+  G2.lcam = { ...G2.lcam, z, x: lx - sx / z, y: ly - sy / z };
+  assemble();
+}
+function landingPanBy(dx, dy) { G2.lcam = { ...G2.lcam, x: G2.lcam.x - dx / G2.lcam.z, y: G2.lcam.y - dy / G2.lcam.z }; assemble(); }
 /** Where an instruction card is: its own place, or on its way into the button as the landing fades. */
 function insPos(c) {
-  const g = insGeom(), h = helpGeom(), t = ease(1 - G2.intro), z = S.cam.z;
+  const g = insGeom(), h = helpGeom(), t = ease(1 - G2.intro), L = G2.lcam, z = L.z;
   const wx = c.home ? g.cx + ((c.j % 3) - 1) * 6 / z : c.x, wy = c.home ? g.cy + (c.j % 2) * 5 / z : c.y;
-  const x = (wx - S.cam.x) * z, y = (wy - S.cam.y) * z; // on screen
+  const x = (wx - L.x) * z, y = (wy - L.y) * z; // on screen
   const slot = BUTTON_CARDS[c.j % BUTTON_CARDS.length], cs = h.r * BUTTON_CARD;
   return { x: lerp(x, h.cx + slot[0] * h.r, t), y: lerp(y, h.cy + slot[1] * h.r, t), k: lerp(1, cs / g.s, t), rot: lerp(c.rot, slot[2], t) };
 }
@@ -937,7 +966,7 @@ function insAt(sx, sy) {
   for (let j = G2.ins.length - 1; j >= 0; j--) {
     const c = G2.ins[j], p = insPos(c), [lx, ly] = rotPt(sx, sy, p.x, p.y, -p.rot);
     if (Math.abs(lx - p.x) <= (s * p.k) / 2 && Math.abs(ly - p.y) <= (s * p.k) / 2) {
-      if (c.home) { const g = insGeom(), z = S.cam.z; c.x = g.cx + ((c.j % 3) - 1) * 6 / z; c.y = g.cy + (c.j % 2) * 5 / z; c.home = false; }
+      if (c.home) { const g = insGeom(), z = G2.lcam.z; c.x = g.cx + ((c.j % 3) - 1) * 6 / z; c.y = g.cy + (c.j % 2) * 5 / z; c.home = false; }
       return j;
     }
   }
@@ -1114,8 +1143,9 @@ async function startArt() {
   AB.ins = [...cover, ...built].map((b) => riso.artwork.parse(insStock(b.art)).artwork);
   const tilt = [1.5, -2, 3, -1, 2.5, -3, 1, -2.5];
   G2.ins = AB.ins.map((_, j) => ({ j, x: 0, y: 0, rot: tilt[j % tilt.length], home: true })).reverse(); // drawn bottom to top
-  G2.insW = (1.05 * 344 * screenUnit()) / S.cam.z; // a little bigger than the deck in the corner, at this zoom
-  G2.insHome = toWorld(W * 0.46, H * 0.5);
+  G2.lcam = { ...S.cam, z0: S.cam.z }; // the landing's camera starts where the board's is
+  G2.insW = (1.05 * 344 * screenUnit()) / G2.lcam.z; // a little bigger than the deck in the corner, at this zoom
+  G2.insHome = toLanding(W * 0.46, H * 0.5);
   AB.ready = true;
   artDraw = drawArt;
   invalidate();
