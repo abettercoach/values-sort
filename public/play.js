@@ -852,7 +852,9 @@ function insAt(sx, sy) {
 function placeLanding(order, used) {
   const a = ease(G2.intro);
   const put = (key, artwork, at, src) => { used.add(key); order.push(placeArt(key, artwork, at, src)); };
-  if (a > 0.004) put("black", { ...ARTWORK, items: [{ type: "rect", x: 0, y: 0, w: W, h: H, inks: { 0: Math.round(a * 1000) / 1000 } }] }, { x: 0, y: 0 }, `${W}x${H}:${a.toFixed(3)}`);
+  // The black adds to drum 0 (keeps the darker), so the board's own drum-0 ink stays under it and
+  // shows through as it thins, instead of being covered and snapping back when the black is gone.
+  if (a > 0.004) put("black", { ...ARTWORK, items: [{ type: "rect", x: 0, y: 0, w: W, h: H, mode: "add", inks: { 0: Math.round(a * 1000) / 1000 } }] }, { x: 0, y: 0 }, `${W}x${H}:${a.toFixed(3)}`);
   if (G2.ins && G2.intro > 0.02) {
     const s = insGeom().s;
     for (const c of G2.ins) {
