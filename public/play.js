@@ -356,7 +356,7 @@ ov.addEventListener("pointerdown", (e) => {
   ov.setPointerCapture(e.pointerId);
   const sx = e.clientX, sy = e.clientY, [wx, wy] = toWorld(sx, sy);
   if (onHelp(sx, sy)) { showIntro(G2.introTo < 0.5); return; }
-  if (ART && G2.intro > 0.5 && G2.top && !onPile(sx, sy)) {
+  if (ART && G2.intro > 0.5 && !(G2.top && onPile(sx, sy))) {
     const j = insAt(sx, sy);
     if (j !== null) {
       const c = G2.ins.splice(j, 1)[0]; G2.ins.push(c); // brought to the top
@@ -429,7 +429,7 @@ ov.addEventListener("pointermove", (e) => {
     if (tip || G2.tip) { G2.tip = tip ? { tip, px: sx, py: sy } : null; assemble(); }
     // On the landing, hovering the deck brings it up out of the corner.
     if (ART && G2.intro > 0.5) { const up = onPile(sx, sy) ? 1 : 0; if (up !== G2.deckUpTo) { G2.deckUpTo = up; animate(); } }
-    const onIns = ART && G2.intro > 0.5 && !onPile(sx, sy) && insAt(sx, sy) !== null;
+    const onIns = ART && G2.intro > 0.5 && !(G2.top && onPile(sx, sy)) && insAt(sx, sy) !== null;
     ov.style.cursor = tip ? "default" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
   }
   sendMove();
@@ -783,15 +783,26 @@ function drawArt() {
   // Type still being drawn into the atlas: keep drawing until it's all there.
   if (AB.art.stats.pending) { dirty = true; requestRender(); }
 }
+/** An instruction card's stock: the value cards' counterpart. A value card is paper with a thin black
+ *  edge; an instruction card has a thick black edge with a thin white line inside it. */
+function insStock(a) {
+  const f = a.items[0], E = 14, L = 2.5;
+  return { ...a, items: [{ type: "frame", w: CARD, h: CARD, clip: false, items: [
+    { type: "rect", x: 0, y: 0, w: CARD, h: CARD, corner: 10, swatch: "paper", knockout: true },
+    { ...f, border: undefined },
+    { type: "rect", x: 0, y: 0, w: CARD, h: CARD, corner: 10, stroke: E, inks: { 0: 1 } },
+    { type: "rect", x: E * 0.45, y: E * 0.45, w: CARD - E * 0.9, h: CARD - E * 0.9, corner: 7, stroke: L, swatch: "paper", knockout: true },
+  ] }] };
+}
 /** One instruction card as artwork: its number, then its blocks of text and lists, on a card. */
 function instructionArt(c, n) {
-  const items = [{ type: "text", x: 0, y: 6, w: CARD, h: 64, text: String(n), font: "Fraunces", weight: 900, italic: true, size: 40, inks: { 0: 1 }, inset: 16 }];
+  const items = [{ type: "text", x: 0, y: 6, w: CARD, h: 64, text: String(n), font: "Fraunces", weight: 900, italic: true, size: 40, inks: { 0: 1 }, inset: 28 }];
   let y = 70;
   for (const b of c.blocks) {
     const text = b.type === "list" ? b.items.map((t) => "• " + t).join("\n") : b.text;
-    const lines = text.split("\n").reduce((n, para) => n + Math.max(1, Math.ceil(para.length / 26)), 0);
+    const lines = text.split("\n").reduce((n, para) => n + Math.max(1, Math.ceil(para.length / 24)), 0);
     const h = lines * 22 * 1.3 + 32;
-    items.push({ type: "text", x: 0, y, w: CARD, h, text, font: "Space Grotesk", weight: 400, size: 22, leading: 1.3, inks: { 1: 1 }, inset: 16 });
+    items.push({ type: "text", x: 0, y, w: CARD, h, text, font: "Space Grotesk", weight: 400, size: 22, leading: 1.3, inks: { 1: 1 }, inset: 28 });
     y += h - 16;
   }
   return { schema: "riso-artwork", version: 1, units: "px", swatches: { ink: { inks: { 0: 1 } } },
@@ -853,14 +864,21 @@ function buttonArt(a) {
 async function startArt() {
   const link = document.createElement("link"); link.rel = "stylesheet"; link.href = "fonts-ofl/fonts.css"; document.head.append(link);
   await new Promise((r) => { link.onload = r; link.onerror = r; });
-  const { parseDeck } = await import("./deck.mjs");
-  const env = { artwork: riso.artwork, inks: Object.keys(riso.inks), papers: Object.keys(riso.papers) };
-  const { deck, errors } = parseDeck(await fetch("decks/default.json").then((r) => r.text()), env);
-  if (!deck) { console.warn("deck", errors); return; }
+  let deck, errors;
+  try {
+    const { parseDeck } = await import("./deck.mjs");
+    const env = { artwork: riso.artwork, inks: Object.keys(riso.inks), papers: Object.keys(riso.papers) };
+    ({ deck, errors } = parseDeck(await fetch("decks/default.json").then((r) => r.text()), env));
+  } catch (e) { errors = [{ path: "", message: String(e.message || e) }]; }
+  if (!deck) {
+    console.warn("deck", errors);
+    toast("The deck didn't load: " + errors.map((e) => (e.path ? e.path + ": " : "") + e.message).join("; ").slice(0, 200));
+    return;
+  }
   AB.deckFile = deck;
   AB.cards = deck.values.map((v) => riso.artwork.parse(cardArt(v.card)).artwork);
   // The instruction pile: the cover on top, then the instruction cards in order beneath it.
-  AB.ins = [deck.cover && cardArt(deck.cover), ...deck.instructions.map((c, n) => cardArt(instructionArt(c, n + 1)))].filter(Boolean).map((a) => riso.artwork.parse(a).artwork);
+  AB.ins = [deck.cover && insStock(deck.cover), ...deck.instructions.map((c, n) => insStock(instructionArt(c, n + 1)))].filter(Boolean).map((a) => riso.artwork.parse(a).artwork);
   const tilt = [1.5, -2, 3, -1, 2.5, -3, 1, -2.5];
   G2.ins = AB.ins.map((_, j) => ({ j, x: 0, y: 0, rot: tilt[j % tilt.length], home: true })).reverse(); // drawn bottom to top
   // Every face the cards and screens name, loaded before any type is laid out.
