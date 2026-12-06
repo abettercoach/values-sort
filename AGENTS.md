@@ -81,7 +81,7 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 | `public/fonts-ofl/` | Free fonts the cards use, self-hosted (SIL OFL; licenses in each folder) |
 | `public/riso-strands-artwork.js` | riso.strands' artwork package, vendored with the press |
 | `public/deck.mjs` / `public/decks/` | The deck file format and checker (browser and Node) / decks, the stand-in default |
-| `public/make.html` / `public/make.mjs` | The deck maker (`/make`): home so far, your decks kept in the browser |
+| `public/make.html` / `public/make*.mjs` | The deck maker (`/make`): home (`make.mjs`), the deck screen (`make-deck.mjs`), its press (`make-print.mjs`), your decks in the browser (`make-store.mjs`) |
 | `public/compare.html` | Development page: the room's renderer and riso.artwork side by side |
 | `test/` | Tests for `public/` modules (`node --test`) |
 | `reference/` | The full Riso Room editor, UI sketches, and the 117-card deck board (not deployed) |

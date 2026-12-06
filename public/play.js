@@ -26,8 +26,11 @@ const COMPANY = { line: [1097, 121, 1390], right: true, text: "You have company.
 const REFLECTION = "Look at the cards you marked.\n\nWhat do they have in common? Which one would you act on this week?";
 // The deck this board is for: /play/<deck id>; any other address is the default deck's board.
 const DECK_ID = /^\/play\/([a-z0-9][a-z0-9-]{0,39})$/.exec(location.pathname)?.[1] ?? "default";
+// "play this deck" from the maker, for a deck kept in this browser: /play/default?try=<its local id>.
+// It's read from the maker's storage and played alone: never in the room, so nobody else sees it.
+const TRY = new URLSearchParams(location.search).get("try");
 // Your sort is kept per deck, in this browser (the default deck's under the key it always had).
-const STORE_KEY = DECK_ID === "default" ? "values-sort-1" : "values-sort-1:" + DECK_ID;
+const STORE_KEY = TRY ? "values-sort-1:try:" + TRY : DECK_ID === "default" ? "values-sort-1" : "values-sort-1:" + DECK_ID;
 
 const G2 = {
   deck: null, // the cards you're dealt: { name, objects } in card units (drawn as artwork: the deck file's values, objects empty)
@@ -1179,9 +1182,16 @@ async function loadDeckFile() {
     // Versioned, so a browser that cached an older (or wrongly typed) copy fetches it afresh.
     const { parseDeck, dealt } = await import("./deck.mjs?v=" + DECK_MODULE_VERSION);
     const env = { artwork: riso.artwork, inks: Object.keys(riso.inks), papers: Object.keys(riso.papers) };
-    const r = await fetch(`decks/${DECK_ID}.json`);
-    if (!r.ok) throw new Error(r.status === 404 ? "there's no deck here" : "the server answered " + r.status);
-    ({ deck, errors } = parseDeck(await r.text(), env, { untrusted: DECK_ID !== "default" }));
+    if (TRY) {
+      let mine = null;
+      try { mine = JSON.parse(localStorage.getItem("values-sort-maker-1"))?.decks?.find((d) => d?.lid === TRY); } catch {}
+      if (!mine) throw new Error("that deck isn't in this browser");
+      ({ deck, errors } = parseDeck(mine.deck, env));
+    } else {
+      const r = await fetch(`decks/${DECK_ID}.json`);
+      if (!r.ok) throw new Error(r.status === 404 ? "there's no deck here" : "the server answered " + r.status);
+      ({ deck, errors } = parseDeck(await r.text(), env, { untrusted: DECK_ID !== "default" }));
+    }
     if (deck) AB.values = dealt(deck);
   } catch (e) { errors = [{ path: "", message: String(e.message || e) }]; }
   if (deck) return deck;
@@ -1322,7 +1332,7 @@ function onRoom(m) {
 
 /** Joins this deck's room (one for everyone playing the deck). Without it the game is single-player, as before. */
 async function playConnect() {
-  if (COMPARE) return; // compare.html: on its own, not in the shared room
+  if (COMPARE || TRY) return; // compare.html, or a deck tried from the maker: on its own, not in the shared room
   while (!G2.deck) await new Promise((r) => setTimeout(r, 50));
   if (!/^https?:$/.test(location.protocol)) return; // opened as a file
   let wait = 1000;

@@ -111,11 +111,16 @@ key that updates it at the same link; every published deck is listed.
 2. ~~The server keeps public decks (publish, list, fetch), in memory for the prototype.~~ Done (above). The
    owner approved this for the prototype; a privacy discussion comes before any release (rule 3).
 3. The maker: home (your decks, public decks), deck view, the press panel with a live reprint, publish and
-   "Play this deck". **Home is built** (`/make`, `public/make.html` + `make.mjs`; storyboard "the maker's
-   home" on the owner's board): your decks in this browser (`values-sort-maker-1`), New deck (blank or a
-   copy of the default), open a deck file, the public list. Each square is a still printed by one hidden
-   press, deck after deck. Not yet: clicking a deck (the deck screen is next), the standard instruction
-   cards for a blank deck, deleting a deck.
+   "Play this deck". **Home and the deck screen are built** (`/make`; storyboards "the maker's home" and "a deck in
+   the maker" on the owner's board). `make.mjs` home and routing (`#deck/<local id>`, `#public/<id>`),
+   `make-deck.mjs` the deck screen, `make-print.mjs` the one hidden press that prints every still,
+   `make-store.mjs` your decks in this browser (`values-sort-maker-1`). The deck screen: select a value
+   to edit word, meaning, hidden; drag to reorder; new value (a plain card of its word); the press
+   panel reprints the cards; public (POST/PUT/DELETE /decks, the key kept in this browser); … rename,
+   save a deck file, delete; someone else's deck with "make my copy". "play this deck" opens your deck
+   alone at `/play/default?try=<local id>` (play.js reads it from the maker's storage; no room). Not yet:
+   the card editor (double-click a card or "edit card" says it comes next), editing instruction cards,
+   the standard instruction cards.
 4. The maker: cover and instruction card editing.
 5. The card editor.
 

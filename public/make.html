@@ -6,18 +6,23 @@
 <title>Values Sort · deck maker</title>
 <link rel="stylesheet" href="fonts-ofl/fonts.css">
 <style>
-  /* The maker's home: the one plain page. Only the squares are printed (make.mjs). */
-  :root { --page: #e6e5e1; --ink: #23211e; --quiet: #77736c; --square: 200px; }
+  /* The maker. Home is the one plain page; a deck opens on its own paper with black around it.
+     Only the cards are printed (make-print.mjs). */
+  :root { --page: #e6e5e1; --ink: #23211e; --quiet: #77736c; --black: #1d1c1a; --paper: #f5f0e4; --square: 200px; --tile: 150px; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.4 "Fraunces", serif; }
+  body.in-deck { overflow: hidden; }
+  button { font: inherit; }
   main { max-width: 1240px; margin: 0 auto; padding: 24px 32px 80px; }
   header { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1.5px solid var(--quiet); padding-bottom: 20px; }
   h1 { margin: 0; font: italic 900 30px/1.1 "Fraunces", serif; }
   h2 { margin: 36px 0 22px; font: 600 13px/1 "IBM Plex Mono", monospace; letter-spacing: 1.5px; text-transform: uppercase; }
   button.plain { font: 400 20px/1 "Fraunces", serif; color: var(--ink); background: transparent; border: 1.5px solid var(--ink); border-radius: 6px; padding: 12px 22px; cursor: pointer; }
-  button.plain:hover { background: var(--ink); color: var(--page); }
+  button.plain:hover, button.plain.solid { background: var(--ink); color: var(--page); }
+  button.plain.solid:hover { background: #000; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, var(--square)); gap: 40px 48px; }
-  .deck { width: var(--square); }
+  .deck { display: block; width: var(--square); color: inherit; text-decoration: none; border-radius: 4px; }
+  .deck:focus-visible { outline: 2px solid var(--ink); outline-offset: 6px; }
   .square { position: relative; width: var(--square); height: var(--square); }
   .square canvas { position: absolute; display: block; opacity: 0; transition: opacity 0.25s ease-out; }
   .square.printed canvas { opacity: 1; }
@@ -33,8 +38,8 @@
   /* New deck: hover (or a first tap on touch) shows Blank or Default. */
   .new { position: relative; width: var(--square); height: var(--square); border: 1.5px solid var(--ink); border-radius: 3px; background: transparent; cursor: pointer; padding: 0; color: var(--ink); }
   .new .plus { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; transition: opacity 0.15s; }
-  .new .plus b { font: 300 64px/0.8 "Fraunces", serif; }
-  .new .plus span, .new .label { font: 600 11px/1 "IBM Plex Mono", monospace; letter-spacing: 1.5px; text-transform: uppercase; }
+  .new .plus b, .vnew b { font: 300 64px/0.8 "Fraunces", serif; }
+  .new .plus span, .new .label, .caps { font: 600 11px/1 "IBM Plex Mono", monospace; letter-spacing: 1.5px; text-transform: uppercase; }
   .new .label { position: absolute; top: 10px; left: 0; right: 0; text-align: center; color: var(--quiet); opacity: 0; transition: opacity 0.15s; }
   .new .choices { position: absolute; inset: 34px 8px 8px; display: flex; gap: 8px; opacity: 0; pointer-events: none; transition: opacity 0.15s; }
   .new .choices button { flex: 1; font: 400 20px/1 "Fraunces", serif; color: var(--ink); background: transparent; border: 1.5px solid var(--ink); border-radius: 4px; cursor: pointer; }
@@ -48,16 +53,125 @@
     .new:hover .label, .new:hover .choices { opacity: 1; pointer-events: auto; }
   }
 
-  .notice { position: fixed; top: 92px; right: 32px; width: 420px; max-width: calc(100vw - 32px); background: var(--page); border: 2px solid var(--ink); border-radius: 6px; padding: 18px 20px 16px; box-shadow: 7px 7px 0 var(--quiet); }
+  /* ---- a deck: black top bar and band, values on the deck's paper ---- */
+  #deck { position: fixed; inset: 0; display: grid; grid-template: 72px auto 1fr / 220px 1fr; }
+  #deck[hidden] { display: none; }
+  .bar { grid-column: 1 / -1; background: var(--black); color: var(--paper); display: flex; align-items: center; gap: 14px; padding: 0 24px 0 10px; position: relative; }
+  .bar a.back { color: var(--paper); text-decoration: none; font: 400 15px/1 "IBM Plex Mono", monospace; padding: 10px; }
+  .bar .title { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+  #deck-name, .bar input.rename { font: italic 900 26px/1.1 "Fraunces", serif; color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar input.rename { background: transparent; border: 0; border-bottom: 1.5px solid var(--paper); outline: 0; width: min(520px, 100%); padding: 0; }
+  .bar .more { background: none; border: 0; color: var(--paper); font-size: 24px; cursor: pointer; padding: 2px 10px; border-radius: 4px; }
+  .bar .more:hover { background: #ffffff22; }
+  .bar button.t { font: 400 19px/1 "Fraunces", serif; color: var(--paper); background: transparent; border: 1.5px solid var(--paper); border-radius: 6px; padding: 11px 20px; cursor: pointer; white-space: nowrap; }
+  .bar button.t:hover, .bar button.t.on, .bar button.t.solid { background: var(--paper); color: var(--black); }
+  #deck-menu { position: absolute; left: 120px; top: 64px; z-index: 5; width: 260px; background: var(--paper); color: var(--ink); border: 2px solid var(--ink); border-radius: 6px; box-shadow: 7px 7px 0 var(--quiet); padding: 4px 0; }
+  #deck-menu button { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid #0002; padding: 12px 18px; font-size: 19px; color: var(--ink); cursor: pointer; }
+  #deck-menu button:last-child { border-bottom: 0; }
+  #deck-menu button:hover { background: #0000000d; }
+  #deck-menu button[hidden] { display: none; }
+
+  #copybar { grid-column: 2; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 24px 10px 32px; background: var(--paper); border-bottom: 1.5px solid var(--ink); font-size: 18px; }
+  #copybar[hidden] { display: none; }
+  #copybar.changed { background: #f6e3a1; }
+  #copybar button { font-size: 18px; padding: 9px 20px; }
+
+  .band { grid-column: 1; grid-row: 2 / 4; background: var(--black); color: var(--paper); padding: 14px 20px; overflow-y: auto; }
+  .band .caps { margin-bottom: 26px; }
+  .cover-tile { position: relative; width: var(--tile); height: var(--tile); margin: 0 auto 26px; transform: rotate(-2deg); }
+  .ins { display: grid; grid-template-columns: 70px 70px; gap: 22px 10px; justify-content: center; }
+  .ins-card { width: 70px; height: 70px; background: var(--paper); color: var(--ink); border-radius: 4px; display: flex; align-items: center; justify-content: center; font: italic 900 20px/1 "Fraunces", serif; }
+  .ins-card:nth-child(4n+1) { transform: rotate(1.5deg); } .ins-card:nth-child(4n+2) { transform: rotate(-2deg); }
+  .ins-card:nth-child(4n+3) { transform: rotate(2deg); } .ins-card:nth-child(4n) { transform: rotate(-1deg); }
+
+  #values { grid-column: 2; grid-row: 3; overflow-y: auto; padding: 22px 32px 60px; transition: padding 0.2s; }
+  #values.with-strip { padding-bottom: 180px; }
+  #values.with-panel { padding-right: 512px; }
+  #values .caps { color: var(--ink); margin-bottom: 26px; }
+  #grid { position: relative; display: grid; grid-template-columns: repeat(auto-fill, var(--tile)); gap: 40px; padding-top: 10px; }
+  /* A card is its still, clipped to the card (the bleed is cut off). */
+  .vcard, .cover-tile { border-radius: 3px; }
+  .vcard canvas, .cover-tile canvas, .vfloat canvas { position: absolute; left: -6px; top: -6px; width: calc(var(--tile) + 12px); height: calc(var(--tile) + 12px); clip-path: inset(6px round 3px); }
+  .vcard canvas, .cover-tile canvas { opacity: 0; transition: opacity 0.25s ease-out; }
+  .vcard.printed canvas, .cover-tile.printed canvas { opacity: 1; }
+  .vcard { position: relative; width: var(--tile); height: var(--tile); cursor: grab; touch-action: none; transition: transform 0.15s ease-out; outline-offset: -1px; }
+  .vcard:focus-visible { outline: 2px dashed var(--ink); outline-offset: 4px; }
+  @media (hover: hover) { .vcard:not(.ghost):hover { transform: translateY(-10px) rotate(-3deg); outline: 3px solid var(--ink); } }
+  .vcard.sel { outline: 3px solid var(--ink); }
+  .vcard.hidden canvas { opacity: 0.35; }
+  .vcard .hid { position: absolute; top: calc(100% + 6px); left: 0; right: 0; text-align: center; font: 600 10px/1 "IBM Plex Mono", monospace; letter-spacing: 1.5px; text-transform: uppercase; color: var(--quiet); }
+  .vcard.ghost { outline: 1.5px solid #0004; transform: none; }
+  .vcard.ghost canvas, .vcard.ghost .hid { visibility: hidden; }
+  .vfloat { position: fixed; left: 0; top: 0; width: var(--tile); height: var(--tile); z-index: 10; pointer-events: none; outline: 3px solid var(--ink); border-radius: 3px; box-shadow: 0 14px 30px #0003; }
+  #dropbar { position: absolute; width: 4px; background: var(--ink); border-radius: 2px; pointer-events: none; }
+  #dropbar[hidden] { display: none; }
+  .vnew { width: var(--tile); height: var(--tile); border: 1.5px solid var(--ink); border-radius: 5px; background: transparent; color: var(--ink); cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+  .vnew span { font: 600 10px/1 "IBM Plex Mono", monospace; letter-spacing: 1.5px; text-transform: uppercase; }
+  .vnew:hover { border-width: 3px; }
+
+  /* A value selected: the strip along the bottom. */
+  #strip { position: fixed; left: 220px; right: 0; bottom: 0; height: 140px; background: var(--black); color: var(--paper); display: flex; align-items: center; gap: 36px; padding: 0 64px 0 32px; z-index: 4; }
+  #strip[hidden] { display: none; }
+  #strip label.f { display: flex; flex-direction: column; gap: 6px; }
+  #strip input[type=text] { font: 400 22px/1.2 "Fraunces", serif; color: var(--paper); background: transparent; border: 0; border-bottom: 1.5px solid var(--paper); outline: 0; padding: 4px 0; width: 280px; }
+  #strip #s-meaning { width: 420px; font-size: 18px; }
+  #strip input::placeholder { color: #f5f0e477; font-style: italic; }
+  #strip .side { display: flex; flex-direction: column; gap: 12px; }
+  #strip .toggle { display: flex; align-items: center; gap: 10px; font: 400 15px/1 "IBM Plex Mono", monospace; cursor: pointer; }
+  #strip .toggle input { appearance: none; width: 46px; height: 26px; border: 1.5px solid var(--paper); border-radius: 13px; position: relative; cursor: pointer; margin: 0; }
+  #strip .toggle input::after { content: ""; position: absolute; left: 3px; top: 3px; width: 17px; height: 17px; border-radius: 50%; background: var(--paper); transition: left 0.15s; }
+  #strip .toggle input:checked { background: var(--paper); }
+  #strip .toggle input:checked::after { left: 22px; background: var(--black); }
+  #strip button.t { font: 400 16px/1 "Fraunces", serif; color: var(--paper); background: transparent; border: 1.5px solid var(--paper); border-radius: 6px; padding: 10px 16px; cursor: pointer; white-space: nowrap; }
+  #strip button.t:hover { background: var(--paper); color: var(--black); }
+  #s-close { position: absolute; right: 18px; top: 8px; background: none; border: 0; color: var(--paper); font-size: 30px; cursor: pointer; }
+
+  /* The press: a black panel over the right side; the cards behind it reprint. */
+  #panel { position: fixed; right: 0; top: 72px; bottom: 0; width: 480px; background: var(--black); color: var(--paper); padding: 12px 24px 24px; overflow-y: auto; z-index: 3; }
+  #panel[hidden] { display: none; }
+  #panel h3 { margin: 0 0 18px; font: italic 900 26px/1.4 "Fraunces", serif; display: flex; justify-content: space-between; }
+  #panel h3 button { background: none; border: 0; color: var(--paper); font-size: 28px; cursor: pointer; }
+  #panel .caps { margin: 22px 0 14px; }
+  .drum { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .drum .dot { width: 26px; height: 26px; border-radius: 50%; border: 1.5px solid var(--paper); flex: none; }
+  .drum .pass { font: 400 14px/1 "IBM Plex Mono", monospace; width: 56px; }
+  .drum select { font: 400 16px/1 "Fraunces", serif; color: var(--paper); background: var(--black); border: 1.5px solid var(--paper); border-radius: 6px; padding: 7px 8px; width: 170px; }
+  .drum .scr { font: 400 12px/1 "IBM Plex Mono", monospace; color: #f5f0e499; }
+  #p-papers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px 10px; }
+  #p-papers .paper { background: none; border: 0; color: var(--paper); cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 6px; font: 400 11px/1 "IBM Plex Mono", monospace; padding: 0; }
+  #p-papers .sw { width: 92px; height: 30px; border-radius: 3px; border: 1.5px solid transparent; }
+  #p-papers .paper.on .sw { outline: 2.5px solid var(--paper); outline-offset: 3px; }
+  .slider { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; font: 400 13px/1 "IBM Plex Mono", monospace; }
+  .slider span { width: 150px; }
+  .slider input { flex: 1; accent-color: var(--paper); }
+  #p-boil { display: flex; gap: 8px; align-items: center; font: 400 13px/1 "IBM Plex Mono", monospace; }
+  #p-boil span { width: 150px; }
+  #p-boil button { font: 400 14px/1 "IBM Plex Mono", monospace; color: var(--paper); background: none; border: 1.5px solid var(--paper); border-radius: 5px; padding: 8px 12px; cursor: pointer; }
+  #p-boil button.on { background: var(--paper); color: var(--black); }
+  #panel .note { margin-top: 28px; font: 400 12px/1.5 "IBM Plex Mono", monospace; color: #f5f0e499; }
+
+  /* Notices and questions */
+  .notice, .popup { position: fixed; z-index: 20; background: var(--page); border: 2px solid var(--ink); border-radius: 6px; box-shadow: 7px 7px 0 var(--quiet); color: var(--ink); }
+  .notice { top: 92px; right: 32px; width: 420px; max-width: calc(100vw - 32px); padding: 18px 20px 16px; }
   .notice p { margin: 0 0 6px; font-weight: 700; font-size: 20px; }
   .notice code { display: block; font: 400 13px/1.4 "IBM Plex Mono", monospace; color: var(--quiet); overflow-wrap: anywhere; }
   .notice div { text-align: right; margin-top: 14px; }
   .notice button { font-size: 18px; padding: 8px 20px; }
+  .popup { left: 50%; top: 110px; transform: translateX(-50%); width: 560px; max-width: calc(100vw - 32px); padding: 18px 24px 22px; }
+  .popup[hidden], .notice[hidden] { display: none; }
+  .popup h4 { margin: 0 0 14px; font: italic 900 28px/1.2 "Fraunces", serif; }
+  .popup p { margin: 0 0 14px; font-size: 17px; }
+  .popup .link { display: flex; gap: 10px; margin: 0 0 18px; }
+  .popup .link code { flex: 1; border: 1.5px solid var(--ink); border-radius: 8px; padding: 10px 12px; font: 400 15px/1.2 "IBM Plex Mono", monospace; overflow-wrap: anywhere; }
+  .popup .link button { font-size: 18px; padding: 8px 18px; }
+  .popup .buttons { display: flex; gap: 12px; justify-content: flex-end; flex-wrap: wrap; margin-top: 24px; }
+  .popup .buttons button { font-size: 18px; padding: 10px 18px; }
+  .popup .buttons button:first-child { margin-right: auto; }
   #press { position: absolute; left: -10000px; top: 0; }
 </style>
 </head>
 <body>
-<main>
+<main id="home">
   <header>
     <h1>deck maker</h1>
     <button class="plain" id="open">open a deck file</button>
@@ -68,9 +182,63 @@
   <h2>public decks · anyone can play them</h2>
   <div class="grid" id="public"></div>
 </main>
+
+<div id="deck" hidden>
+  <div class="bar">
+    <a class="back" id="deck-back" href="#">‹ decks</a>
+    <div class="title"><span id="deck-name"></span><button class="more" id="deck-more" aria-label="More: rename, save a deck file, delete">…</button></div>
+    <button class="t" id="deck-press">press</button>
+    <button class="t" id="deck-public">public</button>
+    <button class="t solid" id="deck-play">play this deck</button>
+    <div id="deck-menu" hidden>
+      <button id="m-rename" data-mine>rename</button>
+      <button id="m-save">save a deck file</button>
+      <button id="m-delete" data-mine>delete this deck</button>
+    </div>
+  </div>
+  <div id="copybar" hidden>
+    <span>This deck isn't yours. Make a copy to keep your changes.</span>
+    <button class="plain solid" id="copy-make">make my copy</button>
+  </div>
+  <div class="band">
+    <div class="caps">cover + instructions</div>
+    <div id="band-cards"></div>
+  </div>
+  <div id="values">
+    <div class="caps" id="values-head"></div>
+    <div id="grid"><div id="dropbar" hidden></div></div>
+  </div>
+  <div id="strip" hidden>
+    <label class="f"><span class="caps">word</span><input type="text" id="s-word" maxlength="80" autocomplete="off"></label>
+    <label class="f"><span class="caps">meaning</span><input type="text" id="s-meaning" maxlength="2000" placeholder="add what it means, in a line" autocomplete="off"></label>
+    <div class="side">
+      <label class="toggle"><input type="checkbox" id="s-hidden"> hidden in play</label>
+      <button class="t" id="s-remove">remove from deck</button>
+    </div>
+    <div class="side"><button class="t" id="s-design">edit card</button></div>
+    <button id="s-close" aria-label="Close">×</button>
+  </div>
+  <div id="panel" hidden>
+    <h3>press <button id="panel-close" aria-label="Close the press">×</button></h3>
+    <div class="caps">drums · one ink each</div>
+    <div id="p-drums"></div>
+    <div class="caps">paper</div>
+    <div id="p-papers"></div>
+    <div class="caps">texture</div>
+    <label class="slider"><span>ragged edges</span><input type="range" id="p-edges" min="0" max="1" step="0.05"></label>
+    <label class="slider"><span>paper tooth</span><input type="range" id="p-tooth" min="0" max="1" step="0.05"></label>
+    <label class="slider"><span>misregistration</span><input type="range" id="p-registration" min="0" max="1" step="0.05"></label>
+    <div id="p-boil"><span>boil</span><button data-boil="off">off</button><button data-boil="subtle">subtle</button><button data-boil="full">full</button></div>
+    <p class="note">Boil moves on the board as people play; these cards are stills.</p>
+  </div>
+</div>
+
 <div class="notice" id="notice" role="alertdialog" aria-labelledby="notice-title" hidden>
   <p id="notice-title"></p><code id="notice-detail"></code>
   <div><button class="plain" id="notice-ok">ok</button></div>
+</div>
+<div class="popup" id="ask" role="dialog" aria-modal="true" aria-labelledby="ask-title" hidden>
+  <h4 id="ask-title"></h4><div id="ask-body"></div><div class="buttons" id="ask-buttons"></div>
 </div>
 <div id="press" aria-hidden="true"></div>
 <script src="https://cdn.jsdelivr.net/npm/p5@2.4.0/lib/p5.min.js"></script>
