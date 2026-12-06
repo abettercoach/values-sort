@@ -1,16 +1,20 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import WebSocket from "ws";
-import { server } from "./index.js";
-import { clean, LIMITS } from "./room.js";
+import { createServer } from "node:http";
+import { attachRoom, clean, LIMITS } from "./room.js";
+
+// The relay on a bare server that knows two decks.
+const server = createServer((req, res) => res.end());
+attachRoom(server, { hasDeck: (id) => id === "default" || id === "other" });
 
 let port;
 before(() => new Promise((ok) => server.listen(0, () => ((port = server.address().port), ok()))));
 after(() => new Promise((ok) => { server.closeAllConnections?.(); server.close(ok); }));
 
 // A test client that queues what it receives.
-function client(origin = `http://127.0.0.1:${port}`) {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/room`, { origin });
+function client(origin = `http://127.0.0.1:${port}`, path = "/room/default") {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, { origin });
   const inbox = [], waiting = [];
   ws.on("message", (d) => {
     const m = JSON.parse(d);
@@ -81,6 +85,26 @@ test("oversized messages close the sender's connection", async () => {
 test("other sites can't open the room", async () => {
   const a = client("https://evil.example");
   await assert.rejects(a.opened);
+});
+
+test("each deck has its own room", async () => {
+  const a = client(); await a.opened; await a.next("hello");
+  a.send(CARDS);
+  const b = client(undefined, "/room/other"); await b.opened;
+  assert.deepEqual((await b.next("hello")).peers, {});
+  a.send({ t: "move", drag: null, cur: [1, 1] });
+  await b.none("move");
+  b.send({ t: "cards", c: "#00aa88", cards: [] });
+  await a.none("cards");
+  a.ws.close();
+  await b.none("leave");
+  b.ws.close();
+});
+
+test("there's no room without a deck", async () => {
+  for (const path of ["/room", "/room/", "/room/nope", "/room/default/x", "/other"]) {
+    await assert.rejects(client(undefined, path).opened, path);
+  }
 });
 
 test("clean() rounds out the protocol", () => {

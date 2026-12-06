@@ -24,10 +24,13 @@ const TIPS = [
 ];
 const COMPANY = { line: [1097, 121, 1390], right: true, text: "You have company.\n\nOther people are sorting their own decks on this same board. You see their cursors and their cards, each in their own ink.\n\nYou can't move their cards, and they can't move yours." };
 const REFLECTION = "Look at the cards you marked.\n\nWhat do they have in common? Which one would you act on this week?";
-const STORE_KEY = "values-sort-1";
+// The deck this board is for: /play/<deck id>; any other address is the default deck's board.
+const DECK_ID = /^\/play\/([a-z0-9][a-z0-9-]{0,39})$/.exec(location.pathname)?.[1] ?? "default";
+// Your sort is kept per deck, in this browser (the default deck's under the key it always had).
+const STORE_KEY = DECK_ID === "default" ? "values-sort-1" : "values-sort-1:" + DECK_ID;
 
 const G2 = {
-  deck: null, // the cards: { name, objects } in card units
+  deck: null, // the cards you're dealt: { name, objects } in card units (drawn as artwork: the deck file's values, objects empty)
   scene: null, // landing page, pile, help button, end card, from the sketches
   me: { color: null, order: [], placed: {}, savedAt: 0 },
   ws: null, sentCards: "", moveAt: 0, moveTimer: null, // the shared room (server/room.js)
@@ -755,7 +758,7 @@ function adopt(st) {
 const ART = new URLSearchParams(location.search).get("art") !== "0"; // prototype: artwork by default; ?art=0 for the room's renderer
 if (ART) landingDrum = true; // the landing's black gets its own drum (see buildPress)
 const DECK_MODULE_VERSION = "0.1"; // bump when public/deck.mjs changes
-const AB = { art: null, cards: null, ready: false, owner: new WeakMap(), placed: new Map(), src: new Map(), at: new Map(), order: [] };
+const AB = { art: null, cards: null, values: null, ready: false, owner: new WeakMap(), placed: new Map(), src: new Map(), at: new Map(), order: [] };
 const ARTWORK = { schema: "riso-artwork", version: 1, units: "px" };
 
 /** A card's artwork on its stock: paper a little wider than the printed edge, turned with it. */
@@ -1109,26 +1112,44 @@ function buttonArt(a) {
   }
   return { ...ARTWORK, items };
 }
-/** Loads the deck file and the fonts, then takes over drawing. */
-async function startArt() {
-  const link = document.createElement("link"); link.rel = "stylesheet"; link.href = "fonts-ofl/fonts.css"; document.head.append(link);
-  await new Promise((r) => { link.onload = r; link.onerror = r; });
+/** Fetches and checks this board's deck file; null (with a message) if it can't be read. Only the
+ *  default deck ships with the app: any other was written by someone else, so it's read as untrusted. */
+async function loadDeckFile() {
   let deck, errors;
   try {
     // Versioned, so a browser that cached an older (or wrongly typed) copy fetches it afresh.
-    const { parseDeck } = await import("./deck.mjs?v=" + DECK_MODULE_VERSION);
+    const { parseDeck, dealt } = await import("./deck.mjs?v=" + DECK_MODULE_VERSION);
     const env = { artwork: riso.artwork, inks: Object.keys(riso.inks), papers: Object.keys(riso.papers) };
-    ({ deck, errors } = parseDeck(await fetch("decks/default.json").then((r) => r.text()), env));
+    const r = await fetch(`decks/${DECK_ID}.json`);
+    if (!r.ok) throw new Error(r.status === 404 ? "there's no deck here" : "the server answered " + r.status);
+    ({ deck, errors } = parseDeck(await r.text(), env, { untrusted: DECK_ID !== "default" }));
+    if (deck) AB.values = dealt(deck);
   } catch (e) { errors = [{ path: "", message: String(e.message || e) }]; }
+  if (deck) return deck;
+  console.warn("deck", errors);
+  toast("The deck didn't load: " + errors.map((e) => (e.path ? e.path + ": " : "") + e.message).join("; ").slice(0, 200));
+  return null;
+}
+/** The room's press settings with the deck's own press over them. The deck names what a maker
+ *  chooses; the rest (print order, each drum's misregistration, seed, quality) stays the app's. */
+function deckPress(base, p) {
+  return {
+    ...base, inks: p.inks.slice(), paper: p.paper, screens: p.screens.slice(),
+    drums: p.drums.map((d, i) => ({ ...base.drums[i], lpi: d.lpi, angle: d.angle, density: d.density })),
+    fx: { ...base.fx, edges: p.texture.edges, tooth: p.texture.tooth }, slop: p.texture.registration, boil: p.texture.boil,
+  };
+}
+/** Loads the fonts the deck names, then takes over drawing. */
+async function startArt(deck) {
   if (!deck) {
-    console.warn("deck", errors);
-    toast("The deck didn't load: " + errors.map((e) => (e.path ? e.path + ": " : "") + e.message).join("; ").slice(0, 200));
     // Without the deck there's no landing to show: leave it, so the board pans and zooms.
     G2.intro = G2.introTo = 0; assemble();
     return;
   }
+  const link = document.createElement("link"); link.rel = "stylesheet"; link.href = "fonts-ofl/fonts.css"; document.head.append(link);
+  await new Promise((r) => { link.onload = r; link.onerror = r; });
   AB.deckFile = deck;
-  AB.cards = deck.values.map((v) => riso.artwork.parse(cardArt(v.card)).artwork);
+  AB.cards = AB.values.map((v) => riso.artwork.parse(cardArt(v.card)).artwork);
   // Every face the cards and screens name, loaded before any type is laid out.
   const faces = new Set();
   const walk = (o) => { if (Array.isArray(o)) o.forEach(walk); else if (o && typeof o === "object") { if (o.type === "text" || o.t === "text") faces.add(`${o.italic ? "italic " : ""}${o.weight ?? 500} 16px "${o.font || UI_FONT}"`); Object.values(o).forEach(walk); } };
@@ -1176,11 +1197,15 @@ function startCompare() {
 }
 
 async function startPlay() {
-  const [deck, scene] = await Promise.all([fetch("cards.json").then((r) => r.json()), fetch("scenes.json").then((r) => r.json())]);
-  G2.deck = deck.cards; G2.scene = scene;
-  // Black on paper, four passes, as the cards were drawn.
+  // cards.json: the room's swatches, fonts and press settings (and, for ?art=0, the cards as room objects).
+  const [deck, scene, file] = await Promise.all([fetch("cards.json").then((r) => r.json()), fetch("scenes.json").then((r) => r.json()), ART ? loadDeckFile() : null]);
+  // Drawn as artwork, the cards are the deck file's values: the room only needs each card's frame.
+  // If the deck didn't load, the default deck's board still shows the room's cards; any other is empty.
+  G2.deck = file ? AB.values.map((v) => ({ name: v.word, objects: [] })) : ART && DECK_ID !== "default" ? [] : deck.cards;
+  G2.scene = scene;
   S.swatches = deck.swatches; S.fonts = deck.fonts || [];
   if (deck.press) S.press = deck.press;
+  if (file) S.press = deckPress(S.press, file.press);
   S.press.view = "print";
   G2.boil = boilLevel(S.press.boil);
   S.press.boil = false; // still while loading: boilWhenSettled() turns it on
@@ -1192,7 +1217,7 @@ async function startPlay() {
   G2.intro = G2.introTo = 1;
   if (COMPARE) startCompare();
   assemble(); cameraMoved();
-  if (ART) await startArt();
+  if (ART) await startArt(file);
   boilWhenSettled();
 }
 
@@ -1234,14 +1259,14 @@ function onRoom(m) {
   assemble();
 }
 
-/** Joins the shared room (one for everyone). Without it the game is single-player, as before. */
+/** Joins this deck's room (one for everyone playing the deck). Without it the game is single-player, as before. */
 async function playConnect() {
   if (COMPARE) return; // compare.html: on its own, not in the shared room
   while (!G2.deck) await new Promise((r) => setTimeout(r, 50));
   if (!/^https?:$/.test(location.protocol)) return; // opened as a file
   let wait = 1000;
   const open = () => {
-    const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/room");
+    const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/room/" + DECK_ID);
     ws.onopen = () => { wait = 1000; G2.ws = ws; G2.sentCards = ""; share(); };
     ws.onmessage = (e) => { try { onRoom(JSON.parse(e.data)); } catch {} };
     ws.onclose = () => {

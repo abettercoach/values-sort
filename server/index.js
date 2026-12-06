@@ -1,5 +1,5 @@
-// values-sort server: serves the static site in public/ and runs the shared room's
-// WebSocket relay at /room (ADR-0003, server/room.js).
+// values-sort server: serves the static site in public/, each deck's board at /play/<deck>, and
+// runs the rooms' WebSocket relay at /room/<deck> (ADR-0003, server/room.js).
 //
 // Privacy (AGENTS.md hard rule 3): this server logs no requests and stores nothing about
 // players. The only log line is the startup message.
@@ -10,11 +10,13 @@ import { stat } from "node:fs/promises";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { attachRoom } from "./room.js";
+import { createDecks } from "./decks.js";
 
 const ROOT = resolve(fileURLToPath(new URL("../public", import.meta.url)));
 // Licensed fonts can live outside the repo: set FONTS_DIR to serve /fonts/ from there.
 const FONTS = resolve(process.env.FONTS_DIR || join(ROOT, "fonts"));
 const PORT = Number(process.env.PORT) || 8000;
+const decks = createDecks(join(ROOT, "decks"));
 
 const TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -40,6 +42,8 @@ function inside(base, urlPath) {
 }
 
 function resolvePath(pathname) {
+  // A deck's board is the game's page; the page reads the deck's id from its address.
+  if (pathname.startsWith("/play/")) return decks.has(pathname.slice("/play/".length)) ? join(ROOT, "index.html") : null;
   if (pathname.startsWith("/fonts/")) return inside(FONTS, pathname.slice("/fonts".length));
   return inside(ROOT, pathname.endsWith("/") ? pathname + "index.html" : pathname);
 }
@@ -86,7 +90,7 @@ export const server = createServer(async (req, res) => {
   createReadStream(file).pipe(res);
 });
 
-attachRoom(server);
+attachRoom(server, { hasDeck: decks.has });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   server.listen(PORT, () => console.log(`values-sort listening on port ${PORT}`));

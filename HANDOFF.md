@@ -28,6 +28,25 @@ checks it in the browser and in Node; tests in `test/deck.test.js`. The stand-in
 `public/decks/default.json`, built from today's cards by `tools/build-deck.mjs` (the owner will supply the
 real one). When `deck.mjs` changes, bump `DECK_MODULE_VERSION` in `play.js` (browsers cache modules).
 
+### One board per deck (prototype branch)
+
+- **Addresses:** `/play/<deck id>` is a deck's board (the game's page; `<base href="/">` keeps its files
+  loading from the root). `/` is the default deck's board, the same as `/play/default`. The deck's file is
+  `/decks/<id>.json`; an id is lowercase letters, digits and hyphens, up to 40. An unknown deck is a 404.
+- **Server:** `server/decks.js` lists the decks that exist (for now the files in `public/decks/`);
+  `server/room.js` keeps one room per deck at `/room/<id>`, only for decks that exist. A room holds up to
+  200 players, all rooms together 2,000; a card list holds up to 300 cards (the deck format's limit).
+- **Game:** `DECK_ID` comes from the address. Drawn as artwork, the game deals the deck file's values
+  (`dealt()`: hidden ones left out) and prints in the deck's press (`deckPress`: the deck's inks, paper,
+  screens, drums and texture over the room's settings from `cards.json`). Any deck but the default is read
+  as untrusted. `cards.json` still supplies the swatches, the fonts, the rest of the press, and the cards
+  for `?art=0` (default deck only).
+- **Your sort** is saved per deck: `values-sort-1` for the default deck (as before), `values-sort-1:<id>`
+  for any other.
+- **Known limit:** a sort and the room's presence name cards by their place in the dealt list. If a deck's
+  values change (step 2 lets a deck be published again), saved sorts and other players' cards can point at
+  the wrong card. Naming cards by value id would fix it; undecided.
+
 ### The player landing (prototype branch, `public/play.js`)
 
 - **Page:** one dusty pass of black, printed on a drum the app adds after the deck's own (`landingDrum` in
@@ -63,7 +82,7 @@ real one). When `deck.mjs` changes, bump `DECK_MODULE_VERSION` in `play.js` (bro
 
 ### Next, in order
 
-1. One board per deck: the game at `/play/<deck>`, a room per deck on the relay.
+1. ~~One board per deck: the game at `/play/<deck>`, a room per deck on the relay.~~ Done (above).
 2. The server keeps public decks (publish, list, fetch), in memory for the prototype. The owner approved
    this for the prototype; a privacy discussion comes before any release (rule 3).
 3. The maker: home (your decks, public decks), deck view, the press panel with a live reprint, publish and

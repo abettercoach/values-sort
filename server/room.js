@@ -1,8 +1,9 @@
-// The shared room (ADR-0003, #10): one room for everyone. Each player sends their presence and
-// the relay forwards it to everyone else. Everything lives in memory and is gone when a player
-// disconnects. Privacy (AGENTS.md hard rule 3): nothing is logged or stored. No messages, ids or IPs.
+// The shared rooms (ADR-0003, #10): one room per deck, for everyone playing that deck. Each player
+// sends their presence and the relay forwards it to everyone else in the room. Everything lives in
+// memory and is gone when a player disconnects; a room is gone when its last player leaves.
+// Privacy (AGENTS.md hard rule 3): nothing is logged or stored. No messages, ids or IPs.
 //
-// Protocol, JSON over one WebSocket at /room:
+// Protocol, JSON over one WebSocket at /room/<deck id>:
 //   client → server  { t: "cards", c, cards: [[i, x, y, rot, hl], ...] }   when cards or ink change
 //                    { t: "move", drag: [i, x, y, scale, rot] | null, cur: [x, y] | null }   ≤ 30/s
 //   server → client  { t: "hello", peers: { id: { c, cards, drag, cur } } }   on connect
@@ -12,9 +13,10 @@ import { randomBytes } from "node:crypto";
 import { WebSocketServer } from "ws";
 
 export const LIMITS = {
-  maxPayload: 16 * 1024, // 117 cards at ~40 bytes each is ~5 KB
-  maxPeers: 200,
-  maxCards: 117, // the deck board's size; the client also checks against its own deck
+  maxPayload: 32 * 1024, // 300 cards at ~40 bytes each is ~12 KB
+  maxPeers: 200, // in one room
+  maxPeersTotal: 2000, // in all rooms together
+  maxCards: 300, // the most values a deck holds (public/deck.mjs); the client also checks against its own deck
   ratePerSecond: 60, // twice the client's 30/s, to absorb bursts
   burst: 120,
   pingMs: 30_000,
@@ -59,24 +61,33 @@ function sameOrigin(req) {
   }
 }
 
-export function attachRoom(server) {
+/**
+ * @param {import("node:http").Server} server
+ * @param {{ hasDeck: (id: string) => boolean }} options Only decks that exist have a room.
+ */
+export function attachRoom(server, { hasDeck }) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: LIMITS.maxPayload });
-  const peers = new Map(); // ws -> { id, c, cards, drag, cur, tokens, last, alive }
-
-  const others = (except, data) => {
-    for (const [ws] of peers) if (ws !== except && ws.readyState === ws.OPEN) ws.send(data);
-  };
+  const rooms = new Map(); // deck id -> Map(ws -> { id, c, cards, drag, cur, tokens, last, alive })
+  let total = 0;
 
   server.on("upgrade", (req, socket, head) => {
     const path = new URL(req.url, "http://x").pathname;
-    if (path !== "/room" || !sameOrigin(req) || peers.size >= LIMITS.maxPeers) {
+    const deck = path.startsWith("/room/") ? path.slice("/room/".length) : null;
+    const full = total >= LIMITS.maxPeersTotal || (rooms.get(deck)?.size ?? 0) >= LIMITS.maxPeers;
+    if (deck === null || !hasDeck(deck) || !sameOrigin(req) || full) {
       socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
       return socket.destroy();
     }
-    wss.handleUpgrade(req, socket, head, (ws) => join(ws));
+    wss.handleUpgrade(req, socket, head, (ws) => join(ws, deck));
   });
 
-  function join(ws) {
+  function join(ws, deck) {
+    let peers = rooms.get(deck);
+    if (!peers) rooms.set(deck, (peers = new Map()));
+    total++;
+    const others = (except, data) => {
+      for (const [w] of peers) if (w !== except && w.readyState === w.OPEN) w.send(data);
+    };
     const me = { id: randomBytes(6).toString("base64url"), c: null, cards: [], drag: null, cur: null,
       tokens: LIMITS.burst, last: Date.now(), alive: true };
     const snapshot = {};
@@ -114,13 +125,15 @@ export function attachRoom(server) {
     ws.on("error", () => {}); // e.g. an oversized message; the socket closes, and nothing is logged
     ws.on("close", () => {
       peers.delete(ws);
+      total--;
+      if (!peers.size && rooms.get(deck) === peers) rooms.delete(deck);
       if (me.c) others(ws, JSON.stringify({ t: "leave", id: me.id }));
     });
   }
 
   // Drop connections that stopped answering.
   const timer = setInterval(() => {
-    for (const [ws, p] of peers) {
+    for (const peers of rooms.values()) for (const [ws, p] of peers) {
       if (!p.alive) { ws.terminate(); continue; }
       p.alive = false;
       ws.ping();
@@ -129,5 +142,5 @@ export function attachRoom(server) {
   timer.unref();
   server.on("close", () => clearInterval(timer));
 
-  return { wss, peers };
+  return { wss, rooms };
 }

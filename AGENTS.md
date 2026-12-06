@@ -69,8 +69,9 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 ## Repo map
 | Path | What |
 |---|---|
-| `server/index.js` | The Node server: serves `public/` and `/healthz`. Logs no requests. |
-| `server/room.js` | The shared room: WebSocket relay at `/room`, protocol at the top of the file. Memory only, logs nothing. |
+| `server/index.js` | The Node server: serves `public/`, each deck's board at `/play/<deck>`, and `/healthz`. Logs no requests. |
+| `server/room.js` | The shared rooms, one per deck: WebSocket relay at `/room/<deck>`, protocol at the top of the file. Memory only, logs nothing. |
+| `server/decks.js` | The decks the server knows (the files in `public/decks/`) |
 | `public/` | The site: static files, no build |
 | `public/index.html` | Riso Room (canvas + press) in "play" mode |
 | `public/play.js` | The game: pile, dragging, halos, cursors, popups, finish, saving, `playConnect()` |

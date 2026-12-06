@@ -60,6 +60,16 @@ test("refuses paths outside public/", async () => {
   }
 });
 
+test("a deck's board is the game's page; an unknown deck is not found", async () => {
+  const r = await get("/play/default");
+  assert.equal(r.status, 200);
+  assert.match(r.headers["content-type"], /text\/html/);
+  assert.match(r.body, /<base href="\/">/); // so the page's files load from the site's root
+  for (const p of ["/play/nope", "/play/", "/play/default/", "/play/default.json", "/play/Default"]) {
+    assert.equal((await get(p)).status, 404, p);
+  }
+});
+
 test("missing files, folders and other methods", async () => {
   assert.equal((await get("/nope.js")).status, 404);
   assert.equal((await get("/fonts")).status, 404);
