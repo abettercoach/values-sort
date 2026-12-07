@@ -51,6 +51,7 @@ const G2 = {
   lit: new Set(), // card instances put down during the landing: at full ink while the black is still thinning
   flipped: new Set(), // your cards turned over to their definition (only you see them so; not saved)
   flip: null, // { i, at }: a card turning over
+  lift: { i: null, v: 0, at: 0 }, // the corner shown, and how far it's lifted (0 to 1), easing to cornerCard()
   hoverCard: null, tapCard: null, // your card under the mouse; your card last tapped (touch): its corner lifts
   turns: new Map(), // value index -> { from, at }: cards easing into their turn after being put down
   deckUp: 0, deckUpTo: 0, // how far the deck has risen out of the corner on the landing (0 peeking, 1 up)
@@ -313,13 +314,27 @@ function cornerCard() {
   const i = G2.hoverCard ?? G2.tapCard;
   return i !== null && i in G2.me.placed && hasMeaning(i) && !myCardCovered(i) ? i : null; // only a card on top
 }
-/** The lifted corner on screen: the card's bottom right corner c, its sides' directions ex, ey, the fold's size f. */
-function cornerGeom(i) {
+const LIFT_MS = 140;
+/** Eases the shown corner toward cornerCard(): down on the old card first, then up on the new one. True while moving. */
+function liftStep() {
+  const L = G2.lift, want = cornerCard(), now = performance.now(), dt = L.at ? Math.min(50, now - L.at) : 0, d = dt / LIFT_MS;
+  if (want !== L.i) { if (L.i !== null && L.v > 0) L.v = Math.max(0, L.v - d); else { L.i = want; L.v = 0; } }
+  else if (want !== null) L.v = Math.min(1, L.v + d);
+  const moving = want !== L.i || (want !== null && L.v < 1);
+  L.at = moving ? now : 0;
+  return moving;
+}
+/** The card whose corner is showing (lifting, lifted or folding back), or null; and how far, eased. */
+const liftShown = () => (G2.lift.i !== null && G2.lift.v > 0 && G2.lift.i in G2.me.placed ? G2.lift.i : null);
+const liftK = () => ease(G2.lift.v);
+/** The lifted corner on screen: the card's bottom right corner c, its sides' directions ex, ey, the fold's size f
+ *  (times k, as it lifts). */
+function cornerGeom(i, k = 1) {
   const b = G2.inst.get("me:" + i)?.box;
   if (!b) return null;
   const dip = flipDip(i), z = S.cam.z, cx = (b.cx - S.cam.x) * z, cy = (b.cy - S.cam.y) * z, h = (b.s * z * dip) / 2, t = ((b.rot || 0) * Math.PI) / 180;
   const ex = [Math.cos(t), Math.sin(t)], ey = [-Math.sin(t), Math.cos(t)];
-  const f = Math.min(36 * screenUnit(), (b.s * z) / 2 * 0.4) * dip; // about a fingertip, less on a small card; shrinks as the card turns
+  const f = Math.min(36 * screenUnit(), (b.s * z) / 2 * 0.4) * dip * k; // about a fingertip, less on a small card; shrinks as the card turns
   return { c: [cx + (ex[0] + ey[0]) * h, cy + (ex[1] + ey[1]) * h], ex, ey, f, rot: b.rot || 0, cx, cy, s: 2 * h };
 }
 /** Whether a screen point is on the lifted corner (a little more than the fold, to be easy to hit). */
@@ -331,7 +346,7 @@ function onCorner(sx, sy) {
 }
 /** The fold, screen artwork: the corner cut away to the board, the flap turned up over the card. */
 function cornerArt(i) {
-  const g = cornerGeom(i);
+  const g = cornerGeom(i, liftK());
   if (!g) return null;
   const { c, ex, ey, f } = g, P = (u, v) => [c[0] - ex[0] * u - ey[0] * v, c[1] - ex[1] * u - ey[1] * v];
   const tri = (pts) => { const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]), x = Math.min(...xs), y = Math.min(...ys); return { type: "triangle", x, y, w: Math.max(1, Math.max(...xs) - x), h: Math.max(1, Math.max(...ys) - y), points: pts.flat().map((v) => Math.round(v * 10) / 10) }; };
@@ -1012,6 +1027,7 @@ function drawArt() {
       return best;
     };
   }
+  if (liftStep()) { dirty = true; requestRender(); } // the corner lifting or folding back: next frame too
   const z = S.cam.z, order = [], used = new Set(), seen = new Set();
   // Bare paper first, pinned too, so the paper's texture stays still between the cards.
   used.add("paper");
@@ -1039,14 +1055,14 @@ function drawArt() {
       if (t >= 1) G2.flip = null;
       else { dip = 1 - 0.14 * Math.sin(Math.PI * t); if (t < 0.5) back = !back; }
     }
-    const cut = mine && cornerCard() === c.i ? cornerGeom(c.i) : null; // its corner lifted: cut away
+    const cut = mine && liftShown() === c.i ? cornerGeom(c.i, liftK()) : null; // its corner lifted: cut away
     const sd = s * dip, art = cut ? cornered(c.i, back, cut.f / sd) : back ? backArt(c.i) : f >= 1 ? AB.cards[c.i] : fadedCard(c.i, f);
     order.push(placeArt(key, art, { x: (b.cx - S.cam.x) * z - (CARD / 2) * sd, y: (b.cy - S.cam.y) * z - (CARD / 2) * sd, scale: sd, rotate: b.rot || 0 }, `${c.i}:${f}:${back ? "back" : "front"}:${cut ? Math.round(cut.f / sd) : ""}`));
   }
   flush();
   if (!landing) placeLanding(order, used);
   // The lifted corner's flap, over its card (last: a card being pressed is drawn over everything else).
-  const ci = cornerCard(), fold = ci !== null && cornerArt(ci);
+  const ci = liftShown(), fold = ci !== null && cornerArt(ci);
   if (fold) { used.add("corner"); order.push(placeArt("corner", fold, { x: 0, y: 0 }, JSON.stringify(fold))); }
   for (const [k, pl] of AB.placed) if (!used.has(k)) { pl.remove(); AB.placed.delete(k); AB.src.delete(k); AB.at.delete(k); }
   // Reordered only when the order changed.
