@@ -1321,7 +1321,8 @@ async function startPlay() {
   S.press.view = "print";
   G2.boil = boilLevel(S.press.boil);
   S.press.boil = false; // still while loading: boilWhenSettled() turns it on
-  buildPress(); afterInkChange(); loadFonts();
+  buildPress(); afterInkChange();
+  const fontsIn = loadFonts(); // Zorzal and Sato: in before the instruction cards are measured (startArt)
   let st = null;
   try { st = JSON.parse(localStorage.getItem(STORE_KEY) || "null"); } catch {}
   if (!adopt(st)) G2.me = fresh();
@@ -1330,7 +1331,7 @@ async function startPlay() {
   if (COMPARE) startCompare();
   if (!ART) G2.intro = G2.introTo = 0; // the room's renderer (?art=0) has no landing: straight to the board
   assemble(); cameraMoved();
-  if (ART) await startArt(file);
+  if (ART) { await fontsIn; await startArt(file); }
   boilWhenSettled();
 }
 
