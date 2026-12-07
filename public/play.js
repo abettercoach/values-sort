@@ -51,7 +51,7 @@ const G2 = {
   lit: new Set(), // card instances put down during the landing: at full ink while the black is still thinning
   turns: new Map(), // value index -> { from, at }: cards easing into their turn after being put down
   deckUp: 0, deckUpTo: 0, // how far the deck has risen out of the corner on the landing (0 peeking, 1 up)
-  metaGone: new Set(), metaFade: new Map(), // meta instructions whose moment has passed, and how far each has faded (0 to 1)
+  metaShown: new Set(), metaGone: new Set(), metaFade: new Map(), // meta instructions whose moment to show has come, or has passed, and how far each is faded (0 shown, 1 gone)
   note: { out: 0, outTo: 0, j: -1, c: null, glide: null }, // the notice card, top right (noticeDock): how far it's pulled out, its index in AB.ins, its place in the pile once taken
   intro: 1, introTo: 1, introOnce: true,
   drag: null,
@@ -384,6 +384,7 @@ function dragTo(sx, sy) {
   const d = G2.drag, z = S.cam.z;
   if (d.kind === "pan") { S.cam = { ...d.cam, x: d.cam.x - (sx - d.sx) / z, y: d.cam.y - (sy - d.sy) / z }; cameraMoved(); return; }
   if (Math.hypot(sx - d.sx, sy - d.sy) > 4 && !d.moved && d.kind === "ins" && d.ic.j === AB.coverJ) metaDone("cover");
+  if (Math.hypot(sx - d.sx, sy - d.sy) > 4 && !d.moved && d.kind === "ins" && d.ic.j === AB.firstStdJ) metaShow("pile");
   if (Math.hypot(sx - d.sx, sy - d.sy) > 4 && !d.moved) { d.moved = true; if (d.kind === "new" && !(ART && d.intro0 > 0.5)) showIntro(false); }
   if (d.kind === "ins") { const [lx, ly] = toLanding(sx, sy); d.ic.x = lx + d.off[0]; d.ic.y = ly + d.off[1]; assemble(); return; }
   if (d.kind === "lpan") { G2.lcam = { ...d.lcam, x: d.lcam.x - (sx - d.sx) / d.lcam.z, y: d.lcam.y - (sy - d.sy) / d.lcam.z }; assemble(); return; }
@@ -478,6 +479,7 @@ ov.addEventListener("pointerup", (e) => {
     if (!d.moved || onPile(e.clientX, e.clientY)) { assemble(); return; } // back onto the pile
     // Lands at its board size with a slight turn, like a card put down by hand.
     const s = CARD, cx = d.x + CARD * d.k / 2, cy = d.y + CARD * d.k / 2;
+    metaDone("pile"); // the first card is played
     G2.me.placed[d.i] = { x: Math.round(cx - s / 2), y: Math.round(cy - s / 2), rot: Math.round((Math.random() * 8 - 4) * 10) / 10, z: topZ() };
     G2.turns.set(d.i, { from: d.rot || 0, at: performance.now() }); turnSoon();
     d.c.key = "me:" + d.i; G2.inst.set(d.c.key, d.c); // now one of your cards on the board
@@ -539,7 +541,10 @@ function animate() {
     const e = G2.deckUpTo - G2.deckUp;
     G2.deckUp = Math.abs(e) < 0.01 ? G2.deckUpTo : G2.deckUp + e * 0.2;
     let fading = false;
-    for (const k of G2.metaGone) { const f = G2.metaFade.get(k) ?? 0; if (f < 1) { G2.metaFade.set(k, Math.min(1, f + 0.06)); fading = true; } }
+    for (const h of META) {
+      const f = G2.metaFade.get(h.key) ?? (h.after ? 1 : 0), to = G2.metaGone.has(h.key) || (h.after && !G2.metaShown.has(h.key)) ? 1 : 0;
+      if (f !== to) { G2.metaFade.set(h.key, to > f ? Math.min(1, f + 0.06) : Math.max(0, f - 0.06)); fading = true; }
+    }
     const N = G2.note, o = N.outTo - N.out;
     N.out = Math.abs(o) < 0.01 ? N.outTo : N.out + o * 0.25;
     if (N.glide) { // a click put the notice on the pile: it glides there
@@ -1208,13 +1213,18 @@ function placeLanding(order, used) {
   const art = buttonArt(G2.intro);
   put("button", art, { x: 0, y: 0 }, JSON.stringify(art));
 }
-// Meta instructions: a line of type hugging an edge of a part of the landing, turned and moving with it, that fades
-// out once its moment has passed (and stays gone for the visit). More to come, each with its own part
-// and moment. Placeholder type and words.
+// Meta instructions: a line of type hugging an edge of a part of the landing, turned and moving with it.
+// Each fades in at its moment (or is there from the start) and out once its moment has passed, and stays
+// gone for the visit. Placeholder type and words.
 const META = [
-  // The cover: until it's first dragged.
-  { key: "cover", text: "drag to start", on: () => coverPose() },
+  // The cover: up its left edge, until it's first dragged.
+  { key: "cover", text: "drag to start", on: () => coverPose(), edge: "left" },
+  // The deck in the corner: over it, once the first built-in card is moved, until the first card is played.
+  { key: "pile", text: "drag to play", on: () => (G2.top ? pileGeom() : null), edge: "top", after: true },
 ];
+const metaWait = (key) => META.find((h) => h.key === key)?.after; // waits for its moment to show
+/** A meta instruction's moment to show has come: it fades in. */
+function metaShow(key) { if (!G2.metaShown.has(key)) { G2.metaShown.add(key); animate(); } }
 /** The cover on the landing's pile, on screen: { cx, cy, s, rot }, or null if the deck has none. */
 function coverPose() {
   const c = AB.coverJ >= 0 && G2.ins?.find((c) => c.j === AB.coverJ);
@@ -1227,12 +1237,14 @@ function metaDone(key) { if (!G2.metaGone.has(key)) { G2.metaGone.add(key); anim
 function metaHints(a) {
   const out = [];
   for (const h of META) {
-    const f = G2.metaFade.get(h.key) ?? 0, g = f < 1 && h.on();
+    const f = G2.metaFade.get(h.key) ?? (h.after ? 1 : 0), g = f < 1 && h.on();
     if (!g) continue;
     const size = 0.055 * g.s, ht = size * 1.6;
-    // Up the part's left edge, just outside it, from its bottom corner (the line turned a quarter, to read upwards).
-    const [x, y] = rotPt(g.cx - g.s / 2 - ht / 2, g.cy, g.cx, g.cy, g.rot);
-    const box = { x: x - g.s / 2, y: y - ht / 2, w: g.s, h: ht, rotate: g.rot - 90, text: h.text, font: "Sato", weight: 400, italic: true, size, inset: 2 };
+    // Up the part's left edge from its bottom corner (the line turned a quarter, to read upwards), or along its
+    // top edge from its left corner: just outside it.
+    const left = h.edge === "left";
+    const [x, y] = left ? rotPt(g.cx - g.s / 2 - ht / 2, g.cy, g.cx, g.cy, g.rot) : rotPt(g.cx, g.cy - g.s / 2 - ht / 2, g.cx, g.cy, g.rot);
+    const box = { x: x - g.s / 2, y: y - ht / 2, w: g.s, h: ht, rotate: left ? g.rot - 90 : g.rot, text: h.text, font: "Sato", weight: 400, italic: true, size, inset: 2 };
     // Paper showing through the black; fading out, the black comes back over it.
     const items = [{ type: "text", ...box, swatch: "paper", knockout: true }];
     if (f > 0) items.push({ type: "text", ...box, inks: { [S.press.drums.length]: Math.round(a * f * 1000) / 1000 } });
@@ -1318,6 +1330,7 @@ async function startArt(deck) {
   const built = [...own, ...instructionCards.STANDARD].map((c, n) => instructionArt(c, n + 1));
   const cover = deck.cover ? [{ art: deck.cover, tips: [], links: [] }] : [];
   AB.coverJ = cover.length ? 0 : -1;
+  AB.firstStdJ = instructionCards.STANDARD.length ? cover.length + own.length : -1; // the first built-in card
   AB.insTips = [...cover, ...built].map((b) => b.tips);
   AB.insLinks = [...cover, ...built].map((b) => b.links);
   AB.ins = [...cover, ...built].map((b) => riso.artwork.parse(insStock(b.art)).artwork);
