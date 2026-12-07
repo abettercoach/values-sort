@@ -728,7 +728,7 @@ let animating = false;
 // ---- landing on the board: the first card off the deck each visit starts the view far out over the room;
 // once the black is half gone, it flies in to where you'll start: your own cards if you have some here,
 // else the middle, or, if others are busy there, the nearest free spot by them.
-const LAND_MS = 1200;
+const LAND_MS = 900;
 /** Where your view starts: a board point. Your own cards if you have some here; else a spot whose view's
  *  middle (the middle 60% of the screen, at the starting zoom) has none of anyone's cards: the middle of the
  *  board if it's clear, else the clear spot nearest everyone's cards, so they're at the edges of your view. */
