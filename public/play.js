@@ -825,10 +825,15 @@ ov.addEventListener("pointerup", (e) => {
     save();
   } else if (d.kind === "move") {
     // A click: a card under another comes forward; one on top straightens, or (straight) tilts again.
+    // The turn waits out a double-click (which marks the card instead), so a double-click doesn't turn it.
     if (!d.covered) {
-      const pl = G2.me.placed[d.i], from = pl.rot || 0;
-      pl.rot = from ? 0 : TILT() || 1;
-      G2.turns.set(d.i, { from, at: performance.now() }); turnSoon();
+      clearTimeout(G2.tiltTimer);
+      G2.tiltTimer = setTimeout(() => {
+        const pl = G2.me.placed[d.i]; if (!pl) return;
+        const from = pl.rot || 0;
+        pl.rot = from ? 0 : TILT() || 1;
+        G2.turns.set(d.i, { from, at: performance.now() }); turnSoon(); save(); share();
+      }, DBL_MS);
     }
     save();
   }
@@ -860,7 +865,9 @@ ov.addEventListener("wheel", (e) => {
   }
 }, { capture: true, passive: false });
 ov.addEventListener("pointercancel", (e) => { if (PRESET === "play") { G2.touches.delete(e.pointerId); G2.drag = null; assemble(); } }, true);
+const DBL_MS = 300; // a click's turn waits this long for a second click
 ov.addEventListener("dblclick", (e) => {
+  clearTimeout(G2.tiltTimer);
   if (PRESET !== "play") return;
   e.stopImmediatePropagation(); e.preventDefault();
   if (G2.intro > 0.5) return;
