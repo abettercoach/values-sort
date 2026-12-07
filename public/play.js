@@ -1133,10 +1133,33 @@ function padReach() {
   if (d) return { ...reachOf(d), tilts: d.tilts };
   return { e: 0, dx: 0, dy: 0, tilts: [] };
 }
-/** A note's way into the pad after you let go of it near there, on screen. */
+/** A note let go over the pad goes "poof" where it is: it shrinks away with a little twist (gone by
+ *  POOF_GONE of the way), while puffs of ink burst out from it and dissolve (poofArt). On screen. */
+const POOF_GONE = 0.42;
 function memoFlyPose() {
-  const F = G2.memoFly, p = padGeom(), m = easeOut(Math.min(1, (performance.now() - F.at) / FLY_MS / 0.7));
-  return { sx: lerp(F.from.sx, p.cx, m), sy: lerp(F.from.sy, p.cy, m), ss: lerp(F.from.ss, p.s, m), rot: lerp(F.from.rot, p.rot, m) };
+  const F = G2.memoFly, t = Math.min(1, (performance.now() - F.at) / FLY_MS / POOF_GONE), k = t * t;
+  return { sx: F.from.sx, sy: F.from.sy, ss: F.from.ss * (1 - 0.92 * k), rot: F.from.rot + 14 * k, gone: t >= 1 };
+}
+/** The poof: a little cloud where the note was, paper puffs with one black outline round them all
+ *  (every outline first, then every paper fill, so only the cloud's edge shows). The puffs swell out over
+ *  the note as it goes, then shrink away to nothing. Its shape comes from F.seed: each poof is its own. */
+function poofArt(F) {
+  const t = Math.min(1, (performance.now() - F.at) / FLY_MS), s = F.from.ss, q = (v) => Math.round(v * 100) / 100;
+  const rnd = (i) => { const r = Math.sin(F.seed * 9.7 + i * 12.9898) * 43758.5453; return r - Math.floor(r); };
+  const grow = Math.pow(Math.sin(Math.PI * Math.min(1, t * 1.05)), 0.7), out = easeOut(t), w = Math.max(1.5, 3.2 * screenUnit());
+  const puffs = [];
+  for (let i = 0; i < 8; i++) { // round the edge, drifting out
+    const a = ((i + rnd(i) * 0.5) / 8) * Math.PI * 2, dist = s * (0.16 + 0.22 * out), d = s * (0.26 + 0.12 * rnd(i + 20)) * grow;
+    puffs.push([F.from.sx + Math.cos(a) * dist, F.from.sy + Math.sin(a) * dist, d]);
+  }
+  for (let i = 0; i < 3; i++) { // and the middle
+    const a = (i / 3) * Math.PI * 2 + rnd(i + 40) * 2, dist = s * 0.08, d = s * (0.4 + 0.1 * rnd(i + 50)) * grow;
+    puffs.push([F.from.sx + Math.cos(a) * dist, F.from.sy + Math.sin(a) * dist, d]);
+  }
+  const shown = puffs.filter(([, , d]) => d > 1);
+  const ring = shown.map(([x, y, d]) => ({ type: "ellipse", x: q(x - d / 2 - w), y: q(y - d / 2 - w), w: q(d + 2 * w), h: q(d + 2 * w), inks: { 0: 1 } }));
+  const fill = shown.map(([x, y, d]) => ({ type: "ellipse", x: q(x - d / 2), y: q(y - d / 2), w: q(d), h: q(d), swatch: "paper", knockout: true }));
+  return roundArt({ ...ARTWORK, items: [...ring, ...fill] });
 }
 function memoFlySoon() {
   const step = () => { if (!G2.memoFly) return; if (performance.now() - G2.memoFly.at >= FLY_MS) G2.memoFly = null; assemble(); if (G2.memoFly) requestAnimationFrame(step); };
@@ -1146,7 +1169,7 @@ function memoFlySoon() {
 function memoAway(d) {
   metaDone("memo");
   const z = S.cam.z, r = reachOf(d);
-  G2.memoFly = { from: { sx: (d.cx - S.cam.x) * z, sy: (d.cy - S.cam.y) * z, ss: d.ss, rot: d.rot }, at: performance.now(), e0: r.e, v0: [r.dx, r.dy], tilts: d.tilts, text: d.m.text, align: d.m.align };
+  G2.memoFly = { from: { sx: (d.cx - S.cam.x) * z, sy: (d.cy - S.cam.y) * z, ss: d.ss, rot: d.rot }, at: performance.now(), e0: r.e, v0: [r.dx, r.dy], tilts: d.tilts, text: d.m.text, align: d.m.align, seed: Math.random() * 100 };
   G2.me.memos = myMemos().filter((m) => m !== d.m);
   if (G2.edit === d.m) G2.edit = null;
   save(); share(); memoFlySoon();
@@ -2028,7 +2051,8 @@ function placeLanding(order, used) {
   if (memoTime() || G2.memoFly || G2.drag?.kind?.startsWith("memo")) { const pa = padArt(); put("memopad", pa, { x: 0, y: 0 }, JSON.stringify(pa)); }
   // A note held near the pile, or on its way into it: over the pile, under the button.
   const near = G2.drag?.kind?.startsWith("memo") && G2.drag.hold > 0 ? G2.drag.mc : null;
-  for (const c of [near, G2.memoFly && G2.memoInst.get("fly:memo")]) if (c?.box) { used.add("memo:" + c.key); order.push(placeMemoArt(c)); }
+  for (const c of [near, G2.memoFly && !memoFlyPose().gone && G2.memoInst.get("fly:memo")]) if (c?.box) { used.add("memo:" + c.key); order.push(placeMemoArt(c)); }
+  if (G2.memoFly) { const pf = poofArt(G2.memoFly); put("poof", pf, { x: 0, y: 0 }, JSON.stringify(pf)); } // the puffs, over the note going
   const art = buttonArt(G2.intro);
   put("button", art, { x: 0, y: 0 }, JSON.stringify(art));
 }
