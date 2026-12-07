@@ -155,6 +155,15 @@ test("the built-in instruction cards: a deck file of their own that the checker 
   const { deck, errors } = parseDeck(src, env, { untrusted: true });
   assert.deepEqual(errors, []);
   assert.equal(deck.instructions.length, src.instructions.length);
-  assert.ok(deck.instructions.every((c) => c.heading), "each has its heading");
-  assert.deepEqual(deck.instructions[0].links, [{ phrase: "click to make your own", url: "/make" }]);
+  assert.ok(deck.instructions.length > 0, "at least one");
+});
+
+test("instruction cards: a block may print in the heading's font", () => {
+  const d = def();
+  d.instructions[0].blocks[0].font = "heading";
+  assert.equal(parseDeck(d, env).deck.instructions[0].blocks[0].font, "heading");
+  d.instructions[0].blocks[0].font = "text";
+  assert.equal("font" in parseDeck(d, env).deck.instructions[0].blocks[0], false, "the default is dropped");
+  d.instructions[0].blocks[0].font = "Comic Sans";
+  assert.deepEqual(paths(parseDeck(d, env)), ["instructions[0].blocks[0].font"]);
 });

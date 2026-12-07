@@ -39,16 +39,23 @@
   // starting size (it shrinks to fit a line), the space above a block (the first: from the heading).
   const SIZE = { xsmall: 14, small: 17, normal: 22, large: 30 }, HEAD = { xsmall: 24, small: 30, normal: 40, large: 52 };
   const GAP = { none: 0, small: 14, normal: 40, large: 72 }, FIRST = { none: 0, small: 10, normal: 20, large: 44 };
-  const INSET = 28, TOP = 34, BOTTOM = CARD - 28, FONT = "Space Grotesk";
+  const INSET = 28, TOP = 34, BOTTOM = CARD - 28, FONT = "Sato", HEAD_FONT = "Zorzal", BOLD = 500; // Sato has no upright bold: its Medium is the bold
   /** Every face the cards print with: loaded before they're laid out. */
-  const FACES = ['400 22px "Space Grotesk"', '700 22px "Space Grotesk"', 'italic 400 22px "Space Grotesk"', 'italic 700 22px "Space Grotesk"', 'italic 900 40px "Fraunces"'];
+  const FACES = ['400 22px "Sato"', '500 22px "Sato"', 'italic 400 22px "Sato"', 'italic 500 22px "Sato"', 'italic 700 40px "Zorzal"'];
+
+  // Quotes as they print: opening at the start of a line or after a space or an opening bracket, closing
+  // elsewhere, whichever was typed (" or “ or ”; ' or ‘ or ’, so an apostrophe is ’). One letter for one.
+  const quotes = (t) => t.replace(/["“”'‘’]/g, (q, i) => {
+    const open = i === 0 || /[\s([{\u2014\u2013-]/.test(t[i - 1]);
+    return /["“”]/.test(q) ? (open ? "“" : "”") : open ? "‘" : "’";
+  });
 
   // A block's words as they print (a list's lines get bullets), with each letter's style: 1 bold, 2 italic.
   function display(b) {
     const src = b.type === "list" ? b.items.join("\n") : b.text;
     const style = new Uint8Array(src.length);
     for (const [k, bit] of [["bold", 1], ["italic", 2]]) for (const [a, e] of b[k] ?? []) for (let i = Math.max(0, a); i < Math.min(e, src.length); i++) style[i] |= bit;
-    if (b.type !== "list") return { text: src, style };
+    if (b.type !== "list") return { text: quotes(src), raw: src, style };
     let text = "", at = 0;
     const out = [];
     src.split("\n").forEach((line, k) => {
@@ -57,23 +64,24 @@
       for (let i = 0; i < line.length; i++) out.push(style[at + i]);
       at += line.length + 1;
     });
-    return { text, style: Uint8Array.from(out) };
+    return { text: quotes(text), raw: text, style: Uint8Array.from(out) };
   }
-  const face = (s, size) => `${s & 2 ? "italic " : ""}${s & 1 ? 700 : 400} ${size}px "${FONT}", "${UI_FONT}", sans-serif`;
+  // A block in the heading's font prints as the heading does (Zorzal bold italic), without bold or italic words.
+  const face = (s, size, hf) => (hf ? `italic 700 ${size}px "${HEAD_FONT}", "${UI_FONT}", sans-serif` : `${s & 2 ? "italic " : ""}${s & 1 ? BOLD : 400} ${size}px "${FONT}", "${UI_FONT}", sans-serif`);
   /** The width of text[a, e), each stretch in its own style. */
-  function measure(text, style, a, e, size) {
+  function measure(text, style, a, e, size, hf) {
     let w = 0;
     for (let i = a; i < e; ) {
       let j = i + 1;
       while (j < e && style[j] === style[i]) j++;
-      MEASURE.font = face(style[i], size);
+      MEASURE.font = face(style[i], size, hf);
       w += MEASURE.measureText(text.slice(i, j)).width;
       i = j;
     }
     return w;
   }
   /** Lines of styled text, wrapped at maxW: [{ start, end }] into text. */
-  function wrapStyled(text, style, size, maxW) {
+  function wrapStyled(text, style, size, maxW, hf) {
     const out = [];
     let base = 0;
     for (const para of text.split("\n")) {
@@ -84,7 +92,7 @@
         pos = we;
         if (/^\s/.test(tok)) continue;
         if (ls < 0) { ls = ws; le = we; continue; }
-        if (measure(text, style, ls, we, size) <= maxW) { le = we; continue; }
+        if (measure(text, style, ls, we, size, hf) <= maxW) { le = we; continue; }
         out.push({ start: ls, end: le });
         ls = ws; le = we;
       }
@@ -96,22 +104,31 @@
 
   function art(c, n) {
     const W = CARD - 2 * INSET;
-    // The heading: as big as fits on a line (down to two thirds of its size), wrapping past that.
-    const head = c.heading?.trim() || String(n);
+    // The heading: as big as fits on a line (down to two thirds of its size), wrapping past that. With
+    // none, the card's number; but a card with blocks in the heading's font has its headings there.
+    const ownHeads = c.blocks.some((b) => b.font === "heading");
+    const head = quotes(c.heading?.trim() || (ownHeads ? "" : String(n)));
     const headAt = (k) => {
+      if (!head) return { hs: 0, headH: 0 };
       const h0 = (HEAD[c.headingSize] ?? HEAD.normal) * k;
       let hs = h0;
-      while (hs > h0 * 0.65 && wrapLines(head, hs, W, "Fraunces", 900).lines.length > 1) hs -= 1;
-      return { hs, headH: wrapLines(head, hs, W, "Fraunces", 900).lines.length * hs * 1.1 };
+      while (hs > h0 * 0.65 && wrapLines(head, hs, W, HEAD_FONT, 700).lines.length > 1) hs -= 1;
+      return { hs, headH: wrapLines(head, hs, W, HEAD_FONT, 700).lines.length * hs * 1.1 };
     };
 
     // Too much for the card: the spaces between blocks close up, to half; past that, the words (the
     // heading too) get smaller, only as much as they need; at the smallest, the spaces close up the
     // rest of the way.
-    const blocks = c.blocks.map((b) => ({ b, ...display(b) }));
+    const blocks = c.blocks.map((b) => {
+      const d = display(b), hf = b.font === "heading";
+      return { b, hf, text: d.text, raw: d.raw, style: hf ? new Uint8Array(d.text.length) : d.style };
+    });
     const AVAIL = BOTTOM - TOP;
-    const lay = (k) => ({ k, ...headAt(k), blocks: blocks.map((x) => { const size = (SIZE[x.b.size] ?? SIZE.normal) * k; return { ...x, size, lines: wrapStyled(x.text, x.style, size, W) }; }) });
-    const words = (L) => L.blocks.reduce((h, x) => h + x.lines.length * x.size * 1.3, L.headH);
+    const lay = (k) => ({ k, ...headAt(k), blocks: blocks.map((x) => {
+      const size = ((x.hf ? HEAD : SIZE)[x.b.size] ?? (x.hf ? HEAD : SIZE).normal) * k;
+      return { ...x, size, pitch: size * (x.hf ? 1.1 : 1.3), lines: wrapStyled(x.text, x.style, size, W, x.hf) };
+    }) });
+    const words = (L) => L.blocks.reduce((h, x) => h + x.lines.length * x.pitch, L.headH);
     const gaps = blocks.reduce((g, x, i) => g + (i ? GAP : FIRST)[x.b.space ?? "normal"], 0);
     let L = lay(1);
     while (words(L) + gaps / 2 > AVAIL && L.k > 0.6) L = lay(Math.round((L.k - 0.02) * 100) / 100);
@@ -122,16 +139,16 @@
     const free = BOTTOM - TOP - height();
     const off = free <= 0 ? 0 : c.place === "center" ? free / 2 : c.place === "bottom" ? free : 0;
 
-    const items = [{ type: "text", x: 0, y: TOP - INSET + off, w: CARD, h: headH + 2 * INSET, text: head, font: "Fraunces", weight: 900, italic: true, size: hs, leading: 1.1, inks: { 0: 1 }, inset: INSET, ...(c.headingAlign && c.headingAlign !== "left" && { align: c.headingAlign }) }];
+    const items = !head ? [] : [{ type: "text", x: 0, y: TOP - INSET + off, w: CARD, h: headH + 2 * INSET, text: head, font: HEAD_FONT, weight: 700, italic: true, size: hs, leading: 1.1, inks: { 0: 1 }, inset: INSET, ...(c.headingAlign && c.headingAlign !== "left" && { align: c.headingAlign }) }];
     const boxes = { heading: { x: INSET - 6, y: TOP + off - 3, w: W + 12, h: headH + 4 }, blocks: [] };
     const tips = c.tips.map((t) => ({ text: t.text, phrase: t.phrase, boxes: [] }));
     const links = (c.links ?? []).map((l) => ({ url: l.url, phrase: l.phrase, boxes: [] }));
     let y = TOP + off + headH;
     laid.forEach((x, i) => {
       y += gapOf(x, i);
-      const { text, style, size, lines } = x, pitch = size * 1.3, align = x.b.align;
+      const { text, raw, style, size, lines, pitch, hf } = x, align = x.b.align;
       const lefts = lines.map((l) => {
-        const w = measure(text, style, l.start, l.end, size);
+        const w = measure(text, style, l.start, l.end, size, hf);
         return INSET + (align === "center" ? (W - w) / 2 : align === "right" ? W - w : 0);
       });
       lines.forEach((l, li) => {
@@ -143,21 +160,22 @@
           let s = a;
           while (s < e && /\s/.test(text[s])) s++;
           if (s < e) {
-            const x0 = lefts[li] + measure(text, style, l.start, s, size), w = measure(text, style, s, e, size);
-            items.push({ type: "text", x: x0 - INSET, y: top - INSET, w: w + 2 * INSET + 4, h: pitch + 2 * INSET, text: text.slice(s, e), font: FONT, weight: style[a] & 1 ? 700 : 400, ...(style[a] & 2 && { italic: true }), size, leading: 1.3, wrap: false, inks: { 1: 1 }, inset: INSET });
+            const x0 = lefts[li] + measure(text, style, l.start, s, size, hf), w = measure(text, style, s, e, size, hf);
+            const look = hf ? { font: HEAD_FONT, weight: 700, italic: true, leading: 1.1, inks: { 0: 1 } } : { font: FONT, weight: style[a] & 1 ? BOLD : 400, ...(style[a] & 2 && { italic: true }), leading: 1.3, inks: { 1: 1 } };
+            items.push({ type: "text", x: x0 - INSET, y: top - INSET, w: w + 2 * INSET + 4, h: pitch + 2 * INSET, text: text.slice(s, e), size, wrap: false, inset: INSET, ...look });
           }
           a = e;
         }
       });
       // A tip's words are underlined lightly, a link's in full ink.
       for (const [list, line] of [[tips, { weight: 2, inks: { 1: 0.4 } }], [links, { weight: 1.5, inks: { 1: 1 } }]]) for (const m of list) {
-        const at = text.indexOf(m.phrase);
+        const at = raw.indexOf(m.phrase); // the words as typed: the same places as in text
         if (at < 0 || !m.phrase) continue;
         const end = at + m.phrase.length;
         lines.forEach((l, li) => {
           const a = Math.max(at, l.start), e = Math.min(end, l.end);
           if (e <= a) return;
-          const x0 = lefts[li] + measure(text, style, l.start, a, size), w = measure(text, style, a, e, size), top = y + li * pitch;
+          const x0 = lefts[li] + measure(text, style, l.start, a, size, hf), w = measure(text, style, a, e, size, hf), top = y + li * pitch;
           items.push({ type: "line", points: [x0, top + size * 1.12, x0 + w, top + size * 1.12], ...line });
           m.boxes.push({ x: x0 - 4, y: top - 2, w: w + 8, h: pitch + 4 });
         });
@@ -183,5 +201,5 @@
     })
     : Promise.resolve();
 
-  globalThis.instructionCards = { art, wrapLines, FACES, STANDARD, isStandard, ready };
+  globalThis.instructionCards = { art, wrapLines, FACES, STANDARD, isStandard, ready, quotes };
 })();

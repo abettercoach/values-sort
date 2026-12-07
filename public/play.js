@@ -1036,9 +1036,9 @@ function tipCard(tip) {
   if (a) return a;
   const INSET = 28;
   let size = 22;
-  while (size > 13 && wrapLines(tip.text, size, CARD - 2 * INSET, "Space Grotesk").lines.length * size * 1.3 > CARD - 2 * INSET) size -= 1;
+  while (size > 13 && wrapLines(tip.text, size, CARD - 2 * INSET, "Sato").lines.length * size * 1.3 > CARD - 2 * INSET) size -= 1;
   const art = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "frame", w: CARD, h: CARD, corner: 8, items: [
-    { type: "text", x: 0, y: 0, w: CARD, h: CARD, text: tip.text, font: "Space Grotesk", weight: 400, size, leading: 1.3, inks: { 1: 1 }, inset: INSET },
+    { type: "text", x: 0, y: 0, w: CARD, h: CARD, text: instructionCards.quotes(tip.text), font: "Sato", weight: 400, size, leading: 1.3, inks: { 1: 1 }, inset: INSET },
   ] }] };
   a = riso.artwork.parse(insStock(art)).artwork;
   TIP_CARDS.set(tip, a);

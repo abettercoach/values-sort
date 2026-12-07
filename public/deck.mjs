@@ -16,6 +16,7 @@ export const SIZES = ["normal", "xsmall", "small", "large"];
 export const ALIGNS = ["left", "center", "right"];
 export const SPACES = ["normal", "none", "small", "large"];
 export const PLACES = ["top", "center", "bottom"];
+export const FONTS = ["text", "heading"]; // a block's font: the text's (Sato), or the heading's (Zorzal)
 
 /** Whether a link may go on an instruction card: an https:// address, or a page of this site ("/make").
  *  Nothing else: no javascript:, data:, mailto: or plain http. */
@@ -179,7 +180,7 @@ export function parseDeck(json, env, options = {}) {
         const len = typeof out.text === "string" ? out.text.length : out.items.every((t) => typeof t === "string") ? out.items.join("\n").length : 0;
         return kept({
           ...out,
-          size: look(`${B}.size`, b.size, SIZES), align: look(`${B}.align`, b.align, ALIGNS), space: look(`${B}.space`, b.space, SPACES),
+          size: look(`${B}.size`, b.size, SIZES), align: look(`${B}.align`, b.align, ALIGNS), space: look(`${B}.space`, b.space, SPACES), font: look(`${B}.font`, b.font, FONTS),
           bold: marks(`${B}.bold`, b.bold, len), italic: marks(`${B}.italic`, b.italic, len),
         });
       }),
