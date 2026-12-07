@@ -365,10 +365,9 @@ let CORNERED = { key: "", art: null };
 function cornered(i, back, f) {
   const key = `${i}:${back}:${Math.round(f)}`;
   if (CORNERED.key === key) return CORNERED.art;
-  const raw = back ? backSrc(i) : AB.values[i].card, inner = raw.items[0], { border: bd, ...bare } = inner;
-  // The card's border as a stroked rect inside it, so it's cut with the rest.
-  const edge = bd ? [{ type: "rect", x: bd.width / 2, y: bd.width / 2, w: inner.w - bd.width, h: inner.h - bd.width, corner: inner.corner, stroke: bd.width, ...(bd.swatch ? { swatch: bd.swatch } : { inks: bd.inks }) }] : [];
-  const whole = cardArt({ ...raw, items: [{ ...bare, items: [...inner.items, ...edge] }] }), outer = whole.items[0];
+  // The card's own frame (its border too) sits inside the masked group, so the mask cuts it as it prints.
+  const raw = back ? backSrc(i) : AB.values[i].card, inner = raw.items[0];
+  const whole = cardArt(raw), outer = whole.items[0];
   // In the outer (bleed) frame: the card's corner is at K, K; cut along x + y = 2K - f, to the frame's edges.
   const S2 = outer.w, K = BLEED + inner.w, e = 2 * K - f - S2;
   const tri = (pts) => { const xs = pts.filter((_, k) => k % 2 === 0), ys = pts.filter((_, k) => k % 2 === 1), x = Math.min(...xs), y = Math.min(...ys); return { type: "triangle", x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y, points: pts }; };
