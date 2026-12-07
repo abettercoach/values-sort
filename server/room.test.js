@@ -44,14 +44,14 @@ test("two players see each other's cards, moves and leaving", async () => {
   const b = client(); await b.opened;
   const hello = await b.next("hello");
   const [id] = Object.keys(hello.peers);
-  assert.deepEqual(hello.peers[id], { c: "#ff48b0", cards: CARDS.cards, drag: null, cur: null });
+  assert.deepEqual(hello.peers[id], { c: "#ff48b0", cards: CARDS.cards, memos: [], drag: null, cur: null });
 
   b.send({ t: "cards", c: "#00aa88", cards: [] });
   const bc = await a.next("cards");
   assert.equal(bc.c, "#00aa88");
 
   a.send({ t: "move", drag: ["v003", 1, 2, 0.5, 10], cur: [5, 6] });
-  assert.deepEqual(await b.next("move"), { t: "move", id, drag: ["v003", 1, 2, 0.5, 10], cur: [5, 6] });
+  assert.deepEqual(await b.next("move"), { t: "move", id, drag: ["v003", 1, 2, 0.5, 10], group: null, cur: [5, 6] });
 
   a.ws.close();
   assert.deepEqual(await b.next("leave"), { t: "leave", id });
@@ -109,6 +109,11 @@ test("there's no room without a deck", async () => {
 
 test("clean() rounds out the protocol", () => {
   assert.equal(clean({ t: "cards", c: "#abcdef", cards: new Array(LIMITS.maxCards + 1).fill(["v001", 0, 0, 0, 0]) }), null);
-  assert.deepEqual(clean({ t: "move", drag: null, cur: null }), { t: "move", drag: null, cur: null });
-  assert.deepEqual(clean({ t: "cards", c: "#ABCDEF", cards: [["v001", 1, 2, 3, "yes"]] }), { t: "cards", c: "#abcdef", cards: [["v001", 1, 2, 3, 1]] });
+  assert.deepEqual(clean({ t: "move", drag: null, cur: null }), { t: "move", drag: null, group: null, cur: null });
+  assert.deepEqual(clean({ t: "cards", c: "#ABCDEF", cards: [["v001", 1, 2, 3, "yes"]] }), { t: "cards", c: "#abcdef", cards: [["v001", 1, 2, 3, 1]], memos: [] });
+  // notes carry their place and the shape of their lines, never words; a group move, its offset and members
+  const memo = [10, 20, 5, 24, [1, 0.5], 1];
+  assert.deepEqual(clean({ t: "cards", c: "#abcdef", cards: [], memos: [memo] }).memos, [memo]);
+  assert.equal(clean({ t: "cards", c: "#abcdef", cards: [], memos: [[10, 20, 5, 24, ["words"], 1]] }), null);
+  assert.deepEqual(clean({ t: "move", drag: null, group: [3, 4, ["v001"], [0]], cur: null }).group, [3, 4, ["v001"], [0]]);
 });
