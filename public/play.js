@@ -1251,7 +1251,7 @@ function animate() {
     let fading = false;
     for (const h of META) {
       const f = G2.metaFade.get(h.key) ?? (h.after ? 1 : 0), to = G2.metaGone.has(h.key) || (h.after && !G2.metaShown.has(h.key)) ? 1 : 0;
-      if (f !== to) { G2.metaFade.set(h.key, to > f ? Math.min(1, f + 0.06) : Math.max(0, f - 0.06)); fading = true; }
+      if (f !== to) { G2.metaFade.set(h.key, to > f ? Math.min(1, f + 0.035) : Math.max(0, f - 0.035)); fading = true; }
     }
     const N = G2.note, o = N.outTo - N.out;
     N.out = Math.abs(o) < 0.01 ? N.outTo : N.out + o * 0.25;
@@ -2040,11 +2040,11 @@ const META = [
   // The deck in the corner: along its top edge up to the right, once the first built-in card is moved, until the first card is played.
   { key: "pile", parts: [{ text: "drag to play", edge: "top", align: "end" }], on: () => (G2.top ? pileGeom() : null), gap: 0.06, after: true },
   // The first card with a definition put down: along its bottom edge, up to the corner, until a card is turned over.
-  { key: "turn", parts: [{ text: "turn over for definition", edge: "bottom", align: "end" }], on: () => { const i = G2.turnCard, g = i != null && i in G2.me.placed && cornerGeom(i); return g ? { cx: g.cx, cy: g.cy, s: g.s, rot: g.rot } : null; }, gap: 0.02, size: () => META_BOARD * screenUnit(), after: true, board: true },
+  { key: "turn", parts: [{ text: "turn over for definition", edge: "bottom", align: "end" }], on: () => { const i = G2.turnCard, g = i != null && i in G2.me.placed && cornerGeom(i); return g ? { cx: g.cx, cy: g.cy, s: g.s, rot: g.rot, i } : null; }, edges: ["right", "top", "left"], gap: 0.02, size: () => META_BOARD * screenUnit(), after: true, board: true },
   // The first card drawn (the second, if the first has "turn over"): along its top, until a card goes back.
-  { key: "discard", parts: [{ text: "discard by dragging back to deck", edge: "top", align: "start" }], on: () => cardPose(G2.discardCard), gap: 0.02, size: () => META_BOARD * screenUnit(), after: true, board: true },
+  { key: "discard", parts: [{ text: "discard by dragging back to deck", edge: "top", align: "start" }], on: () => { const g = cardPose(G2.discardCard); return g && { ...g, i: G2.discardCard }; }, gap: 0.02, size: () => META_BOARD * screenUnit(), after: true, board: true },
   // The first note: along its top, until a note goes back.
-  { key: "memo", parts: [{ text: "discard to remove", edge: "top", align: "start" }], on: () => memoPose(G2.memoMeta), gap: 0.03, size: () => META_BOARD * screenUnit(), after: true, board: true },
+  { key: "memo", parts: [{ text: "discard to remove", edge: "top", align: "start" }], on: () => { const g = memoPose(G2.memoMeta); return g && { ...g, m: G2.memoMeta }; }, gap: 0.03, size: () => META_BOARD * screenUnit(), after: true, board: true },
   // The notes pile, on the board: up its right edge from the bottom of the window, once the landing is first left, until a note is first taken.
   { key: "notes", parts: [{ text: "notes", edge: "rightUp", align: "start" }], big: true, on: () => {
     // Its start at the bottom of the window: the part slid up along the pile's edge so its lower end is there.
@@ -2072,27 +2072,59 @@ function memoPose(m) {
 function explorePose() {
   const g = insPose(AB.firstInsJ), i = G2.ins?.findIndex((c) => c.j === AB.firstInsJ);
   if (!g || !(i >= 0)) return null;
-  const s = insGeom().s, above = G2.ins.slice(i + 1).map((c) => ({ c, p: insPos(c) }));
-  const on = (q, x, y, pad = 0) => { const [u, v] = rotPt(x, y, q.p.x, q.p.y, -q.p.rot), h = (s * q.p.k) / 2 + pad; return Math.abs(u - q.p.x) < h && Math.abs(v - q.p.y) < h; };
+  const s = insGeom().s, sq = (c) => { const p = insPos(c); return { cx: p.x, cy: p.y, h: (s * p.k) / 2, rot: p.rot }; };
+  const above = G2.ins.slice(i + 1).map(sq);
   // covered: any card above it reaches over it (its corners, edge middles or centre)
   const pts = [-0.48, 0, 0.48].flatMap((a) => [-0.48, 0, 0.48].map((b) => rotPt(g.cx + a * g.s, g.cy + b * g.s, g.cx, g.cy, g.rot)));
-  if (above.some((q) => pts.some(([x, y]) => on(q, x, y)))) return null;
-  const others = G2.ins.filter((c) => c.j !== AB.firstInsJ).map((c) => ({ c, p: insPos(c) }));
+  if (above.some((q) => pts.some(([x, y]) => onSquare(q, x, y)))) return null;
+  const others = G2.ins.filter((c) => c.j !== AB.firstInsJ).map(sq);
   // the notice in its corner, before it's taken onto the pile (then it's one of G2.ins)
-  if (!G2.note.c) { const d = noticeDock(), q = { p: { x: d.x, y: d.y, rot: d.rot, k: d.side / s } }; others.push(q); above.push(q); }
-  const size = 0.055 * g.s, ht = size * 1.6, off = g.s / 2 + 0.05 * g.s + ht / 2;
-  const clear = (cards) => (parts) => parts.every((pt) => {
+  if (!G2.note.c) { const d = noticeDock(), q = { cx: d.x, cy: d.y, h: d.side / 2, rot: d.rot }; others.push(q); above.push(q); }
+  const parts = metaPick(g, EXPLORE_AT, 0.055 * g.s, 0.05, others, above);
+  return parts ? { ...g, parts } : null;
+}
+/** Whether a screen point is on a square { cx, cy, h (half its side), rot }, grown by pad. */
+function onSquare(q, x, y, pad = 0) { const [u, v] = rotPt(x, y, q.cx, q.cy, -q.rot); return Math.abs(u - q.cx) < q.h + pad && Math.abs(v - q.cy) < q.h + pad; }
+/** Whether a label's lines, round the part g (on screen), lie clear of these squares. */
+function metaFits(g, parts, size, gap, squares) {
+  const ht = size * 1.6, off = g.s / 2 + gap * g.s + ht / 2;
+  return parts.every((pt) => {
     const [nx, ny, turn] = META_EDGE[pt.edge], L = metaLetters(pt.text, size).at(-1)?.[1] ?? pt.text.length * size * 0.5;
     // along the edge, in its reading direction: from its start, or back from its end
     const rd = ((g.rot + turn) * Math.PI) / 180, dx = Math.cos(rd), dy = Math.sin(rd);
     const [mx, my] = rotPt(g.cx + nx * off, g.cy + ny * off, g.cx, g.cy, g.rot);
     const from = pt.align === "end" ? g.s / 2 - L : -g.s / 2;
-    return [0, 0.5, 1].every((f) => { const t = from + f * L; return !cards.some((q) => on(q, mx + dx * t, my + dy * t, ht / 2)); });
+    return [0, 0.25, 0.5, 0.75, 1].every((f) => { const t = from + f * L; return !squares.some((q) => onSquare(q, mx + dx * t, my + dy * t, ht / 2)); });
   });
-  // Clear of every card if it can be; else at least of those above the first card (the label is printed
-  // over everything, so on one of those it would read as above a card its own card is under); else none.
-  const parts = EXPLORE_AT.find(clear(others)) ?? EXPLORE_AT.find(clear(above));
-  return parts ? { ...g, parts } : null;
+}
+/** Where a label goes, of these options (parts lists, in order of preference): clear of everything if it
+ *  can be; else at least of what lies above its own card (the label prints over everything, so on one of
+ *  those it would read as above a card its own card is under); else nowhere (null). */
+function metaPick(g, options, size, gap, all, above) {
+  return options.find((ps) => metaFits(g, ps, size, gap, all)) ?? options.find((ps) => metaFits(g, ps, size, gap, above)) ?? null;
+}
+/** The board's cards and notes on screen as squares, each with what it is: others' cards (under yours),
+ *  your cards (by z), everyone's notes (over the cards; yours, by z, over theirs). */
+function boardSquares() {
+  const z = S.cam.z, sq = (wx, wy, side, rot, tag) => ({ cx: (wx - S.cam.x) * z, cy: (wy - S.cam.y) * z, h: (side * z) / 2, rot: rot || 0, ...tag });
+  const out = [];
+  for (const [, o] of G2.others) {
+    for (const [, x, y, rot] of o.cards || []) out.push(sq(x + CARD / 2, y + CARD / 2, CARD, rot, { kind: "theirs" }));
+    for (const sh of o.memos || []) out.push(sq(sh[0] + MEMO / 2, sh[1] + MEMO / 2, MEMO, sh[2], { kind: "theirMemo" }));
+  }
+  for (const [i, pl] of Object.entries(G2.me.placed)) { const b = G2.inst.get("me:" + i)?.box; if (b && G2.drag?.i !== Number(i)) out.push(sq(b.cx, b.cy, b.s, b.rot, { kind: "card", i: Number(i), z: pl.z || 0 })); }
+  for (const m of myMemos()) if (G2.drag?.m !== m) out.push(sq(m.x + MEMO / 2, m.y + MEMO / 2, MEMO, m.rot, { kind: "memo", m, z: m.z || 0 }));
+  const b = G2.drag?.c?.box; // the card in hand, over everything
+  if (b) out.push(sq(b.cx, b.cy, b.s, b.rot, { kind: "hand" }));
+  return out;
+}
+/** A board label's line: its own edge if it's clear, else another (h.edges, or its own then the rest). */
+function boardParts(h, g, size) {
+  const all = boardSquares().filter((q) => !(g.i != null && q.kind === "card" && q.i === g.i) && !(g.m && q.m === g.m));
+  const own = g.m ? g.m.z || 0 : G2.me.placed[g.i]?.z || 0;
+  const above = all.filter((q) => (g.m ? (q.kind === "memo" && q.z > own) || q.kind === "hand" : q.kind === "hand" || q.kind === "memo" || q.kind === "theirMemo" || (q.kind === "card" && q.z > own)));
+  const pt = h.parts[0], edges = [...new Set([pt.edge, ...(h.edges || ["bottom", "top", "right", "left"])])];
+  return metaPick(g, edges.map((edge) => [{ ...pt, edge }]), size, h.gap, all, above);
 }
 function insPose(j) {
   const c = j >= 0 && G2.ins?.find((c) => c.j === j);
@@ -2136,11 +2168,12 @@ function metaLetters(text, size) {
 }
 const META_EDGE = { bottom: [0, 1, 0], top: [0, -1, 0], right: [1, 0, 90], left: [-1, 0, -90], rightUp: [1, 0, -90], leftDown: [-1, 0, 90] }; // rightUp: the right edge, read upwards // outward, and the turn to read along it
 /** A board label's type: black, over a paper copy of itself grown by a small gap, so whatever is under it
- *  (cards, notes) is cleared round the letters and the words read on their own. The gap goes before the
- *  ink has quite faded out. */
+ *  (cards, notes) is cleared round the letters and the words read on their own. */
 function boardInk(box, seen, size) {
   const ink = { type: "text", ...box, inks: { 0: Math.round(seen * 1000) / 1000 } };
-  return seen > 0.35 ? [{ type: "text", ...box, swatch: "paper", knockout: true, overlap: -Math.max(2, size * 0.22) }, ink] : [ink];
+  // Fading, the gap closes with the ink: from a gap round the letters to nothing (the hole shrinks past them).
+  const gap = Math.max(2, size * 0.22), close = size * 0.045;
+  return [{ type: "text", ...box, swatch: "paper", knockout: true, overlap: Math.round((close - (close + gap) * seen) * 100) / 100 }, ink];
 }
 function metaHints(a) {
   const out = [];
@@ -2151,7 +2184,10 @@ function metaHints(a) {
     // Built round the part's centre (0, 0) and placed there, so a pan only moves it (the artwork stays the same).
     const at = { x: g.cx, y: g.cy };
     g = { ...g, cx: 0, cy: 0 };
-    const size = (h.size ? h.size() : 0.055 * g.s) * (h.big ? CORNER_K : 1), ht = size * 1.6, off = g.s / 2 + h.gap * g.s + ht / 2; // the line's middle, this far from the part's
+    const size = (h.size ? h.size() : 0.055 * g.s) * (h.big ? CORNER_K : 1);
+    // a label on one of your cards or notes: the first edge clear of what lies above it
+    if (h.board && h.parts.length === 1 && (g.i != null || g.m)) { const ps = boardParts(h, { ...g, cx: at.x, cy: at.y }, size); if (!ps) continue; g.parts = ps; }
+    const ht = size * 1.6, off = g.s / 2 + h.gap * g.s + ht / 2; // the line's middle, this far from the part's
     const items = [];
     for (const pt of g.parts ?? h.parts) {
       if (pt.edge === "arc") {
@@ -2173,14 +2209,14 @@ function metaHints(a) {
       const box = { x: x - g.s / 2, y: y - ht / 2, w: g.s, h: ht, rotate: g.rot + turn, text: pt.text, font: "Sato", weight: 400, italic: true, size, inset: 2, align: pt.align === "end" ? "right" : pt.align === "center" ? "center" : "left", wrap: false }; // turned, a line's left is where it starts reading
       if (h.board) { items.push(...boardInk(box, seen, size)); continue; }
       // Paper showing through the black, in a black outline (so it reads where it crosses a card); fading,
-      // the black comes back over it and the outline goes.
-      items.push({ type: "text", ...box, outline: { width: Math.max(2, size * 0.3), swatch: "landOutline", only: true } });
-      items.push({ type: "text", ...box, swatch: "paper", knockout: true });
-      if (f > 0) items.push({ type: "text", ...box, inks: { [S.press.drums.length]: Math.round(a * f * 1000) / 1000 } });
+      // the black closes in from the letters' edges, as on the title, and the outline thins away with it.
+      const w = Math.max(2, size * 0.3) * (1 - f);
+      if (w > 0.3) items.push({ type: "text", ...box, outline: { width: Math.round(w * 100) / 100, swatch: "landOutline", only: true } });
+      items.push({ type: "text", ...box, swatch: "paper", knockout: true, overlap: Math.round(f * size * 0.045 * 100) / 100 });
     }
     // The board's labels: every paper gap first, then all the black type, so no letter's gap cuts into its neighbour.
     const paper = items.filter((o) => o.swatch === "paper" && h.board), rest = items.filter((o) => !(o.swatch === "paper" && h.board));
-    const art = roundArt({ ...ARTWORK, swatches: { landOutline: { inks: { [S.press.drums.length]: Math.round(a * (1 - f) * 1000) / 1000 } } }, items: [...paper, ...rest] });
+    const art = roundArt({ ...ARTWORK, swatches: { landOutline: { inks: { [S.press.drums.length]: Math.round(a * 1000) / 1000 } } }, items: [...paper, ...rest] });
     out.push({ key: h.key, art, at, src: JSON.stringify(art) });
   }
   return out;
