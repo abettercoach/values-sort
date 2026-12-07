@@ -195,20 +195,24 @@
 
   // The instruction cards every deck ends with (the deck's own come first): built-in-cards.json, a deck
   // file of its own (edited in the maker at /make#built-in). Loaded once; `ready` says when.
-  const STANDARD = [];
+  // Each in every interface language (built-in-cards.es.json…; English where there's none): STANDARD and
+  // NOTICE are the current language's (i18n.lang).
+  const LANGS = globalThis.i18n?.LANGS ?? ["en"], lang = () => (globalThis.i18n?.lang in BY_LANG ? globalThis.i18n.lang : "en");
+  const BY_LANG = Object.fromEntries(LANGS.map((l) => [l, { std: [], note: [] }]));
   // A deck's own copy of a built-in card (a deck saved before they were built in): known by its words.
   const words = (c) => [c.heading ?? "", ...(c.blocks ?? []).map((b) => (b.type === "list" ? (b.items ?? []).join("\n") : b.text ?? ""))].join("\u0000");
   const STANDARD_WORDS = new Set();
   const isStandard = (c) => STANDARD_WORDS.has(words(c));
   // The notice card (who can see the board): notice-card.json's one card, edited at /make#notice. The board
   // puts it in the top right corner, with a line at its bottom saying who else is here.
-  const NOTICE = [];
   const cards = (file) => (typeof fetch === "function" ? fetch(file).then((r) => (r.ok ? r.json() : null)).catch(() => null) : Promise.resolve(null))
     .then((d) => (Array.isArray(d?.instructions) ? d.instructions : []));
-  const ready = Promise.all([cards("/built-in-cards.json"), cards("/notice-card.json")]).then(([std, note]) => {
-    for (const c of std) { STANDARD.push(c); STANDARD_WORDS.add(words(c)); }
-    if (note[0]) { NOTICE.push(note[0]); STANDARD_WORDS.add(words(note[0])); } // a deck's own copy of it shows once too
-  });
+  const named = (name, l) => (l === "en" ? name : name.replace(/\.json$/, `.${l}.json`));
+  const ready = Promise.all(LANGS.map((l) => Promise.all([cards(named("/built-in-cards.json", l)), cards(named("/notice-card.json", l))]).then(([std, note]) => {
+    const b = BY_LANG[l];
+    for (const c of std) { b.std.push(c); STANDARD_WORDS.add(words(c)); }
+    if (note[0]) { b.note.push(note[0]); STANDARD_WORDS.add(words(note[0])); } // a deck's own copy of it shows once too
+  }))).then(() => { for (const l of LANGS) for (const k of ["std", "note"]) if (!BY_LANG[l][k].length) BY_LANG[l][k] = BY_LANG.en[k]; });
 
-  globalThis.instructionCards = { art, wrapLines, FACES, STANDARD, NOTICE, isStandard, ready, quotes };
+  globalThis.instructionCards = { art, wrapLines, FACES, get STANDARD() { return BY_LANG[lang()].std; }, get NOTICE() { return BY_LANG[lang()].note; }, isStandard, ready, quotes };
 })();

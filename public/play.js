@@ -220,12 +220,12 @@ function layoutHUD() {
     keep("endEdge", { t: "rect", x: cx - s / 2, y: cy - s / 2, w: s, h: s, r: 8 * s / CARD, rot: e.rot, st: 2.5 * s / CARD, sw: "a", noClip: true });
     const k = s / CARD;
     // Lines in the card's own units (360 across), turned with it; two of them are links.
-    const lines = [["That's all the cards.", 70], ["When you're done,", 150], ["continue to finish", 188, "finish"], [G2.confirmReset ? "start over? click again." : "or start over.", 226, "reset"]];
+    const lines = [[i18n.t("endAll"), 70], [i18n.t("endDone"), 150], [i18n.t("endFinish"), 188, "finish"], [G2.confirmReset ? i18n.t("endResetSure") : i18n.t("endOr") + i18n.t("endReset") + ".", 226, "reset"]];
     const st = textStyle({ font: e.font, size: e.size }), x0 = 36, links = [];
     lines.forEach(([text, y, link], j) => {
       keep("endLine" + j, placeObj({ t: "text", x: x0 - PAD, y: y - PAD, w: 330, h: 10, text, size: e.size, font: e.font, sw: "a", noClip: true }, k, cx - s / 2, cy - s / 2, e.rot, cx, cy));
       if (!link) return;
-      const words = link === "reset" && !G2.confirmReset ? "or " : "", from = layoutText(words, e.size, 999, st)[0]?.w || 0;
+      const before = link === "reset" && !G2.confirmReset ? i18n.t("endOr") : "", from = layoutText(before, e.size, 999, st)[0]?.w || 0;
       const w = layoutText(text, e.size, 999, st)[0].w - from - (link === "reset" ? layoutText(".", e.size, 999, st)[0].w : 0);
       keep("endLink" + j, placeObj({ t: "line", pts: [x0 + from, y + 32, x0 + from + w, y + 32], x: 0, y: 0, w: 1, h: 1, wt: 1.5, sw: "a", ink: [0, 0.6, 0, 0], noClip: true }, k, cx - s / 2, cy - s / 2, e.rot, cx, cy));
       links.push({ link, x0: x0 + from - 6, x1: x0 + from + w + 6, y0: y - 6, y1: y + 38 });
@@ -522,6 +522,8 @@ function pinchTo() {
 ov.addEventListener("pointerdown", (e) => {
   if (PRESET !== "play") return;
   e.stopImmediatePropagation(); e.preventDefault();
+  const pick = langAt(e.clientX, e.clientY);
+  if (pick) { i18n.set(pick); return; } // the language switch, top left
   if (e.pointerType === "touch") {
     G2.touches.set(e.pointerId, [e.clientX, e.clientY]);
     if (G2.touches.size === 1) G2.primary = e.pointerId;
@@ -736,7 +738,7 @@ ov.addEventListener("pointermove", (e) => {
       if (l) phrase = l;
     }
     const onIns = ART && G2.intro > 0.5 && !(G2.top && onPile(sx, sy)) && insAt(sx, sy) !== null;
-    ov.style.cursor = onNote ? "grab" : phrase ? "pointer" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
+    ov.style.cursor = langAt(sx, sy) ? "pointer" : onNote ? "grab" : phrase ? "pointer" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
   }
   sendMove();
 }, true);
@@ -853,10 +855,10 @@ ov.addEventListener("pointerup", (e) => {
 // pointerdown above, which has set what's being dragged.)
 // "drag to start" likewise: anything done other than picking the cover up, and it goes.
 const exploreOver = () => { metaDone("cover"); if (G2.metaShown.has("explore")) metaDone("explore"); titleGo(); };
-addEventListener("pointerdown", (e) => { if (e.target === ov) titleGo(); }, true); // the title fills on any press, the cover's too
+addEventListener("pointerdown", (e) => { if (e.target === ov && !langAt(e.clientX, e.clientY)) titleGo(); }, true); // the title fills on any press, the cover's too
 // The board's own listeners stop the event, so these listen first, on the window, and look once it's been
 // handled (not in a microtask: those run between an event's listeners).
-addEventListener("pointerdown", (e) => { if (e.target === ov) setTimeout(() => { if (!(G2.drag?.kind === "ins" && G2.drag.ic.j === AB.coverJ)) exploreOver(); }); }, true);
+addEventListener("pointerdown", (e) => { if (e.target === ov && !langAt(e.clientX, e.clientY)) setTimeout(() => { if (!(G2.drag?.kind === "ins" && G2.drag.ic.j === AB.coverJ)) exploreOver(); }); }, true);
 addEventListener("wheel", (e) => { if (e.target === ov) exploreOver(); }, { capture: true, passive: true });
 // Keys with ⌘, Ctrl or Option (a screenshot, switching apps) and modifier keys alone aren't playing.
 addEventListener("keydown", (e) => { if (!(e.metaKey || e.ctrlKey || e.altKey || ["Shift", "Meta", "Control", "Alt", "CapsLock"].includes(e.key))) exploreOver(); }, true);
@@ -1186,7 +1188,7 @@ let memoInput = null;
 function editMemo(m) {
   if (!memoInput) {
     memoInput = document.createElement("textarea");
-    memoInput.setAttribute("aria-label", "note");
+    memoInput.setAttribute("aria-label", i18n.t("note"));
     memoInput.maxLength = MEMO_CHARS;
     Object.assign(memoInput.style, { position: "fixed", opacity: "0", fontSize: "16px", width: "1px", height: "1px", border: "0", padding: "0", resize: "none", zIndex: "-1" });
     document.body.append(memoInput);
@@ -1243,6 +1245,23 @@ function landSpot() {
 }
 const camAt = (c, z) => ({ z, x: c[0] - W / 2 / z, y: c[1] - H / 2 / z });
 /** Sets the view far out (behind the full black) and the flight in. */
+/** The instruction pile's cards: the cover, the deck's own instruction cards, then the built-in ones in the
+ *  interface's language. Again when the language changes (the cards keep their places if there are as many). */
+function buildIns(deck) {
+  const own = deck.instructions.filter((c) => !instructionCards.isStandard(c)); // a copy of a built-in card shows once
+  const built = [...own, ...instructionCards.STANDARD].map((c, n) => instructionArt(c, n + 1));
+  const cover = deck.cover ? [{ art: deck.cover, tips: [], links: [] }] : [];
+  AB.coverJ = cover.length ? 0 : -1;
+  AB.firstInsJ = built.length ? cover.length : -1; // the first instruction card
+  AB.firstStdJ = instructionCards.STANDARD.length ? cover.length + own.length : -1; // the first built-in card
+  AB.insTips = [...cover, ...built].map((b) => b.tips);
+  AB.insLinks = [...cover, ...built].map((b) => b.links);
+  AB.ins = [...cover, ...built].map((b) => riso.artwork.parse(insStock(b.art)).artwork);
+  if (G2.note?.j >= 0) { G2.note.j = AB.ins.length; if (G2.note.c) G2.note.c.j = G2.note.j; AB.ins.push(null); AB.insTips.push([]); AB.insLinks.push([]); noticeArt(); } // the notice, taken onto the pile, stays on it
+  AB.insV = (AB.insV || 0) + 1; // placed afresh
+  const tilt = [1.5, -2, 3, -1, 2.5, -3, 1, -2.5];
+  if (G2.ins?.filter((c) => !c.note).length !== AB.ins.length - (G2.note?.j >= 0 ? 1 : 0)) G2.ins = AB.ins.map((_, j) => ({ j, x: 0, y: 0, rot: tilt[j % tilt.length], home: true })).reverse(); // drawn bottom to top
+}
 function beginLanding() {
   const to = landSpot(), zT = startZoom();
   // Far enough out to see everyone's cards and the spot, at most half the starting zoom.
@@ -1740,18 +1759,19 @@ const NOTE_PEEK = [[0.6, 0.34], [0.72, 0.48]]; // how much of its side shows acr
 const NOTE_ROT = -7;
 function noticeText() {
   const n = TRY ? 0 : G2.others.size; // a deck tried from the maker is played alone
-  return n === 0 ? "just you,\nfor now" : n === 1 ? "1 visitor\nis present" : `${n} visitors\nare present`; // two lines: the corner shows only so much
+  return i18n.t("visitors", n); // two lines: the corner shows only so much
 }
 const NOTE_ART = new Map();
 function noticeArt() {
   const text = noticeText();
-  if (!NOTE_ART.has(text)) {
+  const nk = i18n.lang + ":" + text; // the notice card's words are the interface's language
+  if (!NOTE_ART.has(nk)) {
     const count = { type: "text", text, size: "small", font: "heading", space: "large" }, own = instructionCards.NOTICE[0];
     const card = own ? { ...own, blocks: [...own.blocks, count], place: "bottom" } : { blocks: [count], tips: [], place: "bottom" };
     const b = instructionArt(card, 0);
-    NOTE_ART.set(text, { art: riso.artwork.parse(insStock(b.art)).artwork, tips: b.tips, links: b.links });
+    NOTE_ART.set(nk, { art: riso.artwork.parse(insStock(b.art)).artwork, tips: b.tips, links: b.links });
   }
-  const n = NOTE_ART.get(text);
+  const n = NOTE_ART.get(nk);
   if (G2.note.j >= 0) { AB.insTips[G2.note.j] = n.tips; AB.insLinks[G2.note.j] = n.links; } // on the pile, its tips and links answer
   return { art: n.art, text };
 }
@@ -1829,7 +1849,7 @@ function linkLabel(m) {
   const to = linkTarget(m.link.url);
   if (!to) return null;
   const where = to.shown.length > 48 ? to.shown.slice(0, 47) + "…" : to.shown;
-  const text = G2.linkArm === m.link ? `leave for ${where}? click again` : `${where} ↗`;
+  const text = G2.linkArm === m.link ? i18n.t("leaveFor").replace("{where}", where) : `${where} ↗`;
   const size = 14, pad = 8, w = wrapLines(text, size, 1e9, "Space Grotesk", 500).width(text) + 2 * pad, h = size * 1.3 + 2 * pad - 4;
   const [x0, , x1, y1] = phraseBox(m), x = Math.max(8, Math.min(W - w - 8, (x0 + x1) / 2 - w / 2)), y = Math.min(H - h - 8, y1 + 6);
   return { ...ARTWORK, items: [
@@ -1993,24 +2013,57 @@ function titleArt(fill, a) {
   const e = fill < 0.5 ? 2 * fill * fill : 1 - Math.pow(-2 * fill + 2, 2) / 2;
   // The default deck: "pressing values from abetter way", moved up into the first line's place. Any other
   // deck (or one tried from the maker): "a custom deck made with" over it.
-  const own = DECK_ID === "default" && !TRY, up = own ? 13 : 0;
+  const own = DECK_ID === "default" && !TRY, up = (own ? 13 : 0) - LANG_ROOM;
   const text = (x, y, sz, words, font, weight, italic) => ({ type: "text", x: x * u, y: (y - up) * u, w: 40 * sz * u, h: sz * 1.3 * u, text: words, font, weight, italic, size: sz * u, inset: 0, wrap: false });
   const paper = (o, close) => ({ ...o, swatch: "paper", knockout: true, overlap: q(e * o.size * close) });
   // "abetter": hollow, a paper outline round black letters, over a hatched shadow down and to the right.
   // Closing, the outline thins away and the hatching fills in.
-  const ab = text(79, 109.5, 30, "abetter", "TAN Meringue", 400, false), black = { [D]: q(a) };
+  // "abetter way" follows the word before it ("from", "de"…), as far after it as it is after "from"
+  const fromW = (metaLetters(i18n.t("from"), 15.5 * u).at(-1)?.[1] ?? 0) / u, dx = fromW ? 31 + fromW + 10.5 - 79 : 0;
+  const ab = text(79 + dx, 109.5, 30, "abetter", "TAN Meringue", 400, false), black = { [D]: q(a) };
   const items = [
-    ...(own ? [] : [paper(text(31.5, 22.5, 16, "a custom deck made with", "Sato", 400, false), 0.06)]),
+    ...(own ? [] : [paper(text(31.5, 22.5, 16, i18n.t("customDeck"), "Sato", 400, false), 0.06)]),
     paper(text(30.5, 35.5, 44, "pressing values", "Zorzal", 700, true), 0.1),
-    paper(text(31, 127, 15.5, "from", "Sato", 400, false), 0.06),
+    paper(text(31, 127, 15.5, i18n.t("from"), "Sato", 400, false), 0.06),
     { ...ab, x: ab.x + 3 * u, y: ab.y + 3 * u, inks: black, pattern: { kind: "lines", angle: 45, spacing: q(2.6 * u), weight: 0.5, strands: q(e), gaps: 1 } },
     { ...ab, inks: black },
   ];
   const w = 1.2 * u * (1 - e / 0.8); // gone a little before the end, with the letters
   if (w > 0.15) items.push({ ...ab, swatch: "paper", knockout: true, outline: { width: q(w), swatch: "paper", only: true } });
-  items.push(paper(text(204, 110.5, 30, "way", "TAN Meringue", 400, false), 0.07));
+  items.push(paper(text(204 + dx, 110.5, 30, "way", "TAN Meringue", 400, false), 0.07));
   return roundArt({ ...ARTWORK, items });
 }
+/** The language switch, top left above the title, the same on the landing and the board and always there:
+ *  "english · español", the current one underlined. On the landing, paper through the black (as the title);
+ *  on the board, in ink. G2.langBoxes: where each name is, for a press. */
+const LANG_ROOM = 24; // how far the title sits lower for it, in screen units
+function langArt(a) {
+  const u = screenUnit(), size = 13 * u, y = 18 * u, ht = size * 1.4, q = (v) => Math.round(v * 100) / 100;
+  const ink = { 0: q(1 - a) }, items = [], boxes = [];
+  let x = 31.5 * u;
+  const word = (text, w) => {
+    const box = { type: "text", x: q(x), y: q(y), w: q(w + size), h: q(ht), text, font: "Sato", weight: 400, size: q(size), inset: 0, wrap: false };
+    if (a > 0.004) items.push({ ...box, swatch: "paper", knockout: true });
+    if (a < 0.996) items.push({ ...box, inks: ink });
+  };
+  const width = (t) => metaLetters(t, size).at(-1)?.[1] ?? t.length * size * 0.5;
+  i18n.LANGS.forEach((l, k) => {
+    if (k) { const dot = " · ", w = width(dot); word(dot, w); x += w; }
+    const name = i18n.name(l), w = width(name);
+    word(name, w);
+    if (l === i18n.lang) { // underlined
+      const line = { type: "rect", x: q(x), y: q(y + size * 1.22), w: q(w), h: q(Math.max(1, 1.2 * u)) };
+      if (a > 0.004) items.push({ ...line, swatch: "paper", knockout: true });
+      if (a < 0.996) items.push({ ...line, inks: ink });
+    }
+    boxes.push({ lang: l, x0: x - 4 * u, x1: x + w + 4 * u, y0: y - 4 * u, y1: y + ht + 4 * u });
+    x += w;
+  });
+  G2.langBoxes = boxes;
+  return roundArt({ ...ARTWORK, items });
+}
+/** The language whose name in the switch is at this point on screen, or null. */
+function langAt(sx, sy) { return (PRESET === "play" && G2.langBoxes?.find((b) => sx >= b.x0 && sx <= b.x1 && sy >= b.y0 && sy <= b.y1)?.lang) || null; }
 function placeLanding(order, used) {
   const a = ease(G2.intro);
   const put = (key, artwork, at, src) => { used.add(key); order.push(placeArt(key, artwork, at, src)); };
@@ -2019,6 +2072,7 @@ function placeLanding(order, used) {
   if (a > 0.004) put("black", { ...ARTWORK, items: [{ type: "rect", x: 0, y: 0, w: W, h: H, inks: { [S.press.drums.length]: Math.round(a * 1000) / 1000 } }] }, { x: 0, y: 0 }, `${W}x${H}:${a.toFixed(3)}`);
   // "zoom and pan": once nothing lies on the first instruction card, and no card is in hand
   if (G2.intro > 0.5 && !G2.drag && !G2.metaShown.has("explore") && explorePose()) metaShow("explore");
+  { const la = langArt(a); put("lang", la, { x: 0, y: 0 }, JSON.stringify(la)); }
   const tf = titleFill();
   if (a > 0.004 && tf < 1) { const t = titleArt(tf, a); put("title", t, { x: 0, y: 0 }, JSON.stringify(t)); }
   if (G2.ins && G2.intro > 0.02) {
@@ -2030,7 +2084,7 @@ function placeLanding(order, used) {
     for (const c of G2.ins) {
       const p = insPos(c), k = (s / CARD) * p.k;
       if (c.note) { const n = noticeArt(); put("note", n.art, { x: p.x - (CARD / 2) * k, y: p.y - (CARD / 2) * k, scale: k, rotate: p.rot }, n.text); continue; }
-      put("ins:" + c.j, AB.ins[c.j], { x: p.x - (CARD / 2) * k, y: p.y - (CARD / 2) * k, scale: k, rotate: p.rot });
+      put("ins:" + c.j, AB.ins[c.j], { x: p.x - (CARD / 2) * k, y: p.y - (CARD / 2) * k, scale: k, rotate: p.rot }, AB.insV);
     }
     // The open tip, over the cards, against its card's side.
     if (tip && !pin) {
@@ -2075,32 +2129,34 @@ function placeLanding(order, used) {
 // the words are paper showing through its black; a note with board: true is on the board instead, in ink.
 const META_BOARD = 15; // the board's labels' type size, in screen units
 const DISCARD_MS = 6000; // how long "discard by dragging back to deck" and "discard to remove" stay, at most
+/** A label's line, its words in the interface's language (i18n.js), looked up each time it's drawn. */
+function words(key, part) { return Object.defineProperty(part, "text", { get: () => i18n.t(key), enumerable: true }); }
 // "zoom and pan to explore", round one of the first instruction card's corners: the first of these where
 // neither line lies on another card. Each reads up to the corner and on from it.
 const EXPLORE_AT = [["top", "end", "right", "start"], ["left", "end", "top", "start"], ["bottom", "end", "rightUp", "start"], ["leftDown", "end", "bottom", "start"]]
-  .map(([e1, a1, e2, a2]) => [{ text: "zoom and pan", edge: e1, align: a1 }, { text: "to explore", edge: e2, align: a2 }]);
+  .map(([e1, a1, e2, a2]) => [words("zoomAndPan", { edge: e1, align: a1 }), words("toExplore", { edge: e2, align: a2 })]);
 const META = [
   // The cover: up its left edge from the bottom, until it's first dragged.
-  { key: "cover", parts: [{ text: "drag to start", edge: "left", align: "start" }], on: () => insPose(AB.coverJ), gap: 0.02 },
+  { key: "cover", parts: [words("dragToStart", { edge: "left", align: "start" })], on: () => insPose(AB.coverJ), gap: 0.02 },
   // The first instruction card: round its top right corner, once the cover is first let go, until the landing is zoomed or panned.
   { key: "explore", parts: EXPLORE_AT[0], on: explorePose, gap: 0.05, after: true }, // round a corner clear of the other cards
   // The deck in the corner: along its top edge up to the right, once the first built-in card is moved, until the first card is played.
-  { key: "pile", parts: [{ text: "drag to play", edge: "top", align: "end" }], on: () => (G2.top ? pileGeom() : null), gap: 0.06, after: true },
+  { key: "pile", parts: [words("dragToPlay", { edge: "top", align: "end" })], on: () => (G2.top ? pileGeom() : null), gap: 0.06, after: true },
   // The first card with a definition put down: along its bottom edge, up to the corner, until a card is turned over.
-  { key: "turn", parts: [{ text: "turn over for definition", edge: "bottom", align: "end" }], on: () => { const i = G2.turnCard, g = i != null && i in G2.me.placed && cornerGeom(i); return g ? { cx: g.cx, cy: g.cy, s: g.s, rot: g.rot, i } : null; }, edges: ["right", "top", "left"], gap: 0.02, size: () => META_BOARD * screenUnit(), after: true, board: true },
+  { key: "turn", parts: [words("turnOver", { edge: "bottom", align: "end" })], on: () => { const i = G2.turnCard, g = i != null && i in G2.me.placed && cornerGeom(i); return g ? { cx: g.cx, cy: g.cy, s: g.s, rot: g.rot, i } : null; }, edges: ["right", "top", "left"], gap: 0.02, size: () => META_BOARD * screenUnit(), after: true, board: true },
   // The first card drawn (the second, if the first has "turn over"): along its top, until a card goes back.
-  { key: "discard", parts: [{ text: "discard by dragging back to deck", edge: "top", align: "start" }], on: () => { const g = cardPose(G2.discardCard); return g && { ...g, i: G2.discardCard }; }, gap: 0.02, size: () => META_BOARD * screenUnit(), after: true, board: true },
+  { key: "discard", parts: [words("discardCard", { edge: "top", align: "start" })], on: () => { const g = cardPose(G2.discardCard); return g && { ...g, i: G2.discardCard }; }, gap: 0.02, size: () => META_BOARD * screenUnit(), after: true, board: true },
   // The first note: along its top, until a note goes back.
-  { key: "memo", parts: [{ text: "discard to remove", edge: "top", align: "start" }], on: () => { const g = memoPose(G2.memoMeta); return g && { ...g, m: G2.memoMeta }; }, gap: 0.03, size: () => META_BOARD * screenUnit(), after: true, board: true },
+  { key: "memo", parts: [words("discardNote", { edge: "top", align: "start" })], on: () => { const g = memoPose(G2.memoMeta); return g && { ...g, m: G2.memoMeta }; }, gap: 0.03, size: () => META_BOARD * screenUnit(), after: true, board: true },
   // The notes pile, on the board: up its right edge from the bottom of the window, once the landing is first left, until a note is first taken.
-  { key: "notes", parts: [{ text: "notes", edge: "rightUp", align: "start" }], big: true, on: () => {
+  { key: "notes", parts: [words("notes", { edge: "rightUp", align: "start" })], big: true, on: () => {
     // Its start at the bottom of the window: the part slid up along the pile's edge so its lower end is there.
     if (!memoTime()) return null;
     const q = padGeom(), dy = H - 16 * q.u - (q.cy + q.s / 2), [cx, cy] = rotPt(q.cx, q.cy + dy, q.cx, q.cy, q.rot);
     return { cx, cy, s: q.s, rot: q.rot };
   }, gap: 0.01, size: () => META_BOARD * screenUnit(), after: true, board: true },
   // The help button, on the board: over it, once the landing is first left, until it's first clicked.
-  { key: "help", parts: [{ text: "instructions", edge: "arc", at: 15 }], big: true, on: () => { const h = helpGeom(); return { cx: h.cx, cy: h.cy, s: 2 * h.r, rot: 0 }; }, gap: 0.04, size: () => META_BOARD * screenUnit(), after: true, board: true },
+  { key: "help", parts: [words("instructions", { edge: "arc", at: 15 })], big: true, on: () => { const h = helpGeom(); return { cx: h.cx, cy: h.cy, s: 2 * h.r, rot: 0 }; }, gap: 0.04, size: () => META_BOARD * screenUnit(), after: true, board: true },
 ];
 /** One of your cards on the board, on screen: { cx, cy, s, rot }, or null (not on the board, or in hand). */
 function cardPose(i) {
@@ -2180,7 +2236,7 @@ function insPose(j) {
   return { cx: p.x, cy: p.y, s: insGeom().s * p.k, rot: p.rot };
 }
 // Pressing someone else's card: a line along its top saying it isn't yours to move (placeholder words).
-const NOPE_TEXT = "only its owner can move this card", NOPE_MS = 2200, NOPE_FADE = 600;
+const NOPE_MS = 2200, NOPE_FADE = 600;
 function nopeSoon() { requestAnimationFrame(() => { assemble(); if (G2.nope) nopeSoon(); }); }
 function nopeArt() {
   const n = G2.nope;
@@ -2195,11 +2251,11 @@ function nopeArt() {
   // Out from the edge, along it (as it reads), the turn to read along it, and the press's place along it.
   const E = { top: [[0, -1], [1, 0], 0, lx], bottom: [[0, 1], [1, 0], 0, lx], right: [[1, 0], [0, 1], 90, ly], left: [[-1, 0], [0, -1], -90, -ly] }[edge];
   const [[nx, ny], [ux, uy], turn, along] = E;
-  const size = 15 * screenUnit(), ht = size * 1.6, L = metaLetters(NOPE_TEXT, size).at(-1)?.[1] || size * NOPE_TEXT.length * 0.5;
+  const size = 15 * screenUnit(), ht = size * 1.6, L = metaLetters(i18n.t("notYours"), size).at(-1)?.[1] || size * i18n.t("notYours").length * 0.5;
   const at = L >= s ? 0 : Math.max(-s / 2 + L / 2, Math.min(s / 2 - L / 2, along)); // centred on the press, kept on the edge
   const off = s / 2 + 0.04 * s + ht / 2, [x, y] = rotPt(cx + nx * off + ux * at, cy + ny * off + uy * at, cx, cy, rot);
   const ink = Math.round(Math.min(1, (NOPE_MS - age) / NOPE_FADE) * 1000) / 1000, w = L + 2 * size;
-  return { ...ARTWORK, items: [{ type: "text", x: x - w / 2, y: y - ht / 2, w, h: ht, rotate: rot + turn, text: NOPE_TEXT, font: "Sato", weight: 400, italic: true, size, inset: 0, align: "center", wrap: false, inks: { 0: ink } }] };
+  return { ...ARTWORK, items: [{ type: "text", x: x - w / 2, y: y - ht / 2, w, h: ht, rotate: rot + turn, text: i18n.t("notYours"), font: "Sato", weight: 400, italic: true, size, inset: 0, align: "center", wrap: false, inks: { 0: ink } }] };
 }
 /** A meta instruction's moment to show has come: it fades in. */
 function metaShow(key) { if (!G2.metaShown.has(key)) { G2.metaShown.add(key); animate(); } }
@@ -2346,17 +2402,9 @@ async function startArt(deck) {
   // the fonts are in, so the tips' underlines are measured as the type prints.
   // The deck's own instruction cards, then the ones every deck ends with.
   await instructionCards.ready;
-  const own = deck.instructions.filter((c) => !instructionCards.isStandard(c)); // a copy of a built-in card shows once
-  const built = [...own, ...instructionCards.STANDARD].map((c, n) => instructionArt(c, n + 1));
-  const cover = deck.cover ? [{ art: deck.cover, tips: [], links: [] }] : [];
-  AB.coverJ = cover.length ? 0 : -1;
-  AB.firstInsJ = built.length ? cover.length : -1; // the first instruction card
-  AB.firstStdJ = instructionCards.STANDARD.length ? cover.length + own.length : -1; // the first built-in card
-  AB.insTips = [...cover, ...built].map((b) => b.tips);
-  AB.insLinks = [...cover, ...built].map((b) => b.links);
-  AB.ins = [...cover, ...built].map((b) => riso.artwork.parse(insStock(b.art)).artwork);
-  const tilt = [1.5, -2, 3, -1, 2.5, -3, 1, -2.5];
-  G2.ins = AB.ins.map((_, j) => ({ j, x: 0, y: 0, rot: tilt[j % tilt.length], home: true })).reverse(); // drawn bottom to top
+  buildIns(deck);
+  // The interface's language switched: the built-in cards are the new language's, the rest redraws itself.
+  i18n.onChange(() => { if (AB.ready) { buildIns(deck); assemble(); } });
   G2.lcam = { ...S.cam, z0: S.cam.z }; // the landing's camera starts where the board's is
   G2.insW = (1.05 * 344 * screenUnit()) / G2.lcam.z; // a little bigger than the deck in the corner, at this zoom
   G2.insHome = toLanding(W * 0.46, H * 0.5);
