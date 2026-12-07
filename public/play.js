@@ -12,7 +12,9 @@ const PALETTE = [
 ];
 const CARD = 360; // a card's side in board units
 const BLEED = 7; // paper past the printed edge, in board units
-const START_ZOOM = 0.2;
+// The board's first zoom: a card put down shows about three quarters the size of the deck's top card in
+// the corner (owner's call, Dec 2026), whatever the window's size.
+const startZoom = () => (0.75 * 344 * screenUnit()) / CARD;
 // The public-room notice, from the first landing (not shown yet: the landing's notice is still to come;
 // AGENTS.md rule 1 says the landing must say the room is public before anyone plays).
 const PUBLIC_NOTICE = "You have company.\n\nOther people are sorting their own decks on this same board. You see their cursors and their cards, each in their own ink.\n\nYou can't move their cards, and they can't move yours.";
@@ -176,7 +178,7 @@ function startOver() {
   G2.confirmReset = false; G2.finish = false;
   G2.me.placed = {}; G2.me.order = shuffle(G2.deck.map((_, i) => i));
   save(); share(); showIntro(true);
-  S.cam = { z: START_ZOOM, x: -W / 2 / START_ZOOM, y: -H / 2 / START_ZOOM }; cameraMoved();
+  { const z = startZoom(); S.cam = { z, x: -W / 2 / z, y: -H / 2 / z }; } cameraMoved();
 }
 function helpGeom() { const u = screenUnit(); return { u, cx: (14 + 38) * u, cy: H - (110 - 38) * u, r: 40 * u }; }
 
@@ -519,7 +521,7 @@ addEventListener("keydown", (e) => {
   else if ((e.metaKey || e.ctrlKey) && ["=", "+", "-", "0"].includes(e.key)) {
     e.preventDefault();
     if (G2.introTo > 0.5) { if (ART && G2.lcam) { if (e.key === "0") { G2.lcam = { ...G2.lcam, z: G2.lcam.z0 }; assemble(); } else landingZoomAt(W / 2, H / 2, e.key === "-" ? 0.8 : 1.25); } return; }
-    if (e.key === "0") zoomAt(W / 2, H / 2, START_ZOOM / S.cam.z); else zoomAt(W / 2, H / 2, e.key === "-" ? 0.8 : 1.25);
+    if (e.key === "0") zoomAt(W / 2, H / 2, startZoom() / S.cam.z); else zoomAt(W / 2, H / 2, e.key === "-" ? 0.8 : 1.25);
   }
 }, true);
 
@@ -924,7 +926,8 @@ function insPos(c) {
 // ---- the notice card: who else is here --------------------------------------------------------------
 // It peeks in from the top right, on the landing and on the board alike; hovering pulls it out a little.
 // Taken (clicked or dragged), it joins the instruction pile; when the landing gives way to the board, it
-// goes back to its corner rather than into the button with the rest. A placeholder design for now.
+// goes back to its corner rather than into the button with the rest. Its words: notice-card.json, with a
+// line added at its bottom (the part that shows in the corner) saying who else is here.
 const NOTE_PEEK = [[0.6, 0.34], [0.72, 0.48]]; // how much of its side shows across and down: peeking, pulled out
 const NOTE_ROT = -7;
 function noticeText() {
@@ -935,10 +938,14 @@ const NOTE_ART = new Map();
 function noticeArt() {
   const text = noticeText();
   if (!NOTE_ART.has(text)) {
-    const card = { blocks: [{ type: "text", text, size: "small", font: "heading" }], tips: [], place: "bottom" };
-    NOTE_ART.set(text, riso.artwork.parse(insStock(instructionArt(card, 0).art)).artwork);
+    const count = { type: "text", text, size: "small", font: "heading", space: "large" }, own = instructionCards.NOTICE[0];
+    const card = own ? { ...own, blocks: [...own.blocks, count], place: "bottom" } : { blocks: [count], tips: [], place: "bottom" };
+    const b = instructionArt(card, 0);
+    NOTE_ART.set(text, { art: riso.artwork.parse(insStock(b.art)).artwork, tips: b.tips, links: b.links });
   }
-  return { art: NOTE_ART.get(text), text };
+  const n = NOTE_ART.get(text);
+  if (G2.note.j >= 0) { AB.insTips[G2.note.j] = n.tips; AB.insLinks[G2.note.j] = n.links; } // on the pile, its tips and links answer
+  return { art: n.art, text };
 }
 /** Where the notice sits in its corner, on screen: { x, y } its centre, side, rot. */
 function noticeDock() {
@@ -955,7 +962,7 @@ function onNoticeDock(sx, sy) {
 /** The notice onto the landing's pile, where it is on screen; returns its entry in G2.ins (on top). */
 function takeNotice() {
   const N = G2.note, d = noticeDock(), [lx, ly] = toLanding(d.x, d.y);
-  if (N.j < 0) { N.j = AB.ins.length; AB.ins.push(null); AB.insTips.push([]); AB.insLinks.push([]); }
+  if (N.j < 0) { N.j = AB.ins.length; AB.ins.push(null); AB.insTips.push([]); AB.insLinks.push([]); noticeArt(); }
   if (!N.c) N.c = { j: N.j, note: true, x: lx, y: ly, rot: d.rot, home: false };
   else G2.ins.splice(G2.ins.indexOf(N.c), 1);
   G2.ins.push(N.c);
@@ -1326,7 +1333,7 @@ async function startPlay() {
   let st = null;
   try { st = JSON.parse(localStorage.getItem(STORE_KEY) || "null"); } catch {}
   if (!adopt(st)) G2.me = fresh();
-  S.cam = { z: START_ZOOM, x: -W / 2 / START_ZOOM, y: -H / 2 / START_ZOOM };
+  { const z = startZoom(); S.cam = { z, x: -W / 2 / z, y: -H / 2 / z }; }
   G2.intro = G2.introTo = 1;
   if (COMPARE) startCompare();
   if (!ART) G2.intro = G2.introTo = 0; // the room's renderer (?art=0) has no landing: straight to the board

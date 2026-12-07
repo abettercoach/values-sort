@@ -167,3 +167,10 @@ test("instruction cards: a block may print in the heading's font", () => {
   d.instructions[0].blocks[0].font = "Comic Sans";
   assert.deepEqual(paths(parseDeck(d, env)), ["instructions[0].blocks[0].font"]);
 });
+
+test("the notice card: a deck file of its own with one card, that the checker takes as it is", () => {
+  const src = JSON.parse(read("notice-card.json"));
+  const { deck, errors } = parseDeck(src, env, { untrusted: true });
+  assert.deepEqual(errors, []);
+  assert.equal(deck.instructions.length, 1);
+});

@@ -9,7 +9,8 @@
 //   instructionCards.FACES: the fonts it prints with, to load first.
 //   instructionCards.STANDARD: the instruction cards every deck ends with, built in (built-in-cards.json,
 //     loaded once instructionCards.ready settles): not in deck files, and not edited, moved or deleted in
-//     a deck. isStandard(card): whether a deck's card is a copy of one.
+//     a deck. isStandard(card): whether a deck's card is a copy of one (or of the notice card).
+//   instructionCards.NOTICE: [the notice card] (notice-card.json), for the board's top right corner.
 //   instructionCards.wrapLines(text, size, maxW, family, weight?) → { lines: [{ s, start }], width }
 (() => {
   const CARD = 360, UI_FONT = "Space Grotesk";
@@ -195,11 +196,15 @@
   const words = (c) => [c.heading ?? "", ...(c.blocks ?? []).map((b) => (b.type === "list" ? (b.items ?? []).join("\n") : b.text ?? ""))].join("\u0000");
   const STANDARD_WORDS = new Set();
   const isStandard = (c) => STANDARD_WORDS.has(words(c));
-  const ready = typeof fetch === "function"
-    ? fetch("/built-in-cards.json").then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => {
-      for (const c of Array.isArray(d?.instructions) ? d.instructions : []) { STANDARD.push(c); STANDARD_WORDS.add(words(c)); }
-    })
-    : Promise.resolve();
+  // The notice card (who can see the board): notice-card.json's one card, edited at /make#notice. The board
+  // puts it in the top right corner, with a line at its bottom saying who else is here.
+  const NOTICE = [];
+  const cards = (file) => (typeof fetch === "function" ? fetch(file).then((r) => (r.ok ? r.json() : null)).catch(() => null) : Promise.resolve(null))
+    .then((d) => (Array.isArray(d?.instructions) ? d.instructions : []));
+  const ready = Promise.all([cards("/built-in-cards.json"), cards("/notice-card.json")]).then(([std, note]) => {
+    for (const c of std) { STANDARD.push(c); STANDARD_WORDS.add(words(c)); }
+    if (note[0]) { NOTICE.push(note[0]); STANDARD_WORDS.add(words(note[0])); } // a deck's own copy of it shows once too
+  });
 
-  globalThis.instructionCards = { art, wrapLines, FACES, STANDARD, isStandard, ready, quotes };
+  globalThis.instructionCards = { art, wrapLines, FACES, STANDARD, NOTICE, isStandard, ready, quotes };
 })();

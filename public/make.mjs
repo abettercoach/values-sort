@@ -147,22 +147,24 @@ $("file").onchange = async () => {
 // ---- where you are: home or a deck -------------------------------------------------------------
 
 const ui = { notice, ask, home: () => { location.hash = ""; } };
-// The built-in instruction cards (every deck ends with them), edited as a deck of their own: a copy in
-// this browser, from built-in-cards.json the first time. "save a deck file" gives the file to ship.
-async function builtInDeck() {
-  const had = loadMine().find((m) => m.builtIn);
+// The built-in instruction cards (every deck ends with them) and the notice card (the board's top right
+// corner), each edited as a deck of its own: a copy in this browser, from its file the first time.
+// "save a deck file" gives the file to ship.
+const BUILT_IN = { "#built-in": "built-in-cards.json", "#notice": "notice-card.json" };
+async function builtInDeck(file) {
+  const had = loadMine().find((m) => m.builtIn === file || (m.builtIn === true && file === BUILT_IN["#built-in"]));
   if (had) return had.lid;
   let deck = null;
-  try { const r = await fetch("built-in-cards.json"); if (r.ok) deck = parseDeck(await r.text(), env).deck; } catch {}
+  try { const r = await fetch(file); if (r.ok) deck = parseDeck(await r.text(), env).deck; } catch {}
   const lid = deck && addMine(deck);
-  if (lid) updateMine(lid, (m) => { m.builtIn = true; });
+  if (lid) updateMine(lid, (m) => { m.builtIn = file; });
   return lid;
 }
 async function route() {
-  if (location.hash === "#built-in") {
-    const lid = await builtInDeck();
+  if (BUILT_IN[location.hash]) {
+    const lid = await builtInDeck(BUILT_IN[location.hash]);
     if (lid) { location.replace("#deck/" + encodeURIComponent(lid)); return; }
-    notice("The built-in cards didn't load.", "");
+    notice("Those cards didn't load.", "");
   }
   const m = /^#(deck|public)\/(.+)$/.exec(location.hash);
   if (m) {
