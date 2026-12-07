@@ -275,6 +275,30 @@ function myCardAt(wx, wy) {
   for (const [i] of mine) { const c = G2.inst.get("me:" + i); if (c?.box && inCard(c.box, wx, wy)) return Number(i); }
   return null;
 }
+/** Someone else's card at a board point: its instance, or null. */
+function otherCardAt(wx, wy) {
+  let hit = null;
+  for (const [k, c] of G2.inst) if (!k.startsWith("me:") && k !== "pile" && c !== G2.drag?.c && c.box && inCard(c.box, wx, wy)) hit = c;
+  return hit;
+}
+/** Whether two cards' boxes overlap (turned squares: separated along none of their sides). */
+function cardsOverlap(a, b) {
+  const corners = (q) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => rotPt(q.cx + (u * q.s) / 2, q.cy + (v * q.s) / 2, q.cx, q.cy, q.rot || 0));
+  const A = corners(a), B = corners(b);
+  for (const q of [a, b]) for (const deg of [q.rot || 0, (q.rot || 0) + 90]) {
+    const t = (deg * Math.PI) / 180, ax = Math.cos(t), ay = Math.sin(t), pr = (P) => P.map(([x, y]) => x * ax + y * ay);
+    const pa = pr(A), pb = pr(B);
+    if (Math.max(...pa) < Math.min(...pb) || Math.max(...pb) < Math.min(...pa)) return false;
+  }
+  return true;
+}
+/** Whether one of your cards is under another of yours (other people's cards are always under yours). */
+function myCardCovered(i) {
+  const pl = G2.me.placed[i], box = G2.inst.get("me:" + i)?.box;
+  if (!box) return false;
+  return Object.entries(G2.me.placed).some(([j, q]) => Number(j) !== i && (q.z || 0) > (pl.z || 0) && G2.inst.get("me:" + j)?.box && cardsOverlap(box, G2.inst.get("me:" + j).box));
+}
+const TILT = () => Math.round((Math.random() * 8 - 4) * 10) / 10; // a card's small random turn, in degrees
 function onPile(sx, sy) {
   const p = pileGeom(), [lx, ly] = rotPt(sx, sy, p.cx, p.cy, -p.rot);
   return Math.abs(lx - p.cx) <= p.s / 2 && Math.abs(ly - p.cy) <= p.s / 2;
@@ -369,12 +393,15 @@ ov.addEventListener("pointerdown", (e) => {
   if (G2.intro > 0.5) { if (e.pointerType === "touch") G2.drag = { kind: "lpan", sx, sy, lcam: { ...G2.lcam } }; return; } // the landing pans on its own camera
   const i = myCardAt(wx, wy);
   if (i !== null) {
-    const pl = G2.me.placed[i]; pl.z = topZ();
+    const covered = myCardCovered(i), pl = G2.me.placed[i]; pl.z = topZ();
     const c = instance("me:" + i, i);
-    G2.drag = { kind: "move", i, c, sx, sy, off: [pl.x - wx, pl.y - wy], moved: false };
+    G2.drag = { kind: "move", i, c, sx, sy, off: [pl.x - wx, pl.y - wy], moved: false, covered };
     G2.inst.set("me:" + i, c);
     assemble(); return;
   }
+  // Someone else's card: say only they can move it, on the card itself.
+  const theirs = otherCardAt(wx, wy);
+  if (theirs) { G2.nope = { c: theirs, at: performance.now() }; nopeSoon(); }
   // Scrolling pans with a mouse or trackpad. Touch still pans by dragging: phones have no other way yet.
   if (e.pointerType !== "touch") return;
   G2.drag = { kind: "pan", sx, sy, cam: { ...S.cam } };
@@ -481,7 +508,7 @@ ov.addEventListener("pointerup", (e) => {
     // Lands at its board size with a slight turn, like a card put down by hand.
     const s = CARD, cx = d.x + CARD * d.k / 2, cy = d.y + CARD * d.k / 2;
     metaDone("pile"); // the first card is played
-    G2.me.placed[d.i] = { x: Math.round(cx - s / 2), y: Math.round(cy - s / 2), rot: Math.round((Math.random() * 8 - 4) * 10) / 10, z: topZ() };
+    G2.me.placed[d.i] = { x: Math.round(cx - s / 2), y: Math.round(cy - s / 2), rot: TILT(), z: topZ() };
     G2.turns.set(d.i, { from: d.rot || 0, at: performance.now() }); turnSoon();
     d.c.key = "me:" + d.i; G2.inst.set(d.c.key, d.c); // now one of your cards on the board
     if (G2.intro > 0) G2.lit.add(d.c); // put down during the landing: it was never under the black
@@ -489,7 +516,15 @@ ov.addEventListener("pointerup", (e) => {
   } else if (d.kind === "move" && d.moved) {
     const pl = G2.me.placed[d.i]; pl.x = Math.round(d.x); pl.y = Math.round(d.y);
     save();
-  } else if (d.kind === "move") save(); // a click brings the card forward: keep that too
+  } else if (d.kind === "move") {
+    // A click: a card under another comes forward; one on top straightens, or (straight) tilts again.
+    if (!d.covered) {
+      const pl = G2.me.placed[d.i], from = pl.rot || 0;
+      pl.rot = from ? 0 : TILT() || 1;
+      G2.turns.set(d.i, { from, at: performance.now() }); turnSoon();
+    }
+    save();
+  }
   assemble(); share();
 }, true);
 // The instructions are a page, not the board: no zooming or panning under them.
@@ -825,8 +860,10 @@ function screenArt(objs) {
  *  black (none under the full black, so nothing shows through; full ink once it's gone). */
 function cardInk(c) {
   if (c === G2.drag?.c || c === G2.pileCard || G2.lit.has(c)) return 1;
-  return Math.round((1 - ease(G2.intro)) * 40) / 40;
+  const others = c.key?.startsWith("me:") ? 1 : OTHERS_INK; // someone else's card: fainter
+  return Math.round((1 - ease(G2.intro)) * others * 40) / 40;
 }
+const OTHERS_INK = 0.5; // how much ink other people's cards print at
 /** A stable id per card instance, for its placement (instances are relabelled when a card lands). */
 const CARD_IDS = new WeakMap();
 let nextCardId = 1;
@@ -1214,6 +1251,9 @@ function placeLanding(order, used) {
     const label = G2.ilink && G2.intro > 0.5 && !dragging ? linkLabel(G2.ilink) : null;
     if (label) put("linkLabel", label, { x: 0, y: 0 }, JSON.stringify(label));
   }
+  // "Not yours": on someone else's card that was pressed, along its top, fading after a while.
+  const nope = nopeArt();
+  if (nope) put("nope", nope, { x: 0, y: 0 }, JSON.stringify(nope));
   // Meta instructions: words beside the parts of the landing, saying what to do with them.
   if (G2.ins) for (const m of metaHints(a)) put("meta:" + m.key, m.art, { x: 0, y: 0 }, m.src);
   // The notice in its corner (on the pile, it's drawn with the cards above).
@@ -1249,6 +1289,20 @@ function insPose(j) {
   if (!c) return null;
   const p = insPos(c);
   return { cx: p.x, cy: p.y, s: insGeom().s * p.k, rot: p.rot };
+}
+// Pressing someone else's card: a line along its top saying it isn't yours to move (placeholder words).
+const NOPE_TEXT = "only its owner can move this card", NOPE_MS = 2200, NOPE_FADE = 600;
+function nopeSoon() { requestAnimationFrame(() => { assemble(); if (G2.nope) nopeSoon(); }); }
+function nopeArt() {
+  const n = G2.nope;
+  if (!n) return null;
+  const age = performance.now() - n.at, b = n.c.box;
+  if (age > NOPE_MS || !b || !G2.inst.has(n.c.key)) { G2.nope = null; return null; }
+  const z = S.cam.z, cx = (b.cx - S.cam.x) * z, cy = (b.cy - S.cam.y) * z, s = b.s * z;
+  const size = 12 * screenUnit(), ht = size * 1.6, w = Math.max(s, size * NOPE_TEXT.length * 0.6);
+  const [x, y] = rotPt(cx, cy - s / 2 - 0.04 * s - ht / 2, cx, cy, b.rot || 0);
+  const ink = Math.round(Math.min(1, (NOPE_MS - age) / NOPE_FADE) * 1000) / 1000;
+  return { ...ARTWORK, items: [{ type: "text", x: x - w / 2, y: y - ht / 2, w, h: ht, rotate: b.rot || 0, text: NOPE_TEXT, font: "Sato", weight: 400, italic: true, size, inset: 0, align: "center", wrap: false, inks: { 0: ink } }] };
 }
 /** A meta instruction's moment to show has come: it fades in. */
 function metaShow(key) { if (!G2.metaShown.has(key)) { G2.metaShown.add(key); animate(); } }
