@@ -292,7 +292,7 @@ function turning(i, pl) {
 function turnSoon() { requestAnimationFrame(() => { assemble(); if (G2.turns.size) turnSoon(); }); }
 const topZ = () => Math.max(0, ...Object.values(G2.me.placed).map((p) => p.z || 0)) + 1;
 
-function showIntro(on) { G2.introTo = on && ART ? 1 : 0; if (on) G2.lit.clear(); else setTip(null); animate(); }
+function showIntro(on) { G2.introTo = on && ART ? 1 : 0; if (!on) metaShow("help"); /* on the board: where the instructions are */ if (on) G2.lit.clear(); else setTip(null); animate(); }
 
 // ---- pinch-zoom on touchscreens (#26) ------------------------------------------------------------
 
@@ -324,7 +324,7 @@ ov.addEventListener("pointerdown", (e) => {
   if (e.button !== 0) return;
   ov.setPointerCapture(e.pointerId);
   const sx = e.clientX, sy = e.clientY, [wx, wy] = toWorld(sx, sy);
-  if (onHelp(sx, sy)) { showIntro(G2.introTo < 0.5); return; }
+  if (onHelp(sx, sy)) { metaDone("help"); showIntro(G2.introTo < 0.5); return; }
   if (ART && onNoticeDock(sx, sy)) {
     const c = takeNotice();
     if (G2.intro > 0.5) { // on the landing: in hand, from its corner
@@ -1206,7 +1206,7 @@ function placeLanding(order, used) {
     if (label) put("linkLabel", label, { x: 0, y: 0 }, JSON.stringify(label));
   }
   // Meta instructions: words beside the parts of the landing, saying what to do with them.
-  if (a > 0.5 && G2.ins) for (const m of metaHints(a)) put("meta:" + m.key, m.art, { x: 0, y: 0 }, m.src);
+  if (G2.ins) for (const m of metaHints(a)) put("meta:" + m.key, m.art, { x: 0, y: 0 }, m.src);
   // The notice in its corner (on the pile, it's drawn with the cards above).
   if (!used.has("note")) {
     const d = noticeDock(), k = d.side / CARD, n = noticeArt();
@@ -1220,8 +1220,9 @@ function placeLanding(order, used) {
 // gone for the visit. A note can be split over edges, e.g. along the top up to the corner, then down the
 // right side from it. Placeholder type and words.
 // parts: [{ text, edge, align }]: edge "top" (reads left to right), "right" (reads downwards), "left"
-// (reads upwards); align "start" or "end" of the edge as it reads. gap: how far out from the edge, in the
-// part's sides.
+// (reads upwards); align "start", "center" or "end" of the edge as it reads. gap: how far out from the
+// edge, in the part's sides; size: the type's, on screen (default: from the part's side). On the landing
+// the words are paper showing through its black; a note with board: true is on the board instead, in ink.
 const META = [
   // The cover: up its left edge from the bottom, until it's first dragged.
   { key: "cover", parts: [{ text: "drag to start", edge: "left", align: "start" }], on: () => insPose(AB.coverJ), gap: 0.02 },
@@ -1229,6 +1230,8 @@ const META = [
   { key: "explore", parts: [{ text: "zoom and pan", edge: "top", align: "end" }, { text: "to explore", edge: "right", align: "start" }], on: () => insPose(AB.firstInsJ), gap: 0.05, after: true }, // clear of the cards beneath
   // The deck in the corner: along its top edge up to the right, once the first built-in card is moved, until the first card is played.
   { key: "pile", parts: [{ text: "drag to play", edge: "top", align: "end" }], on: () => (G2.top ? pileGeom() : null), gap: 0.06, after: true },
+  // The help button, on the board: over it, once the landing is first left, until it's first clicked.
+  { key: "help", parts: [{ text: "instructions", edge: "top", align: "center" }], on: () => { const h = helpGeom(); return { cx: h.cx, cy: h.cy, s: 2 * h.r, rot: 0 }; }, gap: 0.04, size: () => 13 * screenUnit(), after: true, board: true },
 ];
 /** An instruction card on the landing's pile, on screen: { cx, cy, s, rot }, or null. */
 function insPose(j) {
@@ -1245,14 +1248,15 @@ const META_EDGE = { top: [0, -1, 0], right: [1, 0, 90], left: [-1, 0, -90] }; //
 function metaHints(a) {
   const out = [];
   for (const h of META) {
-    const f = G2.metaFade.get(h.key) ?? (h.after ? 1 : 0), g = f < 1 && h.on();
+    const f = G2.metaFade.get(h.key) ?? (h.after ? 1 : 0), seen = h.board ? (1 - a) * (1 - f) : a > 0.5, g = f < 1 && seen > 0.01 && h.on();
     if (!g) continue;
-    const size = 0.055 * g.s, ht = size * 1.6, off = g.s / 2 + h.gap * g.s + ht / 2; // the line's middle, this far from the part's
+    const size = h.size ? h.size() : 0.055 * g.s, ht = size * 1.6, off = g.s / 2 + h.gap * g.s + ht / 2; // the line's middle, this far from the part's
     const items = [];
     for (const pt of h.parts) {
       const [nx, ny, turn] = META_EDGE[pt.edge];
       const [x, y] = rotPt(g.cx + nx * off, g.cy + ny * off, g.cx, g.cy, g.rot);
-      const box = { x: x - g.s / 2, y: y - ht / 2, w: g.s, h: ht, rotate: g.rot + turn, text: pt.text, font: "Sato", weight: 400, italic: true, size, inset: 2, align: pt.align === "end" ? "right" : "left", wrap: false }; // turned, a line's left is where it starts reading
+      const box = { x: x - g.s / 2, y: y - ht / 2, w: g.s, h: ht, rotate: g.rot + turn, text: pt.text, font: "Sato", weight: 400, italic: true, size, inset: 2, align: pt.align === "end" ? "right" : pt.align === "center" ? "center" : "left", wrap: false }; // turned, a line's left is where it starts reading
+      if (h.board) { items.push({ type: "text", ...box, inks: { 0: Math.round(seen * 1000) / 1000 } }); continue; }
       // Paper showing through the black; fading, the black comes back over it.
       items.push({ type: "text", ...box, swatch: "paper", knockout: true });
       if (f > 0) items.push({ type: "text", ...box, inks: { [S.press.drums.length]: Math.round(a * f * 1000) / 1000 } });
