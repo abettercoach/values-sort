@@ -1260,7 +1260,12 @@ function buildIns(deck) {
   if (G2.note?.j >= 0) { G2.note.j = AB.ins.length; if (G2.note.c) G2.note.c.j = G2.note.j; AB.ins.push(null); AB.insTips.push([]); AB.insLinks.push([]); noticeArt(); } // the notice, taken onto the pile, stays on it
   AB.insV = (AB.insV || 0) + 1; // placed afresh
   const tilt = [1.5, -2, 3, -1, 2.5, -3, 1, -2.5];
-  if (G2.ins?.filter((c) => !c.note).length !== AB.ins.length - (G2.note?.j >= 0 ? 1 : 0)) G2.ins = AB.ins.map((_, j) => ({ j, x: 0, y: 0, rot: tilt[j % tilt.length], home: true })).reverse(); // drawn bottom to top
+  // drawn bottom to top; the cards keep their places if there are as many; the notice's slot isn't a card
+  const real = AB.ins.flatMap((a, j) => (a ? [j] : []));
+  if (G2.ins?.filter((c) => !c.note).length !== real.length) {
+    G2.ins = real.map((j) => ({ j, x: 0, y: 0, rot: tilt[j % tilt.length], home: true })).reverse();
+    if (G2.note?.c) G2.ins.push(G2.note.c); // the notice, if taken, stays on top
+  }
 }
 function beginLanding() {
   const to = landSpot(), zT = startZoom();
@@ -2084,6 +2089,7 @@ function placeLanding(order, used) {
     for (const c of G2.ins) {
       const p = insPos(c), k = (s / CARD) * p.k;
       if (c.note) { const n = noticeArt(); put("note", n.art, { x: p.x - (CARD / 2) * k, y: p.y - (CARD / 2) * k, scale: k, rotate: p.rot }, n.text); continue; }
+      if (!AB.ins[c.j]) continue; // no card behind it (a pile rebuilt under it)
       put("ins:" + c.j, AB.ins[c.j], { x: p.x - (CARD / 2) * k, y: p.y - (CARD / 2) * k, scale: k, rotate: p.rot }, AB.insV);
     }
     // The open tip, over the cards, against its card's side.
