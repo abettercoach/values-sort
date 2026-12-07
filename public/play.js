@@ -778,7 +778,6 @@ ov.addEventListener("pointerup", (e) => {
   }
   if (d.kind === "ins" && !d.moved && d.link) { followLink(d.link); return; }
   if (d.kind === "ins" && !d.moved && d.tip) { togglePin(G2.itip?.tip === d.tip.tip ? G2.itip : d.tip); return; }
-  if (d.kind === "ins" && d.ic.j === AB.coverJ) metaShow("explore"); // the cover let go: there's more to see
   if (d.kind === "ins") { G2.tipAt = null; assemble(); return; } // the tip comes back, placed afresh
   if (d.kind === "new" && ART && d.intro0 > 0.5 && !((d.progress || 0) >= 0.5 && !onPile(e.clientX, e.clientY))) {
     showIntro(true); assemble(); return; // not far enough: the card goes back, the black comes back
@@ -1972,6 +1971,8 @@ function placeLanding(order, used) {
   // One pass of black on the landing's own drum (after the deck's), with its dust and texture. No card
   // prints on that drum, so every card's ink prints over it alike as the cards fade in (cardInk).
   if (a > 0.004) put("black", { ...ARTWORK, items: [{ type: "rect", x: 0, y: 0, w: W, h: H, inks: { [S.press.drums.length]: Math.round(a * 1000) / 1000 } }] }, { x: 0, y: 0 }, `${W}x${H}:${a.toFixed(3)}`);
+  // "zoom and pan": once nothing lies on the first instruction card, and no card is in hand
+  if (G2.intro > 0.5 && !G2.drag && !G2.metaShown.has("explore") && explorePose()) metaShow("explore");
   const tf = titleFill();
   if (a > 0.004 && tf < 1) { const t = titleArt(tf); put("title", t, { x: 0, y: 0 }, JSON.stringify(t)); }
   if (G2.ins && G2.intro > 0.02) {
@@ -2027,11 +2028,15 @@ function placeLanding(order, used) {
 // the words are paper showing through its black; a note with board: true is on the board instead, in ink.
 const META_BOARD = 15; // the board's labels' type size, in screen units
 const DISCARD_MS = 6000; // how long "discard by dragging back to deck" stays, at most
+// "zoom and pan to explore", round one of the first instruction card's corners: the first of these where
+// neither line lies on another card. Each reads up to the corner and on from it.
+const EXPLORE_AT = [["top", "end", "right", "start"], ["left", "end", "top", "start"], ["bottom", "end", "rightUp", "start"], ["leftDown", "end", "bottom", "start"]]
+  .map(([e1, a1, e2, a2]) => [{ text: "zoom and pan", edge: e1, align: a1 }, { text: "to explore", edge: e2, align: a2 }]);
 const META = [
   // The cover: up its left edge from the bottom, until it's first dragged.
   { key: "cover", parts: [{ text: "drag to start", edge: "left", align: "start" }], on: () => insPose(AB.coverJ), gap: 0.02 },
   // The first instruction card: round its top right corner, once the cover is first let go, until the landing is zoomed or panned.
-  { key: "explore", parts: [{ text: "zoom and pan", edge: "top", align: "end" }, { text: "to explore", edge: "right", align: "start" }], on: () => insPose(AB.firstInsJ), gap: 0.05, after: true }, // clear of the cards beneath
+  { key: "explore", parts: EXPLORE_AT[0], on: explorePose, gap: 0.05, after: true }, // round a corner clear of the other cards
   // The deck in the corner: along its top edge up to the right, once the first built-in card is moved, until the first card is played.
   { key: "pile", parts: [{ text: "drag to play", edge: "top", align: "end" }], on: () => (G2.top ? pileGeom() : null), gap: 0.06, after: true },
   // The first card with a definition put down: along its bottom edge, up to the corner, until a card is turned over.
@@ -2062,6 +2067,28 @@ function memoPose(m) {
   return { cx: (m.x + MEMO / 2 - S.cam.x) * z, cy: (m.y + MEMO / 2 - S.cam.y) * z, s: MEMO * z, rot: m.rot || 0 };
 }
 /** An instruction card on the landing's pile, on screen: { cx, cy, s, rot }, or null. */
+/** Shown once nothing lies on the first instruction card (the cover moved off it, or it clicked to the
+ *  top); placed round the corner with the most room. */
+function explorePose() {
+  const g = insPose(AB.firstInsJ), i = G2.ins?.findIndex((c) => c.j === AB.firstInsJ);
+  if (!g || !(i >= 0)) return null;
+  const s = insGeom().s, above = G2.ins.slice(i + 1).map((c) => ({ c, p: insPos(c) }));
+  const on = (q, x, y, pad = 0) => { const [u, v] = rotPt(x, y, q.p.x, q.p.y, -q.p.rot), h = (s * q.p.k) / 2 + pad; return Math.abs(u - q.p.x) < h && Math.abs(v - q.p.y) < h; };
+  // covered: any card above it reaches over it (its corners, edge middles or centre)
+  const pts = [-0.48, 0, 0.48].flatMap((a) => [-0.48, 0, 0.48].map((b) => rotPt(g.cx + a * g.s, g.cy + b * g.s, g.cx, g.cy, g.rot)));
+  if (above.some((q) => pts.some(([x, y]) => on(q, x, y)))) return null;
+  const others = G2.ins.filter((c) => c.j !== AB.firstInsJ).map((c) => ({ c, p: insPos(c) }));
+  const size = 0.055 * g.s, ht = size * 1.6, off = g.s / 2 + 0.05 * g.s + ht / 2;
+  const clear = (parts) => parts.every((pt) => {
+    const [nx, ny, turn] = META_EDGE[pt.edge], L = metaLetters(pt.text, size).at(-1)?.[1] ?? pt.text.length * size * 0.5;
+    // along the edge, in its reading direction: from its start, or back from its end
+    const rd = ((g.rot + turn) * Math.PI) / 180, dx = Math.cos(rd), dy = Math.sin(rd);
+    const [mx, my] = rotPt(g.cx + nx * off, g.cy + ny * off, g.cx, g.cy, g.rot);
+    const from = pt.align === "end" ? g.s / 2 - L : -g.s / 2;
+    return [0, 0.5, 1].every((f) => { const t = from + f * L; return !others.some((q) => on(q, mx + dx * t, my + dy * t, ht / 2)); });
+  });
+  return { ...g, parts: EXPLORE_AT.find(clear) ?? EXPLORE_AT[0] };
+}
 function insPose(j) {
   const c = j >= 0 && G2.ins?.find((c) => c.j === j);
   if (!c) return null;
@@ -2102,7 +2129,7 @@ function metaLetters(text, size) {
   const at = (k) => width(text.slice(0, k)) - x; // up to letter k (a following letter keeps spaces in)
   return [...text].map((_, i) => [at(i), at(i + 1)]);
 }
-const META_EDGE = { bottom: [0, 1, 0], top: [0, -1, 0], right: [1, 0, 90], left: [-1, 0, -90], rightUp: [1, 0, -90] }; // rightUp: the right edge, read upwards // outward, and the turn to read along it
+const META_EDGE = { bottom: [0, 1, 0], top: [0, -1, 0], right: [1, 0, 90], left: [-1, 0, -90], rightUp: [1, 0, -90], leftDown: [-1, 0, 90] }; // rightUp: the right edge, read upwards // outward, and the turn to read along it
 /** A board label's type: black, over a paper copy of itself grown by a small gap, so whatever is under it
  *  (cards, notes) is cleared round the letters and the words read on their own. The gap goes before the
  *  ink has quite faded out. */
@@ -2121,7 +2148,7 @@ function metaHints(a) {
     g = { ...g, cx: 0, cy: 0 };
     const size = (h.size ? h.size() : 0.055 * g.s) * (h.big ? CORNER_K : 1), ht = size * 1.6, off = g.s / 2 + h.gap * g.s + ht / 2; // the line's middle, this far from the part's
     const items = [];
-    for (const pt of h.parts) {
+    for (const pt of g.parts ?? h.parts) {
       if (pt.edge === "arc") {
         // Letter by letter round the circle, each turned to it.
         const R = off, lets = metaLetters(pt.text, size), L = lets.at(-1)?.[1];
