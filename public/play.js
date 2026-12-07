@@ -1306,6 +1306,9 @@ function buttonArt(a) {
     if (a > 0.01) items.push({ type: "rect", ...box, inks: { 0: q(a) }, pattern: { kind: "crosshatch", angle: 45, spacing: 2.6 * u, weight: 0.35, strands: 1, gaps: 0 } });
     items.push({ type: "rect", ...box, stroke: 1.6 * u, inks: { 0: 1 } });
   }
+  // On the board, "¿?" on the top card, the way to the instructions (fades with the landing coming back).
+  const [dx, dy, rot] = BUTTON_CARDS.at(-1);
+  if (a < 0.99) items.push({ type: "text", x: h.cx + dx * r - cs / 2, y: h.cy + dy * r - cs / 2, w: cs, h: cs, rotate: rot, text: "¿?", font: "Zorzal", weight: 700, italic: true, size: cs * 0.5, inset: 0, align: "center", valign: "middle", wrap: false, inks: { 0: q(1 - a) } });
   return { ...ARTWORK, items };
 }
 /** Fetches and checks this board's deck file; null (with a message) if it can't be read. Only the
