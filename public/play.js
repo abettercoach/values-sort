@@ -307,7 +307,9 @@ const hasMeaning = (i) => !!AB.values?.[i]?.meaning?.trim();
 const FLIP_MS = 320;
 /** Your card whose corner is lifted, or null. */
 function cornerCard() {
-  if (!ART || G2.intro > 0.5 || (G2.drag && G2.drag.kind !== "pan")) return null;
+  // Hidden only while a card is actually being moved (a press that hasn't moved yet keeps it: no flicker on a click).
+  const d = G2.drag;
+  if (!ART || G2.intro > 0.5 || (d && d.kind !== "pan" && (d.moved || d.kind !== "move"))) return null;
   const i = G2.hoverCard ?? G2.tapCard;
   return i !== null && i in G2.me.placed && hasMeaning(i) && !myCardCovered(i) ? i : null; // only a card on top
 }
