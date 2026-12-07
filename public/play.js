@@ -475,7 +475,14 @@ function onPile(sx, sy) {
   const p = pileGeom(), [lx, ly] = rotPt(sx, sy, p.cx, p.cy, -p.rot);
   return Math.abs(lx - p.cx) <= p.s / 2 && Math.abs(ly - p.cy) <= p.s / 2;
 }
-function onHelp(sx, sy) { const h = helpGeom(); return Math.hypot(sx - h.cx, sy - h.cy) <= h.r; }
+function onHelp(sx, sy) { const h = helpGeom(); return helpShown() > 0.5 && Math.hypot(sx - h.cx, sy - h.cy) <= h.r; }
+/** How much of the help button shows, 0–1: not on the first landing (the instructions are all out on it);
+ *  it grows in as you leave for the board, as the cards go into it, and from then on it's always there. */
+function helpShown() {
+  if (G2.boardSeen) return 1;
+  if (G2.intro < 0.05) G2.boardSeen = true;
+  return ease(clamp01(1 - G2.intro));
+}
 // A card put down eases into its slight turn over TURN_MS, instead of jumping to it.
 const TURN_MS = 180;
 function turning(i, pl) {
@@ -2054,8 +2061,8 @@ function placeLanding(order, used) {
   const near = G2.drag?.kind?.startsWith("memo") && G2.drag.hold > 0 ? G2.drag.mc : null;
   for (const c of [near, G2.memoFly && !memoFlyPose().gone && G2.memoInst.get("fly:memo")]) if (c?.box) { used.add("memo:" + c.key); order.push(placeMemoArt(c)); }
   if (G2.memoFly) { const pf = poofArt(G2.memoFly); put("poof", pf, { x: 0, y: 0 }, JSON.stringify(pf)); } // the puffs, over the note going
-  const art = buttonArt(G2.intro);
-  put("button", art, { x: 0, y: 0 }, JSON.stringify(art));
+  const art = buttonArt(G2.intro), hs = helpShown(), hg = helpGeom();
+  if (hs > 0.02) put("button", art, { x: hg.cx * (1 - hs), y: hg.cy * (1 - hs), scale: hs }, JSON.stringify(art)); // grown about its centre
 }
 // Meta instructions: words hugging a part of the landing, just outside its edges, turned and moving with it.
 // Each fades in at its moment (or is there from the start) and out once its moment has passed, and stays
