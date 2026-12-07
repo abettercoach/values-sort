@@ -466,9 +466,14 @@ ov.addEventListener("pointerdown", (e) => {
     G2.touches.set(e.pointerId, [e.clientX, e.clientY]);
     if (G2.touches.size === 1) G2.primary = e.pointerId;
     if (G2.touches.size >= 2) {
-      // A second finger pinches, unless a card is in hand or the instructions are up.
+      // A second finger pinches (and pans), even when the first was on a card: that card goes back where
+      // it was. Not with a card just taken off the deck in hand.
+      const d = G2.drag;
+      if (G2.touches.size === 2 && d?.kind === "ins" && d.from) { d.ic.x = d.from[0]; d.ic.y = d.from[1]; G2.drag = null; }
+      if (G2.touches.size === 2 && d?.kind === "move") G2.drag = null; // its place wasn't changed yet: it stays put
       if (G2.touches.size === 2 && ART && G2.introTo > 0.5 && (!G2.drag || G2.drag.kind === "lpan")) { ov.setPointerCapture(e.pointerId); const g = pinchGeom(); G2.drag = { kind: "lpinch", d0: g.dist, z0: G2.lcam.z, at: toLanding(g.mid[0], g.mid[1]) }; }
       else if (G2.touches.size === 2 && G2.introTo < 0.5 && (!G2.drag || G2.drag.kind === "pan")) { ov.setPointerCapture(e.pointerId); startPinch(); }
+      assemble();
       return;
     }
   }
@@ -494,6 +499,12 @@ ov.addEventListener("pointerdown", (e) => {
     const t = !(G2.top && onPile(sx, sy)) ? tipUnder(sx, sy) : null;
     if (t && (G2.pins.has(t.tip) || (G2.itip?.tip === t.tip && G2.itip.c === t.c))) { togglePin(G2.itip?.tip === t.tip ? G2.itip : t); return; }
     if (t) { setTip(t); assemble(); return; }
+    // A tap on the open tip: it stays (kept, like a card) and comes along with the finger.
+    if (G2.itip && onOpenTip(sx, sy)) {
+      const it = G2.itip; togglePin(it);
+      const c = G2.pins.get(it.tip), [lx, ly] = toLanding(sx, sy);
+      if (c) { G2.drag = { kind: "ins", ic: c, off: [c.x - lx, c.y - ly], sx, sy, moved: false, from: [c.x, c.y] }; assemble(); return; }
+    }
     if (G2.itip) { setTip(null); assemble(); }
   }
   if (ART && G2.intro > 0.5 && !(G2.top && onPile(sx, sy))) {
@@ -502,7 +513,7 @@ ov.addEventListener("pointerdown", (e) => {
       const tip = tipUnder(sx, sy); // pressed on a tip's phrase: a click (no drag) keeps or takes off its tip; on a link, follows it
       const c = G2.ins.splice(j, 1)[0]; G2.ins.push(c); // brought to the top
       const [lx, ly] = toLanding(sx, sy);
-      G2.drag = { kind: "ins", ic: c, off: [c.x - lx, c.y - ly], sx, sy, moved: false, tip, link: tip ? null : linkUnder(sx, sy) };
+      G2.drag = { kind: "ins", ic: c, off: [c.x - lx, c.y - ly], sx, sy, moved: false, tip, link: tip ? null : linkUnder(sx, sy), from: [c.x, c.y] };
       assemble(); return;
     }
   }
@@ -1344,6 +1355,13 @@ function setTip(t) {
 // A tip kept on the landing: a click on its phrase leaves the open tip where it is, as one more card in
 // the pile (it drags, stacks and goes into the button with the others); a click again takes it off.
 const PIN_ART = new Map(); // tip → its index in AB.ins (one per tip, kept for when it's pinned again)
+/** Whether a screen point is on the open tip (not kept). */
+function onOpenTip(sx, sy) {
+  const t = G2.itip;
+  if (!t || G2.pins.has(t.tip)) return false;
+  const g = tipGeom(t), [lx, ly] = rotPt(sx, sy, g.x, g.y, -g.rot);
+  return Math.abs(lx - g.x) <= g.side / 2 && Math.abs(ly - g.y) <= g.side / 2;
+}
 function togglePin(t) {
   const had = G2.pins.get(t.tip);
   if (had) {
