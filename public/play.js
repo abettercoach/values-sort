@@ -13,16 +13,9 @@ const PALETTE = [
 const CARD = 360; // a card's side in board units
 const BLEED = 7; // paper past the printed edge, in board units
 const START_ZOOM = 0.2;
-// The underlined phrases on the landing page (where their underline runs in the 1440 × 900 sketch)
-// and what each opens. Only Yes is the designer's copy; the rest are drafts to replace.
-const TIPS = [
-  { line: [57, 449, 101], text: "Yes. Yes means Yes.\n\nThese are values you resonate with. They represent what matters to you. How you like to live.\n\nSometimes our values are in conflict with each other. That's cool too." },
-  { line: [119, 449, 207], text: "Maybe.\n\nThese matter some of the time, or to some part of you. Leave them here while you think. You can always move them later." },
-  { line: [285, 449, 318], text: "No.\n\nThey may be someone else's values. They may be yours in the future. They may have been yours in the past. But not today. Saying No is what gives the Yes pile its meaning." },
-  { line: [245, 564, 332], text: "Should?\n\nAre you drawn to some values because its expected by family, community, or peers? Shoulds can feel like doubt, pressure, or a forced sense of duty. Sometimes the values we pick up aren't the values we want.\n\nAnd yet some, or even many, of the values we were taught are values we are genuinely aligned with.\n\nWhich Shoulds to let go and which Shoulds to embrace, only you can tell." },
-  { line: [60, 714, 608], text: "Does it make you light up? Is it motivating, or perhaps profoundly soothing?\n\nWhat moves some people is different from what moves others, and yet we all have values that make us look forward to another day." },
-];
-const COMPANY = { line: [1097, 121, 1390], right: true, text: "You have company.\n\nOther people are sorting their own decks on this same board. You see their cursors and their cards, each in their own ink.\n\nYou can't move their cards, and they can't move yours." };
+// The public-room notice, from the first landing (not shown yet: the landing's notice is still to come;
+// AGENTS.md rule 1 says the landing must say the room is public before anyone plays).
+const PUBLIC_NOTICE = "You have company.\n\nOther people are sorting their own decks on this same board. You see their cursors and their cards, each in their own ink.\n\nYou can't move their cards, and they can't move yours.";
 const REFLECTION = "Look at the cards you marked.\n\nWhat do they have in common? Which one would you act on this week?";
 // The deck this board is for: /play/<deck id>; any other address is the default deck's board.
 const DECK_ID = /^\/play\/([a-z0-9][a-z0-9-]{0,39})$/.exec(location.pathname)?.[1] ?? "default";
@@ -153,23 +146,6 @@ function pileGeom() {
   const up = ART ? Math.max(G2.deckUp, 1 - G2.intro) : 1;
   return { u, cx: W - 180 * u, cy: H - 178 * u + (1 - up) * s * 0.62, s, rot: -12.2 };
 }
-/** A popup's box on screen: beside the instructions, or under the note it explains. */
-function tipBox(tip, u) {
-  // As tall as its text (at least the sketch's box); a long text widens the box, then moves it up, to stay on screen.
-  const top = tip.right ? 150 : 348, room = H / u - 24 - top;
-  let w = 456, h = 0;
-  for (w of [456, 560, 680]) { h = Math.max(tip.right ? 200 : 460, layoutText(tip.text, 28.5, w - 38 - 2 * PAD, textStyle({ weight: 400 })).length * 28.5 * LH + 72); if (h <= room) break; }
-  const y = Math.max(tip.right ? 150 : 170, Math.min(top, H / u - 24 - h));
-  if (tip.right) return { x: W - (40 + w) * u, y: y * u, w: w * u, h: h * u };
-  return { x: 492 * u, y: y * u, w: w * u, h: h * u };
-}
-/** The underlined phrase under a screen point, while the instructions are up. */
-function tipAt(sx, sy) {
-  const u = screenUnit();
-  for (const tip of TIPS) { const [x0, y, x1] = tip.line; if (sx >= x0 * u - 4 && sx <= x1 * u + 4 && sy >= (y - 36) * u && sy <= (y + 6) * u) return tip; }
-  if (G2.others.size) { const ax = W - 1440 * u, [x0, y, x1] = COMPANY.line; if (sx >= ax + x0 * u - 4 && sx <= ax + x1 * u + 4 && sy >= (y - 38) * u && sy <= (y + 6) * u) return COMPANY; }
-  return null;
-}
 /** Which link of the end card is under a screen point. */
 function endLinkAt(sx, sy) {
   const g = G2.endGeom; if (!g || G2.top) return null;
@@ -207,17 +183,6 @@ function helpGeom() { const u = screenUnit(); return { u, cx: (14 + 38) * u, cy:
 function layoutHUD() {
   const u = screenUnit(), z = S.cam.z, a = ease(G2.intro), sc = G2.scene, out = [];
   const keep = (key, o) => { let t = G2.hudObjs.get(key); if (!t) { t = make(o); G2.hudObjs.set(key, t); } else refresh(t, o); out.push(t); return t; };
-  // Landing page: a paper cover that gives way to the board as the instructions fade.
-  if (a > 0.01 && !ART) {
-    const [x0, y0] = sw2w(0, 0);
-    keep("cover", { t: "rect", x: x0, y: y0, w: W / z, h: H / z, sw: "paper", fill: { style: "linear", from: a, to: a, angle: 90 }, noClip: true });
-    sc.intro.forEach((src, j) => {
-      const o = pinned(src, u, 0, 0);
-      if (o.sw === "paper") o.fill = { ...(o.fill || {}), style: o.fill?.style || "linear", from: a, to: a };
-      else { o.ink = recipeOf(src).map((v) => v * a); }
-      keep("intro" + j, o);
-    });
-  }
   // The pile, bottom right: the cards under the top one, a paper cut with a gap, then the top card.
   const left = remaining(), p = pileGeom();
   const pileSrc = sc.pile.slice(0, 4); // stipple, lines, wood, crosshatch, from the sketch
@@ -229,11 +194,6 @@ function layoutHUD() {
     const s = p.s / z, [cx, cy] = sw2w(p.cx, p.cy);
     keep("cut", { t: "rect", x: cx - s / 2, y: cy - s / 2, w: s, h: s, r: 8 * s / CARD, rot: p.rot, sw: "paper", trap: -0.7, noClip: true });
     G2.top = { i: left[0], cx, cy, k: s / CARD, rot: p.rot };
-    if (a > 0.01 && !ART) {
-      const d = sc.drag, o = pinned(d, u, p.cx, p.cy, pc[0], pc[1]);
-      o.ink = recipeOf(d).map((v) => v * a);
-      keep("dragHint", o);
-    }
   } else {
     G2.top = null;
     // That's all the cards.
@@ -254,25 +214,6 @@ function layoutHUD() {
     });
     G2.endGeom = { cx, cy, s, rot: e.rot, links };
   }
-  // Somebody else is here: say so, with what that means a hover away.
-  if (a > 0.01 && G2.others.size && !ART) {
-    const ax = W - 1440 * u;
-    const note = pinned({ t: "text", x: 982, y: 29, w: 418, h: 103, text: "you have company!\nwhat does this mean?", size: 28.5, font: "Fraunces", weight: 900, italic: true, align: "right", sw: "2h" }, u, ax, 0);
-    note.ink = [0, a, 0, 0]; keep("company", note);
-    const ul = pinned({ t: "line", pts: [COMPANY.line[0], 121, COMPANY.line[2], 121], x: 0, y: 0, w: 1, h: 1, wt: 2, sw: "2h" }, u, ax, 0);
-    ul.ink = [0, 0.4 * a, 0, 0]; keep("companyLine", ul);
-  }
-  // A popup for the phrase under the pointer, with an arrow from the pointer to it.
-  if (G2.tip && a > 0.5 && !ART) {
-    const t = G2.tip, b = tipBox(t.tip, u), [bx, by] = sw2w(b.x, b.y), k = u / z;
-    keep("tipEdge", { t: "rect", x: bx, y: by, w: b.w / z, h: b.h / z, sw: "2h", ink: [0, 0.85, 0.85, 0.65], noClip: true });
-    keep("tipPaper", { t: "rect", x: bx + 4 * k, y: by + 3.5 * k, w: (b.w - 8 * u) / z, h: (b.h - 7 * u) / z, sw: "paper", ink: [0, 0, 0, 0], ko: true, trap: 0.65, noClip: true });
-    keep("tipText", placeObj({ t: "text", x: 19.5, y: 34.5, w: b.w / u - 38, h: 10, text: t.tip.text, size: 28.5, weight: 400, sw: "2h" }, k, bx, by));
-    // The arrowhead lands at the middle of the box's near side.
-    const end = t.tip.right ? [b.x + b.w / 2, b.y] : [b.x, b.y + b.h / 2];
-    const [p0, p1] = [sw2w(t.px, t.py), sw2w(end[0], end[1])];
-    keep("tipArrow", { t: "line", pts: [p0[0], p0[1], p1[0], p1[1]], x: 0, y: 0, w: 1, h: 1, wt: 5 * k, head: true, sw: "b", ink: [0, 1, 0, 0], mode: "invert", noClip: true }); // the instructions' own pass, so it inverts them
-  }
   // Finishing: a reflection, pinned top left, over the cards you marked.
   if (G2.finish) {
     const [bx, by] = sw2w(40 * u, 40 * u), k = u / z, w = 520, h = reflectH();
@@ -280,9 +221,6 @@ function layoutHUD() {
     keep("refPaper", { t: "rect", x: bx + 4 * k, y: by + 3.5 * k, w: (w - 8) * k, h: (h - 7) * k, sw: "paper", ink: [0, 0, 0, 0], ko: true, trap: 0.65, noClip: true });
     keep("refText", placeObj({ t: "text", x: 22, y: 26, w: w - 44, h: 10, text: REFLECTION, size: 30, font: "Fraunces", sw: "a", leading: 1.2 }, k, bx, by));
   }
-  // The help button, bottom left.
-  const hb = sc.qbtn;
-  if (!ART) hb.forEach((src, j) => keep("help" + j, pinned(src, u, 0, H - 900 * u)));
   G2.hud = out; G2.hudSet = new Set(out);
 }
 G2.hudObjs = new Map();
@@ -350,7 +288,7 @@ function turning(i, pl) {
 function turnSoon() { requestAnimationFrame(() => { assemble(); if (G2.turns.size) turnSoon(); }); }
 const topZ = () => Math.max(0, ...Object.values(G2.me.placed).map((p) => p.z || 0)) + 1;
 
-function showIntro(on) { G2.introTo = on ? 1 : 0; if (on) G2.lit.clear(); else setTip(null); animate(); }
+function showIntro(on) { G2.introTo = on && ART ? 1 : 0; if (on) G2.lit.clear(); else setTip(null); animate(); }
 
 // ---- pinch-zoom on touchscreens (#26) ------------------------------------------------------------
 
@@ -413,7 +351,6 @@ ov.addEventListener("pointerdown", (e) => {
     dragTo(sx, sy);
     return;
   }
-  if (G2.intro > 0.5 && !ART) return; // the instructions are up: only the pile and the help button answer
   if (G2.intro > 0.5) { if (e.pointerType === "touch") G2.drag = { kind: "lpan", sx, sy, lcam: { ...G2.lcam } }; return; } // the landing pans on its own camera
   const i = myCardAt(wx, wy);
   if (i !== null) {
@@ -472,8 +409,6 @@ ov.addEventListener("pointermove", (e) => {
   if (G2.drag) dragTo(e.clientX, e.clientY);
   else {
     const sx = e.clientX, sy = e.clientY;
-    const tip = G2.intro > 0.5 && !ART ? tipAt(sx, sy) : null;
-    if (tip || G2.tip) { G2.tip = tip ? { tip, px: sx, py: sy } : null; assemble(); }
     // On the landing, hovering the deck brings it up out of the corner.
     if (ART && G2.intro > 0.5) { const up = onPile(sx, sy) ? 1 : 0; if (up !== G2.deckUpTo) { G2.deckUpTo = up; animate(); } }
     // On the landing, a tip phrase under the pointer opens its tip; the arrow follows the pointer.
@@ -489,7 +424,7 @@ ov.addEventListener("pointermove", (e) => {
       if (l) phrase = l;
     }
     const onIns = ART && G2.intro > 0.5 && !(G2.top && onPile(sx, sy)) && insAt(sx, sy) !== null;
-    ov.style.cursor = tip ? "default" : phrase ? "pointer" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
+    ov.style.cursor = phrase ? "pointer" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
   }
   sendMove();
 }, true);
@@ -546,7 +481,6 @@ ov.addEventListener("wheel", (e) => {
     setTip(t && t.tip === G2.itip.tip && t.c === G2.itip.c ? t : null); assemble();
   }
 }, { capture: true, passive: false });
-for (const t of ["gesturestart", "gesturechange"]) addEventListener(t, (e) => { if (PRESET === "play" && G2.introTo > 0.5 && !ART) e.preventDefault(); }, { passive: false });
 ov.addEventListener("pointercancel", (e) => { if (PRESET === "play") { G2.touches.delete(e.pointerId); G2.drag = null; assemble(); } }, true);
 ov.addEventListener("dblclick", (e) => {
   if (PRESET !== "play") return;
@@ -1316,6 +1250,7 @@ async function startPlay() {
   S.cam = { z: START_ZOOM, x: -W / 2 / START_ZOOM, y: -H / 2 / START_ZOOM };
   G2.intro = G2.introTo = 1;
   if (COMPARE) startCompare();
+  if (!ART) G2.intro = G2.introTo = 0; // the room's renderer (?art=0) has no landing: straight to the board
   assemble(); cameraMoved();
   if (ART) await startArt(file);
   boilWhenSettled();
