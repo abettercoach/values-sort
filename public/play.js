@@ -357,18 +357,21 @@ function backSrc(i) {
   ] }] };
 }
 /** A card (front or back) with its bottom right corner cut away, f card units along each side, so what's
- *  under it shows: everything on it, its border too, clipped to the card less that triangle. */
+ *  under it shows: the card, its border and the paper margin round it (cardArt's bleed) all clipped to the
+ *  card less that triangle. */
 let CORNERED = { key: "", art: null };
 function cornered(i, back, f) {
   const key = `${i}:${back}:${Math.round(f)}`;
   if (CORNERED.key === key) return CORNERED.art;
-  const src = back ? backSrc(i) : cardArt(AB.values[i].card), root = src.items[0], w = root.w, h = root.h, b = root.border;
+  const raw = back ? backSrc(i) : AB.values[i].card, inner = raw.items[0], { border: bd, ...bare } = inner;
+  // The card's border as a stroked rect inside it, so it's cut with the rest.
+  const edge = bd ? [{ type: "rect", x: bd.width / 2, y: bd.width / 2, w: inner.w - bd.width, h: inner.h - bd.width, corner: inner.corner, stroke: bd.width, ...(bd.swatch ? { swatch: bd.swatch } : { inks: bd.inks }) }] : [];
+  const whole = cardArt({ ...raw, items: [{ ...bare, items: [...inner.items, ...edge] }] }), outer = whole.items[0];
+  // In the outer (bleed) frame: the card's corner is at K, K; cut along x + y = 2K - f, to the frame's edges.
+  const S2 = outer.w, K = BLEED + inner.w, e = 2 * K - f - S2;
   const tri = (pts) => { const xs = pts.filter((_, k) => k % 2 === 0), ys = pts.filter((_, k) => k % 2 === 1), x = Math.min(...xs), y = Math.min(...ys); return { type: "triangle", x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y, points: pts }; };
-  // The card less its corner, as three triangles from the top left corner.
-  const mask = [tri([0, 0, w, 0, w, h - f]), tri([0, 0, w, h - f, w - f, h]), tri([0, 0, w - f, h, 0, h])];
-  const edge = b ? [{ type: "rect", x: 0, y: 0, w, h, corner: root.corner, stroke: b.width, ...(b.swatch ? { swatch: b.swatch } : { inks: b.inks }) }] : [];
-  const { border, ...bare } = root;
-  const art = riso.artwork.parse({ ...src, items: [{ ...bare, items: [{ type: "group", mask, items: [...root.items, ...edge] }] }] }).artwork;
+  const mask = [tri([0, 0, S2, 0, S2, e]), tri([0, 0, S2, e, e, S2]), tri([0, 0, e, S2, 0, S2])];
+  const art = riso.artwork.parse({ ...whole, items: [{ ...outer, items: [{ type: "group", mask, items: outer.items }] }] }).artwork;
   CORNERED = { key, art };
   return art;
 }
