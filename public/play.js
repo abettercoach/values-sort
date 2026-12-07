@@ -1530,7 +1530,7 @@ function nopeArt() {
   // Out from the edge, along it (as it reads), the turn to read along it, and the press's place along it.
   const E = { top: [[0, -1], [1, 0], 0, lx], bottom: [[0, 1], [1, 0], 0, lx], right: [[1, 0], [0, 1], 90, ly], left: [[-1, 0], [0, -1], -90, -ly] }[edge];
   const [[nx, ny], [ux, uy], turn, along] = E;
-  const size = 12 * screenUnit(), ht = size * 1.6, L = metaLetters(NOPE_TEXT, size).at(-1)?.[1] || size * NOPE_TEXT.length * 0.5;
+  const size = 15 * screenUnit(), ht = size * 1.6, L = metaLetters(NOPE_TEXT, size).at(-1)?.[1] || size * NOPE_TEXT.length * 0.5;
   const at = L >= s ? 0 : Math.max(-s / 2 + L / 2, Math.min(s / 2 - L / 2, along)); // centred on the press, kept on the edge
   const off = s / 2 + 0.04 * s + ht / 2, [x, y] = rotPt(cx + nx * off + ux * at, cy + ny * off + uy * at, cx, cy, rot);
   const ink = Math.round(Math.min(1, (NOPE_MS - age) / NOPE_FADE) * 1000) / 1000, w = L + 2 * size;
