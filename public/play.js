@@ -334,8 +334,7 @@ function cornerArt(i) {
   const { c, ex, ey, f } = g, P = (u, v) => [c[0] - ex[0] * u - ey[0] * v, c[1] - ex[1] * u - ey[1] * v];
   const tri = (pts) => { const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]), x = Math.min(...xs), y = Math.min(...ys); return { type: "triangle", x, y, w: Math.max(1, Math.max(...xs) - x), h: Math.max(1, Math.max(...ys) - y), points: pts.flat().map((v) => Math.round(v * 10) / 10) }; };
   const A = P(f, 0), B = P(0, f), C = P(0, 0), D = P(f * 0.92, f * 0.92);
-  return { ...ARTWORK, items: [
-    { ...tri([A, C, B]), swatch: "paper", knockout: true },
+  return { ...ARTWORK, items: [ // (the corner itself is cut out of the card: cornered())
     { ...tri([A, B, D]), swatch: "paper", knockout: true },
     { ...tri([A, B, D]), stroke: 2 * screenUnit(), inks: { 0: 1 } },
   ] };
@@ -345,14 +344,33 @@ const BACKS = new Map();
 function backArt(i) {
   let a = BACKS.get(i);
   if (a) return a;
+  a = riso.artwork.parse(backSrc(i)).artwork;
+  BACKS.set(i, a);
+  return a;
+}
+function backSrc(i) {
   const v = AB.values[i];
-  a = riso.artwork.parse({ ...ARTWORK, swatches: { dark: { inks: { 0: 1 } } }, items: [{ type: "frame", w: CARD, h: CARD, corner: 8, border: { width: 2.5, swatch: "dark" }, items: [
+  return { ...ARTWORK, swatches: { dark: { inks: { 0: 1 } } }, items: [{ type: "frame", w: CARD, h: CARD, corner: 8, border: { width: 2.5, swatch: "dark" }, items: [
     { type: "rect", x: 0, y: 0, w: CARD, h: CARD, swatch: "paper", knockout: true },
     { type: "text", x: 28, y: 34, w: CARD - 56, h: 60, text: v.word, font: "Zorzal", weight: 700, italic: true, size: 34, inset: 0, inks: { 0: 1 } },
     { type: "text", x: 28, y: 96, w: CARD - 56, h: CARD - 130, text: v.meaning, font: "Sato", weight: 400, size: 20, inset: 0, inks: { 0: 1 } },
-  ] }] }).artwork;
-  BACKS.set(i, a);
-  return a;
+  ] }] };
+}
+/** A card (front or back) with its bottom right corner cut away, f card units along each side, so what's
+ *  under it shows: everything on it, its border too, clipped to the card less that triangle. */
+let CORNERED = { key: "", art: null };
+function cornered(i, back, f) {
+  const key = `${i}:${back}:${Math.round(f)}`;
+  if (CORNERED.key === key) return CORNERED.art;
+  const src = back ? backSrc(i) : cardArt(AB.values[i].card), root = src.items[0], w = root.w, h = root.h, b = root.border;
+  const tri = (pts) => { const xs = pts.filter((_, k) => k % 2 === 0), ys = pts.filter((_, k) => k % 2 === 1), x = Math.min(...xs), y = Math.min(...ys); return { type: "triangle", x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y, points: pts }; };
+  // The card less its corner, as three triangles from the top left corner.
+  const mask = [tri([0, 0, w, 0, w, h - f]), tri([0, 0, w, h - f, w - f, h]), tri([0, 0, w - f, h, 0, h])];
+  const edge = b ? [{ type: "rect", x: 0, y: 0, w, h, corner: root.corner, stroke: b.width, ...(b.swatch ? { swatch: b.swatch } : { inks: b.inks }) }] : [];
+  const { border, ...bare } = root;
+  const art = riso.artwork.parse({ ...src, items: [{ ...bare, items: [{ type: "group", mask, items: [...root.items, ...edge] }] }] }).artwork;
+  CORNERED = { key, art };
+  return art;
 }
 function flipSoon() { requestAnimationFrame(() => { assemble(); if (G2.flip) flipSoon(); }); }
 /** Turns your card over (or back). */
@@ -1011,8 +1029,9 @@ function drawArt() {
       if (t >= 1) G2.flip = null;
       else { dip = 1 - 0.14 * Math.sin(Math.PI * t); if (t < 0.5) back = !back; }
     }
-    const sd = s * dip, art = back ? backArt(c.i) : f >= 1 ? AB.cards[c.i] : fadedCard(c.i, f);
-    order.push(placeArt(key, art, { x: (b.cx - S.cam.x) * z - (CARD / 2) * sd, y: (b.cy - S.cam.y) * z - (CARD / 2) * sd, scale: sd, rotate: b.rot || 0 }, `${c.i}:${f}:${back ? "back" : "front"}`));
+    const cut = mine && !G2.flip && cornerCard() === c.i ? cornerGeom(c.i) : null; // its corner lifted: cut away
+    const sd = s * dip, art = cut ? cornered(c.i, back, cut.f / s) : back ? backArt(c.i) : f >= 1 ? AB.cards[c.i] : fadedCard(c.i, f);
+    order.push(placeArt(key, art, { x: (b.cx - S.cam.x) * z - (CARD / 2) * sd, y: (b.cy - S.cam.y) * z - (CARD / 2) * sd, scale: sd, rotate: b.rot || 0 }, `${c.i}:${f}:${back ? "back" : "front"}:${cut ? Math.round(cut.f / s) : ""}`));
   }
   flush();
   if (!landing) placeLanding(order, used);
