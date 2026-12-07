@@ -1956,11 +1956,15 @@ function titleGo() { if (G2.titleAt == null && G2.intro > 0.5) { G2.titleAt = pe
 function titleFill() { return G2.titleAt == null ? 0 : Math.min(1, (performance.now() - G2.titleAt) / TITLE_MS); }
 function titleSoon() { requestAnimationFrame(() => { assemble(); if (titleFill() < 1) titleSoon(); }); }
 function titleArt(fill) {
-  const u = screenUnit(), size = 44 * u, ht = size * 1.3;
-  const box = { x: 30 * u, y: 22 * u, w: 12 * size, h: ht, text: "pressing values", font: "Zorzal", weight: 700, italic: true, size, inset: 0, wrap: false };
-  // The black closes in from every edge of the letters: the hole shrinks until there's none left.
+  const u = screenUnit(), small = 16 * u, size = 44 * u;
+  // The black closes in from every edge of the letters: the hole shrinks until there's none left. Each line
+  // by as much as its own strokes are thick, so both close together.
   const e = fill < 0.5 ? 2 * fill * fill : 1 - Math.pow(-2 * fill + 2, 2) / 2;
-  return roundArt({ ...ARTWORK, items: [{ type: "text", ...box, swatch: "paper", knockout: true, overlap: e * size * 0.1 }] });
+  const line = (y, sz, text, font, weight, italic, close) => ({ type: "text", x: 30 * u, y, w: 12 * size, h: sz * 1.3, text, font, weight, italic, size: sz, inset: 0, wrap: false, swatch: "paper", knockout: true, overlap: e * sz * close });
+  return roundArt({ ...ARTWORK, items: [
+    line(22 * u, small, "made with", "Sato", 400, false, 0.06),
+    line(22 * u + small * 1.25, size, "pressing values", "Zorzal", 700, true, 0.1),
+  ] });
 }
 function placeLanding(order, used) {
   const a = ease(G2.intro);
