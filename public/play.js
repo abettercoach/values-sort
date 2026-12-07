@@ -760,7 +760,7 @@ ov.addEventListener("pointerup", (e) => {
     const m = d.m, z = Math.max(0, ...myMemos().map((x) => x.z || 0)) + 1;
     Object.assign(m, { x: Math.round(d.cx - MEMO / 2), y: Math.round(d.cy - MEMO / 2), rot: TILT(), z });
     myMemos().push(m); save(); share();
-    if (!G2.memoMeta && !G2.metaGone.has("memo")) { G2.memoMeta = m; metaShow("memo"); }
+    if (!G2.memoMeta && !G2.metaGone.has("memo")) { G2.memoMeta = m; metaShow("memo"); setTimeout(() => metaDone("memo"), DISCARD_MS); }
     editMemo(m); return; // straight to writing on it
   }
   if (d.kind === "memo") {
@@ -2039,7 +2039,7 @@ function placeLanding(order, used) {
 // edge, in the part's sides; size: the type's, on screen (default: from the part's side). On the landing
 // the words are paper showing through its black; a note with board: true is on the board instead, in ink.
 const META_BOARD = 15; // the board's labels' type size, in screen units
-const DISCARD_MS = 6000; // how long "discard by dragging back to deck" stays, at most
+const DISCARD_MS = 6000; // how long "discard by dragging back to deck" and "discard to remove" stay, at most
 // "zoom and pan to explore", round one of the first instruction card's corners: the first of these where
 // neither line lies on another card. Each reads up to the corner and on from it.
 const EXPLORE_AT = [["top", "end", "right", "start"], ["left", "end", "top", "start"], ["bottom", "end", "rightUp", "start"], ["leftDown", "end", "bottom", "start"]]
