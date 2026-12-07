@@ -315,9 +315,9 @@ function cornerCard() {
 function cornerGeom(i) {
   const b = G2.inst.get("me:" + i)?.box;
   if (!b) return null;
-  const z = S.cam.z, cx = (b.cx - S.cam.x) * z, cy = (b.cy - S.cam.y) * z, h = (b.s * z) / 2, t = ((b.rot || 0) * Math.PI) / 180;
+  const dip = flipDip(i), z = S.cam.z, cx = (b.cx - S.cam.x) * z, cy = (b.cy - S.cam.y) * z, h = (b.s * z * dip) / 2, t = ((b.rot || 0) * Math.PI) / 180;
   const ex = [Math.cos(t), Math.sin(t)], ey = [-Math.sin(t), Math.cos(t)];
-  const f = Math.min(36 * screenUnit(), h * 0.4); // about a fingertip, less on a small card
+  const f = Math.min(36 * screenUnit(), (b.s * z) / 2 * 0.4) * dip; // about a fingertip, less on a small card; shrinks as the card turns
   return { c: [cx + (ex[0] + ey[0]) * h, cy + (ex[1] + ey[1]) * h], ex, ey, f, rot: b.rot || 0, cx, cy, s: 2 * h };
 }
 /** Whether a screen point is on the lifted corner (a little more than the fold, to be easy to hit). */
@@ -374,6 +374,12 @@ function cornered(i, back, f) {
   const art = riso.artwork.parse({ ...whole, items: [{ ...outer, items: [{ type: "group", mask, items: outer.items }] }] }).artwork;
   CORNERED = { key, art };
   return art;
+}
+/** How much a card is shrunk by its turning over, now (1 when it isn't turning). */
+function flipDip(i) {
+  if (G2.flip?.i !== i) return 1;
+  const t = (performance.now() - G2.flip.at) / FLIP_MS;
+  return t >= 1 ? 1 : 1 - 0.14 * Math.sin(Math.PI * t);
 }
 function flipSoon() { requestAnimationFrame(() => { assemble(); if (G2.flip) flipSoon(); }); }
 /** Turns your card over (or back). */
@@ -1032,9 +1038,9 @@ function drawArt() {
       if (t >= 1) G2.flip = null;
       else { dip = 1 - 0.14 * Math.sin(Math.PI * t); if (t < 0.5) back = !back; }
     }
-    const cut = mine && !G2.flip && cornerCard() === c.i ? cornerGeom(c.i) : null; // its corner lifted: cut away
-    const sd = s * dip, art = cut ? cornered(c.i, back, cut.f / s) : back ? backArt(c.i) : f >= 1 ? AB.cards[c.i] : fadedCard(c.i, f);
-    order.push(placeArt(key, art, { x: (b.cx - S.cam.x) * z - (CARD / 2) * sd, y: (b.cy - S.cam.y) * z - (CARD / 2) * sd, scale: sd, rotate: b.rot || 0 }, `${c.i}:${f}:${back ? "back" : "front"}:${cut ? Math.round(cut.f / s) : ""}`));
+    const cut = mine && cornerCard() === c.i ? cornerGeom(c.i) : null; // its corner lifted: cut away
+    const sd = s * dip, art = cut ? cornered(c.i, back, cut.f / sd) : back ? backArt(c.i) : f >= 1 ? AB.cards[c.i] : fadedCard(c.i, f);
+    order.push(placeArt(key, art, { x: (b.cx - S.cam.x) * z - (CARD / 2) * sd, y: (b.cy - S.cam.y) * z - (CARD / 2) * sd, scale: sd, rotate: b.rot || 0 }, `${c.i}:${f}:${back ? "back" : "front"}:${cut ? Math.round(cut.f / sd) : ""}`));
   }
   flush();
   if (!landing) placeLanding(order, used);
