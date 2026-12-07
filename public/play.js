@@ -209,13 +209,13 @@ function layoutHUD() {
   if (left.length) {
     // The top card knocks out the pile under it with a negative trap: a ring of bare paper.
     const m = shift(L - 1), s = p.s / z, [cx0, cy0] = sw2w(p.cx, p.cy), cx = cx0 + m.dx / z, cy = cy0 + m.dy / z, rot = p.rot + m.drot;
-    keep("cut", { t: "rect", x: cx - s / 2, y: cy - s / 2, w: s, h: s, r: 8 * s / CARD, rot, sw: "paper", trap: -0.7, noClip: true });
+    keep("cut", { t: "rect", x: cx - s / 2, y: cy - s / 2, w: s, h: s, r: 8 * s / CARD, rot, sw: "paper", trap: (-0.7 * startZoom()) / z, noClip: true }); // the ring as wide on screen at any zoom (as at the start)
     G2.top = { i: left[0], cx, cy, k: s / CARD, rot };
   } else {
     G2.top = null;
     // That's all the cards.
     const s = p.s / z, [cx, cy] = sw2w(p.cx, p.cy), e = sc.end;
-    keep("endCut", { t: "rect", x: cx - s / 2, y: cy - s / 2, w: s, h: s, r: 8 * s / CARD, rot: e.rot, sw: "paper", trap: -0.7, noClip: true });
+    keep("endCut", { t: "rect", x: cx - s / 2, y: cy - s / 2, w: s, h: s, r: 8 * s / CARD, rot: e.rot, sw: "paper", trap: (-0.7 * startZoom()) / z, noClip: true }); // the ring as wide on screen at any zoom (as at the start)
     keep("endEdge", { t: "rect", x: cx - s / 2, y: cy - s / 2, w: s, h: s, r: 8 * s / CARD, rot: e.rot, st: 2.5 * s / CARD, sw: "a", noClip: true });
     const k = s / CARD;
     // Lines in the card's own units (360 across), turned with it; two of them are links.
@@ -1533,7 +1533,13 @@ function screenArt(objs) {
   const { artwork } = riso.artwork.fromPrototype({ frame: { w: W, h: H, clip: false, noBorder: true }, objects: objs.map(objToScreen) },
     { inset: PAD * S.cam.z, darkest: darkestDrum(), unitsPerMm: MM * S.cam.z });
   paperKnocksOut(artwork.items);
-  return artwork;
+  return roundArt(artwork);
+}
+/** An artwork with its numbers to a hundredth of a pixel: the same content, rebuilt after a pan or zoom,
+ *  then reads the same, so the press keeps the artwork it has (no repack). */
+function roundArt(a) {
+  const walk = (v) => (typeof v === "number" ? Math.round(v * 100) / 100 : Array.isArray(v) ? v.map(walk) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)])) : v);
+  return walk(a);
 }
 /** How much ink a card prints at, 0–1, from what it's doing: in your hand or on the deck it's above the
  *  black, and so is a card put down during this landing; every other card on the board fades with the
@@ -1964,7 +1970,7 @@ function placeLanding(order, used) {
   const nope = nopeArt();
   if (nope) put("nope", nope, { x: 0, y: 0 }, JSON.stringify(nope));
   // Meta instructions: words beside the parts of the landing, saying what to do with them.
-  if (G2.ins) for (const m of metaHints(a)) put("meta:" + m.key, m.art, { x: 0, y: 0 }, m.src);
+  if (G2.ins) for (const m of metaHints(a)) put("meta:" + m.key, m.art, m.at, m.src);
   // The notice in its corner (on the pile, it's drawn with the cards above).
   if (!used.has("note")) {
     const d = noticeDock(), k = d.side / CARD, n = noticeArt();
@@ -2059,8 +2065,12 @@ const META_EDGE = { bottom: [0, 1, 0], top: [0, -1, 0], right: [1, 0, 90], left:
 function metaHints(a) {
   const out = [];
   for (const h of META) {
-    const f = G2.metaFade.get(h.key) ?? (h.after ? 1 : 0), seen = h.board ? (1 - a) * (1 - f) : a > 0.5, g = f < 1 && seen > 0.01 && h.on();
+    const f = G2.metaFade.get(h.key) ?? (h.after ? 1 : 0), seen = h.board ? (1 - a) * (1 - f) : a > 0.5;
+    let g = f < 1 && seen > 0.01 && h.on();
     if (!g) continue;
+    // Built round the part's centre (0, 0) and placed there, so a pan only moves it (the artwork stays the same).
+    const at = { x: g.cx, y: g.cy };
+    g = { ...g, cx: 0, cy: 0 };
     const size = h.size ? h.size() : 0.055 * g.s, ht = size * 1.6, off = g.s / 2 + h.gap * g.s + ht / 2; // the line's middle, this far from the part's
     const items = [];
     for (const pt of h.parts) {
@@ -2086,8 +2096,8 @@ function metaHints(a) {
       items.push({ type: "text", ...box, swatch: "paper", knockout: true });
       if (f > 0) items.push({ type: "text", ...box, inks: { [S.press.drums.length]: Math.round(a * f * 1000) / 1000 } });
     }
-    const art = { ...ARTWORK, items };
-    out.push({ key: h.key, art, src: JSON.stringify(art) });
+    const art = roundArt({ ...ARTWORK, items });
+    out.push({ key: h.key, art, at, src: JSON.stringify(art) });
   }
   return out;
 }
