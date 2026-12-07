@@ -1220,7 +1220,8 @@ function placeLanding(order, used) {
 // gone for the visit. A note can be split over edges, e.g. along the top up to the corner, then down the
 // right side from it. Placeholder type and words.
 // parts: [{ text, edge, align }]: edge "top" (reads left to right), "right" (reads downwards), "left"
-// (reads upwards); align "start", "center" or "end" of the edge as it reads. gap: how far out from the
+// (reads upwards), or "arc": round a round part, clockwise over its top, centred `at` degrees right of
+// its top; align "start", "center" or "end" of the edge as it reads. gap: how far out from the
 // edge, in the part's sides; size: the type's, on screen (default: from the part's side). On the landing
 // the words are paper showing through its black; a note with board: true is on the board instead, in ink.
 const META = [
@@ -1231,7 +1232,7 @@ const META = [
   // The deck in the corner: along its top edge up to the right, once the first built-in card is moved, until the first card is played.
   { key: "pile", parts: [{ text: "drag to play", edge: "top", align: "end" }], on: () => (G2.top ? pileGeom() : null), gap: 0.06, after: true },
   // The help button, on the board: over it, once the landing is first left, until it's first clicked.
-  { key: "help", parts: [{ text: "instructions", edge: "top", align: "center" }], on: () => { const h = helpGeom(); return { cx: h.cx, cy: h.cy, s: 2 * h.r, rot: 0 }; }, gap: 0.04, size: () => 13 * screenUnit(), after: true, board: true },
+  { key: "help", parts: [{ text: "instructions", edge: "arc", at: 15 }], on: () => { const h = helpGeom(); return { cx: h.cx, cy: h.cy, s: 2 * h.r, rot: 0 }; }, gap: 0.04, size: () => 13 * screenUnit(), after: true, board: true },
 ];
 /** An instruction card on the landing's pile, on screen: { cx, cy, s, rot }, or null. */
 function insPose(j) {
@@ -1244,6 +1245,14 @@ function insPose(j) {
 function metaShow(key) { if (!G2.metaShown.has(key)) { G2.metaShown.add(key); animate(); } }
 /** A meta instruction's moment has passed: it fades out. */
 function metaDone(key) { if (!G2.metaGone.has(key)) { G2.metaGone.add(key); animate(); } }
+/** Where each letter of a line starts and ends, as the press sets it: [x0, x1] per letter, in px at `size`. */
+function metaLetters(text, size) {
+  const obj = (t) => ({ type: "text", x: 0, y: 0, w: 1e5, h: size * 2, text: t, font: "Sato", weight: 400, italic: true, size, inset: 0, wrap: false, inks: { 0: 1 } });
+  const width = (t) => { const l = AB.art?.layoutText?.(obj(t + "x"))?.[0]; return l ? l.width : NaN; };
+  const x = width("");
+  const at = (k) => width(text.slice(0, k)) - x; // up to letter k (a following letter keeps spaces in)
+  return [...text].map((_, i) => [at(i), at(i + 1)]);
+}
 const META_EDGE = { top: [0, -1, 0], right: [1, 0, 90], left: [-1, 0, -90] }; // outward, and the turn to read along it
 function metaHints(a) {
   const out = [];
@@ -1253,6 +1262,20 @@ function metaHints(a) {
     const size = h.size ? h.size() : 0.055 * g.s, ht = size * 1.6, off = g.s / 2 + h.gap * g.s + ht / 2; // the line's middle, this far from the part's
     const items = [];
     for (const pt of h.parts) {
+      if (pt.edge === "arc") {
+        // Letter by letter round the circle, each turned to it.
+        const R = off, lets = metaLetters(pt.text, size), L = lets.at(-1)?.[1];
+        if (!(L > 0)) continue; // the press isn't up yet
+        const mid = ((pt.at - 90) * Math.PI) / 180;
+        [...pt.text].forEach((ch, i) => {
+          if (ch === " ") return;
+          const [x0, x1] = lets[i], t = mid + ((x0 + x1) / 2 - L / 2) / R, cw = x1 - x0;
+          const x = g.cx + R * Math.cos(t), y = g.cy + R * Math.sin(t);
+          const box = { x: x - cw / 2 - size, y: y - ht / 2, w: cw + 2 * size, h: ht, rotate: (t * 180) / Math.PI + 90, text: ch, font: "Sato", weight: 400, italic: true, size, inset: 0, align: "center", wrap: false };
+          items.push({ type: "text", ...box, inks: { 0: Math.round(seen * 1000) / 1000 } });
+        });
+        continue;
+      }
       const [nx, ny, turn] = META_EDGE[pt.edge];
       const [x, y] = rotPt(g.cx + nx * off, g.cy + ny * off, g.cx, g.cy, g.rot);
       const box = { x: x - g.s / 2, y: y - ht / 2, w: g.s, h: ht, rotate: g.rot + turn, text: pt.text, font: "Sato", weight: 400, italic: true, size, inset: 2, align: pt.align === "end" ? "right" : pt.align === "center" ? "center" : "left", wrap: false }; // turned, a line's left is where it starts reading
