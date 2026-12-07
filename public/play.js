@@ -533,7 +533,7 @@ ov.addEventListener("pointerdown", (e) => {
   }
   // Someone else's card: say only they can move it, on the card itself.
   const theirs = otherCardAt(wx, wy);
-  if (theirs) { G2.nope = { c: theirs, at: performance.now() }; nopeSoon(); }
+  if (theirs) { G2.nope = { c: theirs, at: performance.now(), w: [wx, wy] }; nopeSoon(); }
   // Scrolling pans with a mouse or trackpad. Touch still pans by dragging: phones have no other way yet.
   if (e.pointerType !== "touch") return;
   G2.drag = { kind: "pan", sx, sy, cam: { ...S.cam } };
@@ -1522,11 +1522,19 @@ function nopeArt() {
   if (!n) return null;
   const age = performance.now() - n.at, b = n.c.box;
   if (age > NOPE_MS || !b || !G2.inst.has(n.c.key)) { G2.nope = null; return null; }
-  const z = S.cam.z, cx = (b.cx - S.cam.x) * z, cy = (b.cy - S.cam.y) * z, s = b.s * z;
-  const size = 12 * screenUnit(), ht = size * 1.6, w = Math.max(s, size * NOPE_TEXT.length * 0.6);
-  const [x, y] = rotPt(cx, cy - s / 2 - 0.04 * s - ht / 2, cx, cy, b.rot || 0);
-  const ink = Math.round(Math.min(1, (NOPE_MS - age) / NOPE_FADE) * 1000) / 1000;
-  return { ...ARTWORK, items: [{ type: "text", x: x - w / 2, y: y - ht / 2, w, h: ht, rotate: b.rot || 0, text: NOPE_TEXT, font: "Sato", weight: 400, italic: true, size, inset: 0, align: "center", wrap: false, inks: { 0: ink } }] };
+  const z = S.cam.z, rot = b.rot || 0, cx = (b.cx - S.cam.x) * z, cy = (b.cy - S.cam.y) * z, s = b.s * z;
+  // Where it was pressed, on the card (turned straight): the nearest edge, and how far along it.
+  const [px, py] = rotPt(n.w[0], n.w[1], b.cx, b.cy, -rot), lx = (px - b.cx) * z, ly = (py - b.cy) * z;
+  const gaps = { top: s / 2 + ly, bottom: s / 2 - ly, left: s / 2 + lx, right: s / 2 - lx };
+  const edge = Object.keys(gaps).reduce((m, k) => (gaps[k] < gaps[m] ? k : m));
+  // Out from the edge, along it (as it reads), the turn to read along it, and the press's place along it.
+  const E = { top: [[0, -1], [1, 0], 0, lx], bottom: [[0, 1], [1, 0], 0, lx], right: [[1, 0], [0, 1], 90, ly], left: [[-1, 0], [0, -1], -90, -ly] }[edge];
+  const [[nx, ny], [ux, uy], turn, along] = E;
+  const size = 12 * screenUnit(), ht = size * 1.6, L = metaLetters(NOPE_TEXT, size).at(-1)?.[1] || size * NOPE_TEXT.length * 0.5;
+  const at = L >= s ? 0 : Math.max(-s / 2 + L / 2, Math.min(s / 2 - L / 2, along)); // centred on the press, kept on the edge
+  const off = s / 2 + 0.04 * s + ht / 2, [x, y] = rotPt(cx + nx * off + ux * at, cy + ny * off + uy * at, cx, cy, rot);
+  const ink = Math.round(Math.min(1, (NOPE_MS - age) / NOPE_FADE) * 1000) / 1000, w = L + 2 * size;
+  return { ...ARTWORK, items: [{ type: "text", x: x - w / 2, y: y - ht / 2, w, h: ht, rotate: rot + turn, text: NOPE_TEXT, font: "Sato", weight: 400, italic: true, size, inset: 0, align: "center", wrap: false, inks: { 0: ink } }] };
 }
 /** A meta instruction's moment to show has come: it fades in. */
 function metaShow(key) { if (!G2.metaShown.has(key)) { G2.metaShown.add(key); animate(); } }
