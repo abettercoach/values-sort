@@ -49,6 +49,7 @@ const G2 = {
   lit: new Set(), // card instances put down during the landing: at full ink while the black is still thinning
   turns: new Map(), // value index -> { from, at }: cards easing into their turn after being put down
   deckUp: 0, deckUpTo: 0, // how far the deck has risen out of the corner on the landing (0 peeking, 1 up)
+  note: { out: 0, outTo: 0, j: -1, c: null, glide: null }, // the notice card, top right (noticeDock): how far it's pulled out, its index in AB.ins, its place in the pile once taken
   intro: 1, introTo: 1, introOnce: true,
   drag: null,
   layoutKey: "",
@@ -321,6 +322,17 @@ ov.addEventListener("pointerdown", (e) => {
   ov.setPointerCapture(e.pointerId);
   const sx = e.clientX, sy = e.clientY, [wx, wy] = toWorld(sx, sy);
   if (onHelp(sx, sy)) { showIntro(G2.introTo < 0.5); return; }
+  if (ART && onNoticeDock(sx, sy)) {
+    const c = takeNotice();
+    if (G2.intro > 0.5) { // on the landing: in hand, from its corner
+      const [lx, ly] = toLanding(sx, sy);
+      G2.drag = { kind: "ins", ic: c, off: [c.x - lx, c.y - ly], sx, sy, moved: false, note: true };
+    } else { // on the board: the landing comes back, and the notice goes onto the pile with it
+      [c.x, c.y, c.rot] = noticeSpot();
+      G2.note.outTo = 0; showIntro(true);
+    }
+    assemble(); return;
+  }
   if (ART && G2.intro > 0.5 && e.pointerType === "touch") {
     // On touch there's no hover: a tap on a tip phrase opens it, a tap anywhere else closes it.
     const l = !(G2.top && onPile(sx, sy)) ? linkUnder(sx, sy) : null;
@@ -411,6 +423,9 @@ ov.addEventListener("pointermove", (e) => {
     const sx = e.clientX, sy = e.clientY;
     // On the landing, hovering the deck brings it up out of the corner.
     if (ART && G2.intro > 0.5) { const up = onPile(sx, sy) ? 1 : 0; if (up !== G2.deckUpTo) { G2.deckUpTo = up; animate(); } }
+    // Over the notice in its corner, it comes out a little.
+    const onNote = ART && onNoticeDock(sx, sy);
+    if ((onNote ? 1 : 0) !== G2.note.outTo) { G2.note.outTo = onNote ? 1 : 0; animate(); }
     // On the landing, a tip phrase under the pointer opens its tip; the arrow follows the pointer.
     let phrase = null;
     if (ART && G2.intro > 0.5) {
@@ -424,7 +439,7 @@ ov.addEventListener("pointermove", (e) => {
       if (l) phrase = l;
     }
     const onIns = ART && G2.intro > 0.5 && !(G2.top && onPile(sx, sy)) && insAt(sx, sy) !== null;
-    ov.style.cursor = phrase ? "pointer" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
+    ov.style.cursor = onNote ? "grab" : phrase ? "pointer" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
   }
   sendMove();
 }, true);
@@ -444,6 +459,10 @@ ov.addEventListener("pointerup", (e) => {
   if (e.pointerType === "touch") G2.primary = null;
   const d = G2.drag; G2.drag = null; ov.style.cursor = "default";
   if (!d) return;
+  if (d.kind === "ins" && !d.moved && d.note) {
+    const [x1, y1, r1] = noticeSpot();
+    G2.note.glide = { x0: d.ic.x, y0: d.ic.y, r0: d.ic.rot, x1, y1, r1, t: 0 }; G2.note.outTo = 0; animate(); return;
+  }
   if (d.kind === "ins" && !d.moved && d.link) { followLink(d.link); return; }
   if (d.kind === "ins" && !d.moved && d.tip) { togglePin(G2.itip?.tip === d.tip.tip ? G2.itip : d.tip); return; }
   if (d.kind === "ins") { G2.tipAt = null; assemble(); return; } // the tip comes back, placed afresh
@@ -515,8 +534,15 @@ function animate() {
     G2.intro = Math.abs(d) < 0.01 ? G2.introTo : G2.intro + d * 0.14;
     const e = G2.deckUpTo - G2.deckUp;
     G2.deckUp = Math.abs(e) < 0.01 ? G2.deckUpTo : G2.deckUp + e * 0.2;
+    const N = G2.note, o = N.outTo - N.out;
+    N.out = Math.abs(o) < 0.01 ? N.outTo : N.out + o * 0.25;
+    if (N.glide) { // a click put the notice on the pile: it glides there
+      const g = N.glide; g.t = Math.min(1, g.t + 0.06); const k = ease(g.t);
+      N.c.x = lerp(g.x0, g.x1, k); N.c.y = lerp(g.y0, g.y1, k); N.c.rot = lerp(g.r0, g.r1, k);
+      if (g.t >= 1) N.glide = null;
+    }
     assemble();
-    if (G2.intro !== G2.introTo || G2.deckUp !== G2.deckUpTo) requestAnimationFrame(step); else animating = false;
+    if (G2.intro !== G2.introTo || G2.deckUp !== G2.deckUpTo || N.out !== N.outTo || N.glide) requestAnimationFrame(step); else animating = false;
   };
   requestAnimationFrame(step);
 }
@@ -891,8 +917,54 @@ function insPos(c) {
   const g = insGeom(), h = helpGeom(), t = ease(1 - G2.intro), L = G2.lcam, z = L.z;
   const wx = c.home ? g.cx + ((c.j % 3) - 1) * 6 / z : c.x, wy = c.home ? g.cy + (c.j % 2) * 5 / z : c.y;
   const x = (wx - L.x) * z, y = (wy - L.y) * z; // on screen
+  if (c.note) { const d = noticeDock(); return { x: lerp(x, d.x, t), y: lerp(y, d.y, t), k: lerp(1, d.side / g.s, t), rot: lerp(c.rot, d.rot, t) }; }
   const slot = BUTTON_CARDS[c.j % BUTTON_CARDS.length], cs = h.r * BUTTON_CARD;
   return { x: lerp(x, h.cx + slot[0] * h.r, t), y: lerp(y, h.cy + slot[1] * h.r, t), k: lerp(1, cs / g.s, t), rot: lerp(c.rot, slot[2], t) };
+}
+// ---- the notice card: who else is here --------------------------------------------------------------
+// It peeks in from the top right, on the landing and on the board alike; hovering pulls it out a little.
+// Taken (clicked or dragged), it joins the instruction pile; when the landing gives way to the board, it
+// goes back to its corner rather than into the button with the rest. A placeholder design for now.
+const NOTE_PEEK = [[0.6, 0.34], [0.72, 0.48]]; // how much of its side shows across and down: peeking, pulled out
+const NOTE_ROT = -7;
+function noticeText() {
+  const n = TRY ? 0 : G2.others.size; // a deck tried from the maker is played alone
+  return n === 0 ? "it's just\nyou here" : n === 1 ? "1 visitor\nis present" : `${n} visitors\nare present`; // two lines: the corner shows only so much
+}
+const NOTE_ART = new Map();
+function noticeArt() {
+  const text = noticeText();
+  if (!NOTE_ART.has(text)) {
+    const card = { blocks: [{ type: "text", text, size: "small", font: "heading" }], tips: [], place: "bottom" };
+    NOTE_ART.set(text, riso.artwork.parse(insStock(instructionArt(card, 0).art)).artwork);
+  }
+  return { art: NOTE_ART.get(text), text };
+}
+/** Where the notice sits in its corner, on screen: { x, y } its centre, side, rot. */
+function noticeDock() {
+  const side = 1.05 * 344 * screenUnit(), out = ease(G2.note.out);
+  const ax = lerp(NOTE_PEEK[0][0], NOTE_PEEK[1][0], out), ay = lerp(NOTE_PEEK[0][1], NOTE_PEEK[1][1], out);
+  return { x: W - ax * side + side / 2, y: ay * side - side / 2, side, rot: NOTE_ROT };
+}
+/** Whether a point on screen is on the notice in its corner (not when it's on the landing's pile). */
+function onNoticeDock(sx, sy) {
+  if (!AB.ready || (G2.note.c && G2.intro > 0.5)) return false;
+  const d = noticeDock(), [lx, ly] = rotPt(sx, sy, d.x, d.y, -d.rot);
+  return Math.abs(lx - d.x) <= d.side / 2 && Math.abs(ly - d.y) <= d.side / 2;
+}
+/** The notice onto the landing's pile, where it is on screen; returns its entry in G2.ins (on top). */
+function takeNotice() {
+  const N = G2.note, d = noticeDock(), [lx, ly] = toLanding(d.x, d.y);
+  if (N.j < 0) { N.j = AB.ins.length; AB.ins.push(null); AB.insTips.push([]); AB.insLinks.push([]); }
+  if (!N.c) N.c = { j: N.j, note: true, x: lx, y: ly, rot: d.rot, home: false };
+  else G2.ins.splice(G2.ins.indexOf(N.c), 1);
+  G2.ins.push(N.c);
+  return N.c;
+}
+/** Its place on the pile when a click puts it there: beside the cards, a little up, in landing units. */
+function noticeSpot() {
+  const g = insGeom();
+  return [g.cx + g.size * 0.78, g.cy - g.size * 0.32, 6];
 }
 /** The instruction card under a point on screen (the topmost), as its index in G2.ins. */
 function insAt(sx, sy) {
@@ -1099,6 +1171,7 @@ function placeLanding(order, used) {
     const tip = G2.itip && G2.intro > 0.5 && !dragging ? G2.itip : null, pin = tip && G2.pins.get(tip.tip);
     for (const c of G2.ins) {
       const p = insPos(c), k = (s / CARD) * p.k;
+      if (c.note) { const n = noticeArt(); put("note", n.art, { x: p.x - (CARD / 2) * k, y: p.y - (CARD / 2) * k, scale: k, rotate: p.rot }, n.text); continue; }
       put("ins:" + c.j, AB.ins[c.j], { x: p.x - (CARD / 2) * k, y: p.y - (CARD / 2) * k, scale: k, rotate: p.rot });
     }
     // The open tip, over the cards, against its card's side.
@@ -1113,6 +1186,11 @@ function placeLanding(order, used) {
     // A link under the pointer: where it goes.
     const label = G2.ilink && G2.intro > 0.5 && !dragging ? linkLabel(G2.ilink) : null;
     if (label) put("linkLabel", label, { x: 0, y: 0 }, JSON.stringify(label));
+  }
+  // The notice in its corner (on the pile, it's drawn with the cards above).
+  if (!used.has("note")) {
+    const d = noticeDock(), k = d.side / CARD, n = noticeArt();
+    put("note", n.art, { x: d.x - (CARD / 2) * k, y: d.y - (CARD / 2) * k, scale: k, rotate: d.rot }, n.text);
   }
   const art = buttonArt(G2.intro);
   put("button", art, { x: 0, y: 0 }, JSON.stringify(art));
