@@ -729,22 +729,32 @@ let animating = false;
 // once the black is half gone, it flies in to where you'll start: your own cards if you have some here,
 // else the middle, or, if others are busy there, the nearest free spot by them.
 const LAND_MS = 1200;
-/** Where your view starts: a board point. */
+/** Where your view starts: a board point. Your own cards if you have some here; else a spot whose view's
+ *  middle (the middle 60% of the screen, at the starting zoom) has none of anyone's cards: the middle of the
+ *  board if it's clear, else the clear spot nearest everyone's cards, so they're at the edges of your view. */
 function landSpot() {
   const mine = Object.values(G2.me.placed);
   if (mine.length) return [mine.reduce((a, p) => a + p.x, 0) / mine.length + CARD / 2, mine.reduce((a, p) => a + p.y, 0) / mine.length + CARD / 2];
   const theirs = [];
   for (const [, o] of G2.others) for (const [, x, y] of o.cards || []) theirs.push([x + CARD / 2, y + CARD / 2]);
-  const R = 2.2 * CARD, free = (q) => theirs.every((t) => Math.hypot(t[0] - q[0], t[1] - q[1]) >= R);
-  if (free([0, 0])) return [0, 0];
-  // Busy: outward from the room's middle, ring by ring, the first point clear of everyone's cards.
+  if (!theirs.length) return [0, 0];
+  const z = startZoom(), hw = (0.3 * W) / z + CARD / 2, hh = (0.3 * H) / z + CARD / 2; // a card's centre this near: it's in the middle
+  const inMiddle = (q) => theirs.filter((t) => Math.abs(t[0] - q[0]) < hw && Math.abs(t[1] - q[1]) < hh).length;
+  if (!inMiddle([0, 0])) return [0, 0];
   const mid = [theirs.reduce((a, t) => a + t[0], 0) / theirs.length, theirs.reduce((a, t) => a + t[1], 0) / theirs.length];
-  for (let r = 1; r < 40; r++) {
-    const n = Math.max(8, Math.round(2 * Math.PI * r)), best = [];
-    for (let k = 0; k < n; k++) { const a = (2 * Math.PI * k) / n, q = [mid[0] + Math.cos(a) * r * CARD, mid[1] + Math.sin(a) * r * CARD]; if (free(q)) best.push(q); }
-    if (best.length) return best.sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]))[0];
+  const near = (q) => Math.min(...theirs.map((t) => Math.hypot(t[0] - q[0], t[1] - q[1])));
+  // Outward from the activity's middle, half a card at a time: the clear spots of the first ring that has one;
+  // of those, the one nearest someone's card.
+  let best = null, fewest = Infinity;
+  for (let r = 1; r < 80; r++) {
+    const n = Math.max(8, Math.round(2 * Math.PI * r)), clear = [];
+    for (let k = 0; k < n; k++) {
+      const a = (2 * Math.PI * k) / n, q = [mid[0] + Math.cos(a) * r * CARD / 2, mid[1] + Math.sin(a) * r * CARD / 2], c = inMiddle(q);
+      if (!c) clear.push(q); else if (c < fewest) { fewest = c; best = q; }
+    }
+    if (clear.length) return clear.sort((a, b) => near(a) - near(b))[0];
   }
-  return [0, 0];
+  return best ?? [0, 0];
 }
 const camAt = (c, z) => ({ z, x: c[0] - W / 2 / z, y: c[1] - H / 2 / z });
 /** Sets the view far out (behind the full black) and the flight in. */
