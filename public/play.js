@@ -2082,6 +2082,13 @@ function metaLetters(text, size) {
   return [...text].map((_, i) => [at(i), at(i + 1)]);
 }
 const META_EDGE = { bottom: [0, 1, 0], top: [0, -1, 0], right: [1, 0, 90], left: [-1, 0, -90], rightUp: [1, 0, -90] }; // rightUp: the right edge, read upwards // outward, and the turn to read along it
+/** A board label's type: black, over a paper copy of itself grown by a small gap, so whatever is under it
+ *  (cards, notes) is cleared round the letters and the words read on their own. The gap goes before the
+ *  ink has quite faded out. */
+function boardInk(box, seen, size) {
+  const ink = { type: "text", ...box, inks: { 0: Math.round(seen * 1000) / 1000 } };
+  return seen > 0.35 ? [{ type: "text", ...box, swatch: "paper", knockout: true, overlap: -Math.max(2, size * 0.22) }, ink] : [ink];
+}
 function metaHints(a) {
   const out = [];
   for (const h of META) {
@@ -2104,19 +2111,21 @@ function metaHints(a) {
           const [x0, x1] = lets[i], t = mid + ((x0 + x1) / 2 - L / 2) / R, cw = x1 - x0;
           const x = g.cx + R * Math.cos(t), y = g.cy + R * Math.sin(t);
           const box = { x: x - cw / 2 - size, y: y - ht / 2, w: cw + 2 * size, h: ht, rotate: (t * 180) / Math.PI + 90, text: ch, font: "Sato", weight: 400, italic: true, size, inset: 0, align: "center", wrap: false };
-          items.push({ type: "text", ...box, inks: { 0: Math.round(seen * 1000) / 1000 } });
+          items.push(...boardInk(box, seen, size));
         });
         continue;
       }
       const [nx, ny, turn] = META_EDGE[pt.edge];
       const [x, y] = rotPt(g.cx + nx * off, g.cy + ny * off, g.cx, g.cy, g.rot);
       const box = { x: x - g.s / 2, y: y - ht / 2, w: g.s, h: ht, rotate: g.rot + turn, text: pt.text, font: "Sato", weight: 400, italic: true, size, inset: 2, align: pt.align === "end" ? "right" : pt.align === "center" ? "center" : "left", wrap: false }; // turned, a line's left is where it starts reading
-      if (h.board) { items.push({ type: "text", ...box, inks: { 0: Math.round(seen * 1000) / 1000 } }); continue; }
+      if (h.board) { items.push(...boardInk(box, seen, size)); continue; }
       // Paper showing through the black; fading, the black comes back over it.
       items.push({ type: "text", ...box, swatch: "paper", knockout: true });
       if (f > 0) items.push({ type: "text", ...box, inks: { [S.press.drums.length]: Math.round(a * f * 1000) / 1000 } });
     }
-    const art = roundArt({ ...ARTWORK, items });
+    // The board's labels: every paper gap first, then all the black type, so no letter's gap cuts into its neighbour.
+    const paper = items.filter((o) => o.swatch === "paper" && h.board), rest = items.filter((o) => !(o.swatch === "paper" && h.board));
+    const art = roundArt({ ...ARTWORK, items: [...paper, ...rest] });
     out.push({ key: h.key, art, at, src: JSON.stringify(art) });
   }
   return out;
