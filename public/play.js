@@ -49,6 +49,9 @@ const G2 = {
   muted: null, // a tip just taken off the landing: it doesn't open again until the pointer leaves its phrase
   itip: null, // the open tip on the landing: { c, tip, lx, ly } (where on its card it was opened, card units)
   lit: new Set(), // card instances put down during the landing: at full ink while the black is still thinning
+  flipped: new Set(), // your cards turned over to their definition (only you see them so; not saved)
+  flip: null, // { i, at }: a card turning over
+  hoverCard: null, tapCard: null, // your card under the mouse; your card last clicked or tapped: its corner lifts
   turns: new Map(), // value index -> { from, at }: cards easing into their turn after being put down
   deckUp: 0, deckUpTo: 0, // how far the deck has risen out of the corner on the landing (0 peeking, 1 up)
   metaShown: new Set(), metaGone: new Set(), metaFade: new Map(), // meta instructions whose moment to show has come, or has passed, and how far each is faded (0 shown, 1 gone)
@@ -298,6 +301,65 @@ function myCardCovered(i) {
   if (!box) return false;
   return Object.entries(G2.me.placed).some(([j, q]) => Number(j) !== i && (q.z || 0) > (pl.z || 0) && G2.inst.get("me:" + j)?.box && cardsOverlap(box, G2.inst.get("me:" + j).box));
 }
+// ---- turning a card over to its definition: a corner lifts on your card (hovered, or last clicked or
+// tapped) if it has one; clicking the corner turns it over, for you only.
+const hasMeaning = (i) => !!AB.values?.[i]?.meaning?.trim();
+const FLIP_MS = 320;
+/** Your card whose corner is lifted, or null. */
+function cornerCard() {
+  if (!ART || G2.intro > 0.5 || (G2.drag && G2.drag.kind !== "pan")) return null;
+  const i = G2.hoverCard ?? G2.tapCard;
+  return i !== null && i in G2.me.placed && hasMeaning(i) ? i : null;
+}
+/** The lifted corner on screen: the card's bottom right corner c, its sides' directions ex, ey, the fold's size f. */
+function cornerGeom(i) {
+  const b = G2.inst.get("me:" + i)?.box;
+  if (!b) return null;
+  const z = S.cam.z, cx = (b.cx - S.cam.x) * z, cy = (b.cy - S.cam.y) * z, h = (b.s * z) / 2, t = ((b.rot || 0) * Math.PI) / 180;
+  const ex = [Math.cos(t), Math.sin(t)], ey = [-Math.sin(t), Math.cos(t)];
+  const f = Math.min(36 * screenUnit(), h * 0.4); // about a fingertip, less on a small card
+  return { c: [cx + (ex[0] + ey[0]) * h, cy + (ex[1] + ey[1]) * h], ex, ey, f, rot: b.rot || 0, cx, cy, s: 2 * h };
+}
+/** Whether a screen point is on the lifted corner (a little more than the fold, to be easy to hit). */
+function onCorner(sx, sy) {
+  const i = cornerCard(), g = i !== null && cornerGeom(i);
+  if (!g) return null;
+  const dx = g.c[0] - sx, dy = g.c[1] - sy, u = dx * g.ex[0] + dy * g.ex[1], v = dx * g.ey[0] + dy * g.ey[1]; // in from the corner
+  return u >= -4 && v >= -4 && u + v <= g.f * 1.4 ? i : null;
+}
+/** The fold, screen artwork: the corner cut away to the board, the flap turned up over the card. */
+function cornerArt(i) {
+  const g = cornerGeom(i);
+  if (!g) return null;
+  const { c, ex, ey, f } = g, P = (u, v) => [c[0] - ex[0] * u - ey[0] * v, c[1] - ex[1] * u - ey[1] * v];
+  const tri = (pts) => { const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]), x = Math.min(...xs), y = Math.min(...ys); return { type: "triangle", x, y, w: Math.max(1, Math.max(...xs) - x), h: Math.max(1, Math.max(...ys) - y), points: pts.flat().map((v) => Math.round(v * 10) / 10) }; };
+  const A = P(f, 0), B = P(0, f), C = P(0, 0), D = P(f * 0.92, f * 0.92);
+  return { ...ARTWORK, items: [
+    { ...tri([A, C, B]), swatch: "paper", knockout: true },
+    { ...tri([A, B, D]), swatch: "paper", knockout: true },
+    { ...tri([A, B, D]), stroke: 2 * screenUnit(), inks: { 0: 1 } },
+  ] };
+}
+/** A card's back: its word and definition. */
+const BACKS = new Map();
+function backArt(i) {
+  let a = BACKS.get(i);
+  if (a) return a;
+  const v = AB.values[i];
+  a = riso.artwork.parse({ ...ARTWORK, swatches: { dark: { inks: { 0: 1 } } }, items: [{ type: "frame", w: CARD, h: CARD, corner: 8, border: { width: 2.5, swatch: "dark" }, items: [
+    { type: "rect", x: 0, y: 0, w: CARD, h: CARD, swatch: "paper", knockout: true },
+    { type: "text", x: 28, y: 34, w: CARD - 56, h: 60, text: v.word, font: "Zorzal", weight: 700, italic: true, size: 34, inset: 0, inks: { 0: 1 } },
+    { type: "text", x: 28, y: 96, w: CARD - 56, h: CARD - 130, text: v.meaning, font: "Sato", weight: 400, size: 20, inset: 0, inks: { 0: 1 } },
+  ] }] }).artwork;
+  BACKS.set(i, a);
+  return a;
+}
+function flipSoon() { requestAnimationFrame(() => { assemble(); if (G2.flip) flipSoon(); }); }
+/** Turns your card over (or back). */
+function flipCard(i) {
+  if (G2.flipped.has(i)) G2.flipped.delete(i); else G2.flipped.add(i);
+  G2.flip = { i, at: performance.now() }; metaDone("turn"); flipSoon();
+}
 const TILT = () => Math.round((Math.random() * 8 - 4) * 10) / 10; // a card's small random turn, in degrees
 function onPile(sx, sy) {
   const p = pileGeom(), [lx, ly] = rotPt(sx, sy, p.cx, p.cy, -p.rot);
@@ -391,8 +453,12 @@ ov.addEventListener("pointerdown", (e) => {
     return;
   }
   if (G2.intro > 0.5) { if (e.pointerType === "touch") G2.drag = { kind: "lpan", sx, sy, lcam: { ...G2.lcam } }; return; } // the landing pans on its own camera
+  const corner = onCorner(sx, sy);
+  if (corner !== null) { flipCard(corner); return; }
   const i = myCardAt(wx, wy);
+  if (i === null) G2.tapCard = null; // the corner drops when something else is pressed
   if (i !== null) {
+    G2.tapCard = i;
     const covered = myCardCovered(i), pl = G2.me.placed[i]; pl.z = topZ();
     const c = instance("me:" + i, i);
     G2.drag = { kind: "move", i, c, sx, sy, off: [pl.x - wx, pl.y - wy], moved: false, covered };
@@ -453,6 +519,12 @@ ov.addEventListener("pointermove", (e) => {
   if (G2.drag) dragTo(e.clientX, e.clientY);
   else {
     const sx = e.clientX, sy = e.clientY;
+    // Over one of your cards (a mouse), its corner lifts if it has a definition.
+    if (e.pointerType === "mouse" && G2.intro < 0.5) {
+      const h = onCorner(sx, sy) ?? myCardAt(wx, wy);
+      if (h !== G2.hoverCard) { G2.hoverCard = h; assemble(); }
+      if (cornerCard() !== null) metaShow("turn");
+    }
     // On the landing, hovering the deck brings it up out of the corner.
     if (ART && G2.intro > 0.5) { const up = onPile(sx, sy) ? 1 : 0; if (up !== G2.deckUpTo) { G2.deckUpTo = up; animate(); } }
     // Over the notice in its corner, it comes out a little.
@@ -517,6 +589,7 @@ ov.addEventListener("pointerup", (e) => {
     const pl = G2.me.placed[d.i]; pl.x = Math.round(d.x); pl.y = Math.round(d.y);
     save();
   } else if (d.kind === "move") {
+    if (cornerCard() !== null) metaShow("turn"); // its corner lifted: say what it's for, the first time
     // A click: a card under another comes forward; one on top straightens, or (straight) tilts again.
     if (!d.covered) {
       const pl = G2.me.placed[d.i], from = pl.rot || 0;
@@ -930,8 +1003,16 @@ function drawArt() {
     const b = c.box, s = (b.s / CARD) * z, key = "card:" + cardId(c) + ":" + c.i;
     used.add(key);
     // The artwork turns about its root frame's center, at (CARD / 2, CARD / 2) in card units.
-    const f = cardInk(c);
-    order.push(placeArt(key, f >= 1 ? AB.cards[c.i] : fadedCard(c.i, f), { x: (b.cx - S.cam.x) * z - (CARD / 2) * s, y: (b.cy - S.cam.y) * z - (CARD / 2) * s, scale: s, rotate: b.rot || 0 }, `${c.i}:${f}`));
+    const f = cardInk(c), mine = c.key?.startsWith("me:");
+    // Turning over: a dip in size, the faces swapping halfway.
+    let back = mine && G2.flipped.has(c.i), dip = 1;
+    if (mine && G2.flip?.i === c.i) {
+      const t = (performance.now() - G2.flip.at) / FLIP_MS;
+      if (t >= 1) G2.flip = null;
+      else { dip = 1 - 0.14 * Math.sin(Math.PI * t); if (t < 0.5) back = !back; }
+    }
+    const sd = s * dip, art = back ? backArt(c.i) : f >= 1 ? AB.cards[c.i] : fadedCard(c.i, f);
+    order.push(placeArt(key, art, { x: (b.cx - S.cam.x) * z - (CARD / 2) * sd, y: (b.cy - S.cam.y) * z - (CARD / 2) * sd, scale: sd, rotate: b.rot || 0 }, `${c.i}:${f}:${back ? "back" : "front"}`));
   }
   flush();
   if (!landing) placeLanding(order, used);
@@ -1251,6 +1332,9 @@ function placeLanding(order, used) {
     const label = G2.ilink && G2.intro > 0.5 && !dragging ? linkLabel(G2.ilink) : null;
     if (label) put("linkLabel", label, { x: 0, y: 0 }, JSON.stringify(label));
   }
+  // The lifted corner on your card, if it has a definition.
+  const ci = cornerCard(), fold = ci !== null && cornerArt(ci);
+  if (fold) put("corner", fold, { x: 0, y: 0 }, JSON.stringify(fold));
   // "Not yours": on someone else's card that was pressed, along its top, fading after a while.
   const nope = nopeArt();
   if (nope) put("nope", nope, { x: 0, y: 0 }, JSON.stringify(nope));
@@ -1280,6 +1364,8 @@ const META = [
   { key: "explore", parts: [{ text: "zoom and pan", edge: "top", align: "end" }, { text: "to explore", edge: "right", align: "start" }], on: () => insPose(AB.firstInsJ), gap: 0.05, after: true }, // clear of the cards beneath
   // The deck in the corner: along its top edge up to the right, once the first built-in card is moved, until the first card is played.
   { key: "pile", parts: [{ text: "drag to play", edge: "top", align: "end" }], on: () => (G2.top ? pileGeom() : null), gap: 0.06, after: true },
+  // A card's lifted corner, the first time: along the card's bottom edge, up to the corner, until a card is turned over.
+  { key: "turn", parts: [{ text: "turn over for definition", edge: "bottom", align: "end" }], on: () => { const i = cornerCard(), g = i !== null && cornerGeom(i); return g ? { cx: g.cx, cy: g.cy, s: g.s, rot: g.rot } : null; }, gap: 0.02, size: () => 12 * screenUnit(), after: true, board: true },
   // The help button, on the board: over it, once the landing is first left, until it's first clicked.
   { key: "help", parts: [{ text: "instructions", edge: "arc", at: 15 }], on: () => { const h = helpGeom(); return { cx: h.cx, cy: h.cy, s: 2 * h.r, rot: 0 }; }, gap: 0.04, size: () => 13 * screenUnit(), after: true, board: true },
 ];
@@ -1316,7 +1402,7 @@ function metaLetters(text, size) {
   const at = (k) => width(text.slice(0, k)) - x; // up to letter k (a following letter keeps spaces in)
   return [...text].map((_, i) => [at(i), at(i + 1)]);
 }
-const META_EDGE = { top: [0, -1, 0], right: [1, 0, 90], left: [-1, 0, -90] }; // outward, and the turn to read along it
+const META_EDGE = { bottom: [0, 1, 0], top: [0, -1, 0], right: [1, 0, 90], left: [-1, 0, -90] }; // outward, and the turn to read along it
 function metaHints(a) {
   const out = [];
   for (const h of META) {
