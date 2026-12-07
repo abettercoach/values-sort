@@ -1960,13 +1960,16 @@ function titleArt(fill, a) {
   // The black closes in from every edge of the letters: the hole shrinks until there's none left. Each line
   // by as much as its own strokes are thick, so all close together.
   const e = fill < 0.5 ? 2 * fill * fill : 1 - Math.pow(-2 * fill + 2, 2) / 2;
-  const text = (x, y, sz, words, font, weight, italic) => ({ type: "text", x: x * u, y: y * u, w: 40 * sz * u, h: sz * 1.3 * u, text: words, font, weight, italic, size: sz * u, inset: 0, wrap: false });
+  // The default deck: "pressing values from abetter way", moved up into the first line's place. Any other
+  // deck (or one tried from the maker): "a custom deck made with" over it.
+  const own = DECK_ID === "default" && !TRY, up = own ? 13 : 0;
+  const text = (x, y, sz, words, font, weight, italic) => ({ type: "text", x: x * u, y: (y - up) * u, w: 40 * sz * u, h: sz * 1.3 * u, text: words, font, weight, italic, size: sz * u, inset: 0, wrap: false });
   const paper = (o, close) => ({ ...o, swatch: "paper", knockout: true, overlap: q(e * o.size * close) });
   // "abetter": hollow, a paper outline round black letters, over a hatched shadow down and to the right.
   // Closing, the outline thins away and the hatching fills in.
   const ab = text(79, 109.5, 30, "abetter", "TAN Meringue", 400, false), black = { [D]: q(a) };
   const items = [
-    paper(text(31.5, 22.5, 16, "made with", "Sato", 400, false), 0.06),
+    ...(own ? [] : [paper(text(31.5, 22.5, 16, "a custom deck made with", "Sato", 400, false), 0.06)]),
     paper(text(30.5, 35.5, 44, "pressing values", "Zorzal", 700, true), 0.1),
     paper(text(31, 127, 15.5, "from", "Sato", 400, false), 0.06),
     { ...ab, x: ab.x + 3 * u, y: ab.y + 3 * u, inks: black, pattern: { kind: "lines", angle: 45, spacing: q(2.6 * u), weight: 0.5, strands: q(e), gaps: 1 } },
