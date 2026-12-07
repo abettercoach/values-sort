@@ -1208,7 +1208,7 @@ function placeLanding(order, used) {
   const art = buttonArt(G2.intro);
   put("button", art, { x: 0, y: 0 }, JSON.stringify(art));
 }
-// Meta instructions: a line of type hugging a part of the landing, turned and moving with it, that fades
+// Meta instructions: a line of type hugging an edge of a part of the landing, turned and moving with it, that fades
 // out once its moment has passed (and stays gone for the visit). More to come, each with its own part
 // and moment. Placeholder type and words.
 const META = [
@@ -1230,9 +1230,9 @@ function metaHints(a) {
     const f = G2.metaFade.get(h.key) ?? 0, g = f < 1 && h.on();
     if (!g) continue;
     const size = 0.055 * g.s, ht = size * 1.6;
-    // Along the part's top edge, just outside it, from its left corner.
-    const [x, y] = rotPt(g.cx, g.cy - g.s / 2 - ht / 2, g.cx, g.cy, g.rot);
-    const box = { x: x - g.s / 2, y: y - ht / 2, w: g.s, h: ht, rotate: g.rot, text: h.text, font: "Sato", weight: 400, italic: true, size, inset: 2 };
+    // Up the part's left edge, just outside it, from its bottom corner (the line turned a quarter, to read upwards).
+    const [x, y] = rotPt(g.cx - g.s / 2 - ht / 2, g.cy, g.cx, g.cy, g.rot);
+    const box = { x: x - g.s / 2, y: y - ht / 2, w: g.s, h: ht, rotate: g.rot - 90, text: h.text, font: "Sato", weight: 400, italic: true, size, inset: 2 };
     // Paper showing through the black; fading out, the black comes back over it.
     const items = [{ type: "text", ...box, swatch: "paper", knockout: true }];
     if (f > 0) items.push({ type: "text", ...box, inks: { [S.press.drums.length]: Math.round(a * f * 1000) / 1000 } });
