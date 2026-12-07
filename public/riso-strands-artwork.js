@@ -6476,7 +6476,15 @@ var __risoArtwork = (() => {
   function buildObjectShader(p2, st3) {
     st3.stride = STRIDE;
     st3.maskFloats = MASK_FLOATS;
-    return p2.buildColorShader(objectShader, { p: p2, st: st3 });
+    const shader = p2.buildColorShader(objectShader, { p: p2, st: st3 });
+    const src = shader._fragSrc;
+    const out = "out vec4 outColor;";
+    const end = /HOOK_afterFragment\(\);\s*\}\s*$/;
+    if (typeof src === "string" && src.split(out).length === 2 && end.test(src)) {
+      shader._fragSrc = src.replace(out, "layout(location = 0) out vec4 outColor;\nlayout(location = 1) out vec4 outMarks;").replace(end, "HOOK_afterFragment();\n  outMarks = vec4(risoMarks.rgb * risoMarks.a, risoMarks.a);\n}");
+      shader.marksTwo = true;
+    } else shader.marksTwo = false;
+    return shader;
   }
   function objectShader() {
     const data = p.uniformTexture(() => st.data);
@@ -6502,6 +6510,7 @@ var __risoArtwork = (() => {
     let c0 = p.sharedVec4();
     let c1 = p.sharedVec4();
     let sm = p.sharedVec2();
+    let risoMarks = p.sharedVec4("risoMarks");
     p.objectInputs.begin();
     const v = (p.instanceIndex + first + 0.5) / rows;
     const D = (j2) => dec(p.getTexture(data, p.vec2((j2 + 0.5) / st.stride, v)));
@@ -6667,14 +6676,15 @@ var __risoArtwork = (() => {
     const rgb = p.mix(tx.rgb, tx.rgb * tx.a, p.step(1e-6, tx.a));
     const med = p.max(p.min(rgb.r, rgb.g), p.min(p.max(rgb.r, rgb.g), rgb.b));
     const band = g1.z;
-    const moves = p.step(1e-6, p.abs(spread + grow) + band);
+    const bold = p.max(-band, 0);
+    const moves = p.step(1e-6, p.abs(spread + grow) + p.abs(band));
     const gl0 = p.mix(med, tx.a, moves);
     const isMtsdf = 1 - p.step(0, g1.y);
     const gfw = p.max(p.fwidth(gl0), 1e-5);
     const duv = p.abs(uvB - uvA) / p.max(B2, p.vec2(1e-6, 1e-6));
     const reachUV = p.max(p.abs(g1.y), 1e-7);
     const perPx = p.sqrt(duv.x * duv.y) / (2 * reachUV);
-    const shift = p.clamp((spread + grow) * perPx, -0.49, 0.49);
+    const shift = p.clamp((spread + grow + bold) * perPx, -0.49, 0.49);
     const bandReach = p.clamp((band + spread + grow) * perPx, -0.49, 0.49);
     const gl = p.mix(gl0 + shift, 0.5 + bandReach - p.abs(gl0 - 0.5), p.step(1e-6, band));
     const glyphCov = p.clamp((gl - 0.5) / gfw + 0.5, 0, 1);
@@ -6699,9 +6709,9 @@ var __risoArtwork = (() => {
     const ko = 1 - p.step(1e-6, amount2);
     const cutMark = p.mix(p.clamp(sel(4) + thin, 0, 1), sm.x, p.step(-0.5, sm.x));
     const ink = amount2 * ramp;
-    p.finalColor.set(
-      p.mix(p.vec4(ink, ink, ink, m * p.mix(1, ramp, ko)), p.vec4(cutMark, pin, 0, m), marksPass)
-    );
+    const marksColor = p.vec4(cutMark, pin, 0, m);
+    risoMarks = marksColor;
+    p.finalColor.set(p.mix(p.vec4(ink, ink, ink, m * p.mix(1, ramp, ko)), marksColor, marksPass));
     p.finalColor.end();
     function cutPattern(code, qq, f0, f1, half, dist, gr, pxs) {
       const sp = p.max(f1.x, 0.5);
@@ -6888,6 +6898,14 @@ var __risoArtwork = (() => {
       marks: 0
     };
     const shader = buildObjectShader(p2, st3);
+    const gl = (
+      /** @type {WebGL2RenderingContext} */
+      p2.drawingContext
+    );
+    const indexed = typeof gl.drawBuffers === "function" ? gl.getExtension("OES_draw_buffers_indexed") : null;
+    const oneIsPossible = !!(indexed && /** @type {any} */
+    shader.marksTwo && p2._renderer?._applyBlendMode);
+    const complete = /* @__PURE__ */ new WeakMap();
     const quad = p2.buildGeometry(() => p2.plane(1, 1));
     let dataFb = (
       /** @type {any} */
@@ -6957,8 +6975,25 @@ var __risoArtwork = (() => {
       uploadMasks(scene.masks);
       const zoom = press.view.zoom;
       const dd = press.drumDensity();
-      const pass = (drum, fb, marks) => {
+      const pass = (drum, fb, marks, both = false) => {
         fb.begin();
+        if (both) {
+          const mk = drum.marks;
+          const ok = mk.width === fb.width && mk.height === fb.height && mk.density === fb.density;
+          if (ok)
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, mk.colorTexture, 0);
+          let good = ok && complete.get(fb.colorTexture) === mk.colorTexture;
+          if (ok && !good) {
+            good = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+            if (good) complete.set(fb.colorTexture, mk.colorTexture);
+          }
+          if (!good) {
+            if (ok) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, null, 0);
+            fb.end();
+            return false;
+          }
+          gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+        }
         p2.push();
         p2.background(0);
         p2.noStroke();
@@ -6991,26 +7026,47 @@ var __risoArtwork = (() => {
           st3.pin = pinnedNow ? 1 : 0;
           st3.first = ranges[bi2].start;
           p2.shader(shader);
+          if (both) {
+            p2._renderer._applyBlendMode();
+            indexed.blendEquationiOES(1, gl.FUNC_ADD);
+            indexed.blendFunciOES(1, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+          }
           p2.model(quad, ranges[bi2].count);
         });
         p2.pop();
+        if (both) {
+          gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+          gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, null, 0);
+        }
         fb.end();
+        return true;
       };
       press.cutUsed = true;
       if (batches.some((b) => b.ink.pinned)) press.pinnedUsed = true;
+      let onePass = 0;
       for (const drum of press.drums) {
-        pass(drum, drum.framebuffer, false);
-        pass(drum, drum.marks, true);
+        if (oneIsPossible && !renderer.twoPasses && pass(drum, drum.framebuffer, false, true)) onePass++;
+        else {
+          pass(drum, drum.framebuffer, false);
+          pass(drum, drum.marks, true);
+        }
         drum.touch();
       }
-      return { batches: batches.length, instances: n };
+      return { batches: batches.length, instances: n, onePass };
     }
     function remove() {
       dataFb?.remove();
       maskFb?.remove();
       blank.remove();
     }
-    return { draw, remove, shader };
+    const renderer = {
+      draw,
+      remove,
+      shader,
+      /** For tests: draw ink and marks in two passes, as where one isn't possible. */
+      twoPasses: false
+    };
+    return renderer;
   }
 
   // src/atlas.js
@@ -9342,6 +9398,10 @@ var __risoArtwork = (() => {
     copy.set(out);
     return shapeable(copy.buffer) ? copy.buffer : null;
   }
+  function boldOf(size2) {
+    const t = Math.min(1, Math.max(0, (size2 - 9) / (36 - 9)));
+    return (1 / 24 + (1 / 32 - 1 / 24) * t) / 2;
+  }
   function createShaper() {
     const ready3 = libs();
     const fonts = /* @__PURE__ */ new Map();
@@ -9400,36 +9460,41 @@ var __risoArtwork = (() => {
           const [c, d] = rank(best.weight);
           return a < c || a === c && b < d ? f : best;
         });
-        const bolded = w >= 600 && fc2.weight < 600;
-        return {
-          fc: fc2,
-          weight: fc2.weight,
-          italic: fc2.italic,
-          synthetic: slanted ? "italic" : bolded ? "bold" : ""
-        };
+        const bold = w >= 600 && fc2.weight < 600;
+        return { fc: fc2, weight: fc2.weight, italic: fc2.italic, bold, slant: slanted };
       },
       /**
-       * The font for a style, if the shaper has its bytes and the browser wouldn't embolden or slant
-       * it: the face it would use (`match`); for a variable font, the instance at that face's weight
-       * (what a FontFace of one weight sets) and optical size (the text's size in artwork units, whole),
-       * made on first use.
+       * The font for a style, if the shaper has its bytes: the face the browser would use (`match`),
+       * slanted and emboldened where the browser would; for a variable font, the instance at that
+       * face's weight (what a FontFace of one weight sets) and optical size (the text's size in artwork
+       * units, whole), made on first use.
        * @param {{family: string, weight: number, italic: boolean, size: number}} st
        */
       fontFor(st3) {
         const m = this.match(st3);
-        if (!m || m.synthetic) return null;
+        if (!m) return null;
         const fc2 = m.fc;
         const at2 = (tag, v) => Math.min(fc2.axes[tag].max, Math.max(fc2.axes[tag].min, v));
         const vars = [];
         if (fc2.axes.wght) vars.push(["wght", at2("wght", fc2.weight)]);
         if (fc2.axes.opsz) vars.push(["opsz", at2("opsz", Math.round(st3.size))]);
         if (fc2.axes.ital && st3.italic) vars.push(["ital", at2("ital", 1)]);
-        const key = vars.length ? `${fc2.key}|${vars.map(([t, v]) => t + v).join(",")}` : fc2.key;
+        const synth = `${m.slant ? "|slant" : ""}${m.bold ? "|bold" : ""}`;
+        const key0 = vars.length ? `${fc2.key}|${vars.map(([t, v]) => t + v).join(",")}` : fc2.key;
+        const key = `${key0}${synth}`;
         let f = fc2.instances.get(key);
         if (!f) {
           const font = new hb.Font(fc2.face);
           if (vars.length) font.setVariations(vars.map(([t, v]) => new hb.Variation(t, v)));
-          f = { key, font, upem: fc2.upem, paths: /* @__PURE__ */ new Map(), boxes: /* @__PURE__ */ new Map() };
+          f = {
+            key,
+            font,
+            upem: fc2.upem,
+            skew: m.slant ? 0.25 : 0,
+            bold: m.bold,
+            paths: /* @__PURE__ */ new Map(),
+            boxes: /* @__PURE__ */ new Map()
+          };
           fc2.instances.set(key, f);
         }
         return f;
@@ -9468,8 +9533,19 @@ var __risoArtwork = (() => {
       path(f, gid) {
         let p2 = f.paths.get(gid);
         if (p2 === void 0) {
-          const d = f.font.glyphToPath(gid);
-          p2 = d ? new Path2D(d) : null;
+          const o = this.outline(f, gid);
+          const u = f.upem;
+          if (o.length) {
+            const q2 = new Path2D();
+            for (const [c, n] of o) {
+              if (c === "M") q2.moveTo(n[0] * u, n[1] * u);
+              else if (c === "L") q2.lineTo(n[0] * u, n[1] * u);
+              else if (c === "Q") q2.quadraticCurveTo(n[0] * u, n[1] * u, n[2] * u, n[3] * u);
+              else if (c === "C") q2.bezierCurveTo(n[0] * u, n[1] * u, n[2] * u, n[3] * u, n[4] * u, n[5] * u);
+              else q2.closePath();
+            }
+            p2 = q2;
+          } else p2 = null;
           f.paths.set(gid, p2);
         }
         return p2;
@@ -9488,7 +9564,9 @@ var __risoArtwork = (() => {
           const d = f.font.glyphToPath(gid);
           for (const m of d.matchAll(re2)) {
             const t = m[2].trim();
-            o.push([m[1], t ? t.split(/[\s,]+/).map((v) => Number(v) / f.upem) : []]);
+            const n = t ? t.split(/[\s,]+/).map((v) => Number(v) / f.upem) : [];
+            if (f.skew) for (let i = 0; i + 1 < n.length; i += 2) n[i] += f.skew * n[i + 1];
+            o.push([m[1], n]);
           }
           f.outlines.set(gid, o);
         }
@@ -9508,6 +9586,9 @@ var __risoArtwork = (() => {
             (x.xBearing + x.width) / f.upem,
             x.yBearing / f.upem
           ] : null;
+          if (b && f.skew)
+            b = [b[0] + f.skew * Math.min(b[1], b[3]), b[1], b[2] + f.skew * Math.max(b[1], b[3]), b[3]];
+          if (b && f.bold) b = [b[0] - 1 / 48, b[1] - 1 / 48, b[2] + 1 / 48, b[3] + 1 / 48];
           f.boxes.set(gid, b);
         }
         return b;
@@ -9612,15 +9693,11 @@ var __risoArtwork = (() => {
       };
       if (!f) {
         if (!m) unsupplied(st3.family);
-        else if (m.synthetic)
-          once(
-            `type in ${name(st3)} is set as lines, not glyphs: the app supplies no ${m.synthetic === "italic" ? "italic" : "bold weight"} of ${st3.family}, so the browser ${m.synthetic === "italic" ? "slants" : "emboldens"} ${name(m)}; pass the face in fonts`
-          );
         return null;
       }
       if (m && (m.weight !== st3.weight || m.italic !== st3.italic))
         once(
-          `type in ${name(st3)} is set in ${name(m)}, the nearest face supplied (as the browser does); pass ${name(st3)} in fonts for its own`
+          `type in ${name(st3)} is set in ${name(m)}${m.slant ? ", slanted" : ""}${m.bold ? ", emboldened" : ""}, the nearest face supplied (as the browser does); pass ${name(st3)} in fonts for its own`
         );
       for (const para of text2.split("\n")) if (shaper.shape(f, para).some((g) => g.gid === 0)) return null;
       return f;
@@ -10004,8 +10081,9 @@ var __risoArtwork = (() => {
         const ux = st3.size * st3.sx;
         const uy = st3.size * st3.sy;
         const halfW = outline ? outline.width / 2 : 0;
-        const gReach = reachOf(moveEm + halfW / (st3.size * Math.min(st3.sx, st3.sy)));
-        const grow = move + halfW + st3.size / 16;
+        const boldEm = gf.bold ? boldOf(st3.size) : 0;
+        const gReach = reachOf(moveEm + halfW / (st3.size * Math.min(st3.sx, st3.sy)) + boldEm);
+        const grow = move + halfW + st3.size / 16 + boldEm * st3.size;
         const shows = (bx0, by0, bx1, by1) => {
           const [x0g, y0g, x1g, y1g] = [bx0 - grow, by0 - grow, bx1 + grow, by1 + grow];
           const [mx, my] = gat((x0g + x1g) / 2, (y0g + y1g) / 2);
@@ -10059,7 +10137,8 @@ var __risoArtwork = (() => {
           const [parts, band] of
           /** @type {[typeof fillParts, number][]} */
           [
-            [fillParts, 0],
+            // Slot 6: an outline's half width, or (negative) how far a synthesized bold moves the edge.
+            [fillParts, -boldEm * st3.size * s],
             [outlineParts, halfW * s]
           ]
         )

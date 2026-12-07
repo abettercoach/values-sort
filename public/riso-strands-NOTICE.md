@@ -39,8 +39,7 @@ affiliated with or endorsed by RISO KAGAKU CORPORATION.
 
 # Notices for riso-strands-artwork.js
 
-The artwork package (riso-strands-artwork.js, vendored alongside) bundles the following.
-
+The artwork package (riso-strands-artwork.js, vendored alongside) bundles the following (its ARTWORK-NOTICE.md, riso.strands 0.2.0-beta.5).
 
 ### tiny-sdf
 

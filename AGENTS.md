@@ -75,7 +75,7 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 | `public/` | The site: static files, no build |
 | `public/index.html` | Riso Room (canvas + press) in "play" mode |
 | `public/play.js` | The game: pile, dragging, halos, cursors, popups, finish, saving, `playConnect()` |
-| `public/riso-strands.js` | The riso press: riso.strands `main` at 1cecc65 (after 0.2.0-beta.4, before beta.5), vendored (credits in `riso-strands-NOTICE.md`) |
+| `public/riso-strands.js` | The riso press: riso.strands 0.2.0-beta.5, vendored from its release zip (credits in `riso-strands-NOTICE.md`: its NOTICE.md and ARTWORK-NOTICE.md) |
 | `public/p5.min.js` | p5.js 2.4.0, vendored unmodified (LGPL-2.1: `p5-LICENSE.txt`, `p5-NOTICE.md`); `p5-quiet.js` keeps it from fetching translations from its CDN |
 | `public/print-fonts.js` | The fonts the press shapes and prints glyph by glyph (`riso.artwork`'s `fonts`): cards.json's own and the Latin files in `fonts-ofl/` |
 | `public/cards.json` / `public/scenes.json` | Card designs, swatches, press settings / landing, pile, help, end card |

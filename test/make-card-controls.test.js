@@ -11,7 +11,7 @@ import * as E from "../public/make-card-edit.mjs";
 
 const pub = new URL("../public/", import.meta.url);
 const read = (f) => readFileSync(new URL(f, pub), "utf8");
-const ctx = { console, TextDecoder, TextEncoder }; // the artwork build's text shaper wants these as it loads
+const ctx = { console };
 ctx.globalThis = ctx;
 createContext(ctx);
 runInContext(read("riso-strands.js"), ctx);
