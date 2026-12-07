@@ -1951,7 +1951,7 @@ function tipSpot(t, p, S, T) {
 /** The black, the instruction pile and the button, in screen pixels. */
 /** The tool's name, top left of the landing: paper showing through the black, in Zorzal. The first thing
  *  done there (a press, the wheel, a key), and the black closes it up from its edges in, once a visit. */
-const TITLE_MS = 1100;
+const TITLE_MS = 2200;
 function titleGo() { if (G2.titleAt == null && G2.intro > 0.5) { G2.titleAt = performance.now(); titleSoon(); } }
 function titleFill() { return G2.titleAt == null ? 0 : Math.min(1, (performance.now() - G2.titleAt) / TITLE_MS); }
 function titleSoon() { requestAnimationFrame(() => { assemble(); if (titleFill() < 1) titleSoon(); }); }
