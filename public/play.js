@@ -851,7 +851,8 @@ addEventListener("pointerdown", (e) => { if (e.target === ov) titleGo(); }, true
 // handled (not in a microtask: those run between an event's listeners).
 addEventListener("pointerdown", (e) => { if (e.target === ov) setTimeout(() => { if (!(G2.drag?.kind === "ins" && G2.drag.ic.j === AB.coverJ)) exploreOver(); }); }, true);
 addEventListener("wheel", (e) => { if (e.target === ov) exploreOver(); }, { capture: true, passive: true });
-addEventListener("keydown", exploreOver, true);
+// Keys with ⌘, Ctrl or Option (a screenshot, switching apps) and modifier keys alone aren't playing.
+addEventListener("keydown", (e) => { if (!(e.metaKey || e.ctrlKey || e.altKey || ["Shift", "Meta", "Control", "Alt", "CapsLock"].includes(e.key))) exploreOver(); }, true);
 ov.addEventListener("wheel", (e) => {
   if (PRESET !== "play" || G2.introTo <= 0.5) return;
   e.preventDefault(); e.stopImmediatePropagation();
