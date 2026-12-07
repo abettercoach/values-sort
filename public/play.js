@@ -51,7 +51,7 @@ const G2 = {
   lit: new Set(), // card instances put down during the landing: at full ink while the black is still thinning
   flipped: new Set(), // your cards turned over to their definition (only you see them so; not saved)
   flip: null, // { i, at }: a card turning over
-  hoverCard: null, tapCard: null, // your card under the mouse; your card last clicked or tapped: its corner lifts
+  hoverCard: null, tapCard: null, // your card under the mouse; your card last tapped (touch): its corner lifts
   turns: new Map(), // value index -> { from, at }: cards easing into their turn after being put down
   deckUp: 0, deckUpTo: 0, // how far the deck has risen out of the corner on the landing (0 peeking, 1 up)
   metaShown: new Set(), metaGone: new Set(), metaFade: new Map(), // meta instructions whose moment to show has come, or has passed, and how far each is faded (0 shown, 1 gone)
@@ -486,7 +486,7 @@ ov.addEventListener("pointerdown", (e) => {
   const i = myCardAt(wx, wy);
   if (i === null) G2.tapCard = null; // the corner drops when something else is pressed
   if (i !== null) {
-    G2.tapCard = i;
+    if (e.pointerType === "touch") G2.tapCard = i; // no hover on a touch screen: the card last tapped keeps its corner up
     const covered = myCardCovered(i), pl = G2.me.placed[i]; pl.z = topZ();
     const c = instance("me:" + i, i);
     G2.drag = { kind: "move", i, c, sx, sy, off: [pl.x - wx, pl.y - wy], moved: false, covered };
