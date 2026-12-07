@@ -2036,9 +2036,9 @@ function titleArt(fill, a) {
 /** The language switch, top left above the title, the same on the landing and the board and always there:
  *  "english · español", the current one underlined. On the landing, paper through the black (as the title);
  *  on the board, in ink. G2.langBoxes: where each name is, for a press. */
-const LANG_ROOM = 24; // how far the title sits lower for it, in screen units
+const LANG_ROOM = 36; // how far the title sits lower for it, in screen units
 function langArt(a) {
-  const u = screenUnit(), size = 13 * u, y = 18 * u, ht = size * 1.4, q = (v) => Math.round(v * 100) / 100;
+  const u = screenUnit(), size = 16 * u, y = 18 * u, ht = size * 1.4, q = (v) => Math.round(v * 100) / 100;
   const ink = { 0: q(1 - a) }, items = [], boxes = [];
   let x = 31.5 * u;
   const word = (text, w) => {
