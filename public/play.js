@@ -309,7 +309,7 @@ const FLIP_MS = 320;
 function cornerCard() {
   if (!ART || G2.intro > 0.5 || (G2.drag && G2.drag.kind !== "pan")) return null;
   const i = G2.hoverCard ?? G2.tapCard;
-  return i !== null && i in G2.me.placed && hasMeaning(i) ? i : null;
+  return i !== null && i in G2.me.placed && hasMeaning(i) && !myCardCovered(i) ? i : null; // only a card on top
 }
 /** The lifted corner on screen: the card's bottom right corner c, its sides' directions ex, ey, the fold's size f. */
 function cornerGeom(i) {
