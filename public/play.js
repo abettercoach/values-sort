@@ -2078,6 +2078,8 @@ function explorePose() {
   const pts = [-0.48, 0, 0.48].flatMap((a) => [-0.48, 0, 0.48].map((b) => rotPt(g.cx + a * g.s, g.cy + b * g.s, g.cx, g.cy, g.rot)));
   if (above.some((q) => pts.some(([x, y]) => on(q, x, y)))) return null;
   const others = G2.ins.filter((c) => c.j !== AB.firstInsJ).map((c) => ({ c, p: insPos(c) }));
+  // the notice in its corner, before it's taken onto the pile (then it's one of G2.ins)
+  if (!G2.note.c) { const d = noticeDock(); others.push({ p: { x: d.x, y: d.y, rot: d.rot, k: d.side / s } }); }
   const size = 0.055 * g.s, ht = size * 1.6, off = g.s / 2 + 0.05 * g.s + ht / 2;
   const clear = (parts) => parts.every((pt) => {
     const [nx, ny, turn] = META_EDGE[pt.edge], L = metaLetters(pt.text, size).at(-1)?.[1] ?? pt.text.length * size * 0.5;
