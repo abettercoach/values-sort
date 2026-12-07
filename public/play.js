@@ -489,7 +489,7 @@ const topZ = () => Math.max(0, ...Object.values(G2.me.placed).map((p) => p.z || 
 
 function showIntro(on) {
   G2.introTo = on && ART ? 1 : 0;
-  if (!on) metaShow("help"); // on the board: where the instructions are
+  if (!on) { metaShow("help"); metaShow("notes"); } // on the board: where the instructions and the notes are
   // Leaving the landing for the board (the button, Escape) before any card has flown you in this visit:
   // the same flight in, from far out to your spot.
   if (!on && ART && G2.intro > 0.5 && !G2.landed && !G2.land) beginLanding();
@@ -538,6 +538,7 @@ ov.addEventListener("pointerdown", (e) => {
   if (G2.edit && !onEdit) doneMemo();
   if (onPad(sx, sy) && myMemos().length < MEMO_MAX) { // a blank note off the pad
     const q = padGeom(), [cx, cy] = toWorld(q.cx, q.cy);
+    metaDone("notes");
     G2.drag = { kind: "memo-new", m: { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), text: "" }, mc: memoInstance("hand:memo"), sx, sy, off: [q.cx - sx, q.cy - sy], cx, cy, ss: q.s, rot: q.rot, moved: false, hold: 0, tilts: fanTilts() };
     assemble(); return;
   }
@@ -2018,6 +2019,8 @@ const META = [
   { key: "discard", parts: [{ text: "discard by dragging back to deck", edge: "top", align: "start" }], on: () => cardPose(G2.discardCard), gap: 0.02, size: () => META_BOARD * screenUnit(), after: true, board: true },
   // The first note: along its top, until a note goes back.
   { key: "memo", parts: [{ text: "discard to remove", edge: "top", align: "start" }], on: () => memoPose(G2.memoMeta), gap: 0.03, size: () => META_BOARD * screenUnit(), after: true, board: true },
+  // The notes pile, on the board: down its right edge from the top, once the landing is first left, until a note is first taken.
+  { key: "notes", parts: [{ text: "notes", edge: "right", align: "start" }], on: () => { if (!memoTime()) return null; const q = padGeom(); return { cx: q.cx, cy: q.cy, s: q.s, rot: q.rot }; }, gap: 0.08, size: () => META_BOARD * screenUnit(), after: true, board: true },
   // The help button, on the board: over it, once the landing is first left, until it's first clicked.
   { key: "help", parts: [{ text: "instructions", edge: "arc", at: 15 }], on: () => { const h = helpGeom(); return { cx: h.cx, cy: h.cy, s: 2 * h.r, rot: 0 }; }, gap: 0.04, size: () => META_BOARD * screenUnit(), after: true, board: true },
 ];
