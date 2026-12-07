@@ -186,7 +186,8 @@ function startOver() {
   save(); share(); showIntro(true);
   { const z = startZoom(); S.cam = { z, x: -W / 2 / z, y: -H / 2 / z }; } cameraMoved();
 }
-function helpGeom() { const u = screenUnit(); return { u, cx: (14 + 38) * u, cy: H - (110 - 38) * u, r: 40 * u }; }
+const CORNER_K = 1.2; // the help button and the notes pile, bigger than first drawn, for reading
+function helpGeom() { const u = screenUnit(), r = 40 * CORNER_K * u; return { u, cx: 14 * u + r, cy: H - 32 * u - r, r }; }
 
 /** Rebuilds the pinned parts (landing page, pile, help button, end card) for the current view. */
 function layoutHUD() {
@@ -1020,7 +1021,7 @@ const MEMO = 216, MEMO_PAD = 20, MEMO_MAX = 30, MEMO_CHARS = 280, MEMO_SIZES = [
 const MEMO_W = MEMO - 2 * MEMO_PAD;
 /** The notes pile, on screen: a small deck of blank notes right of the help button, a little lower and
  *  running off the bottom of the screen; s is a note's side in it. */
-function padGeom() { const h = helpGeom(), u = h.u, s = 104 * u; return { u, cx: h.cx + 0.35 * h.r + s / 2, cy: H - 26 * u, r: s * 0.6, s, rot: 8 }; } // its left edge under the button
+function padGeom() { const h = helpGeom(), u = h.u, s = 104 * CORNER_K * u; return { u, cx: h.cx + 0.35 * h.r + s / 2, cy: H - 26 * CORNER_K * u, r: s * 0.6, s, rot: 8 }; } // its left edge under the button
 function onPad(sx, sy) { if (!memoTime()) return false; const p = padGeom(), [lx, ly] = rotPt(sx, sy, p.cx, p.cy, -p.rot); return Math.abs(lx - p.cx) <= p.s * 0.55 && Math.abs(ly - p.cy) <= p.s * 0.55; }
 const MEMO_ALIGN = ["left", "center", "right"];
 const PAD_UNDER = [[6, 2, -5], [-6, -4, 3]]; // the notes under the top one: offset (screen units) and turn
@@ -2020,14 +2021,14 @@ const META = [
   // The first note: along its top, until a note goes back.
   { key: "memo", parts: [{ text: "discard to remove", edge: "top", align: "start" }], on: () => memoPose(G2.memoMeta), gap: 0.03, size: () => META_BOARD * screenUnit(), after: true, board: true },
   // The notes pile, on the board: up its right edge from the bottom of the window, once the landing is first left, until a note is first taken.
-  { key: "notes", parts: [{ text: "notes", edge: "rightUp", align: "start" }], on: () => {
+  { key: "notes", parts: [{ text: "notes", edge: "rightUp", align: "start" }], big: true, on: () => {
     // Its start at the bottom of the window: the part slid up along the pile's edge so its lower end is there.
     if (!memoTime()) return null;
     const q = padGeom(), dy = H - 16 * q.u - (q.cy + q.s / 2), [cx, cy] = rotPt(q.cx, q.cy + dy, q.cx, q.cy, q.rot);
     return { cx, cy, s: q.s, rot: q.rot };
   }, gap: 0.01, size: () => META_BOARD * screenUnit(), after: true, board: true },
   // The help button, on the board: over it, once the landing is first left, until it's first clicked.
-  { key: "help", parts: [{ text: "instructions", edge: "arc", at: 15 }], on: () => { const h = helpGeom(); return { cx: h.cx, cy: h.cy, s: 2 * h.r, rot: 0 }; }, gap: 0.04, size: () => META_BOARD * screenUnit(), after: true, board: true },
+  { key: "help", parts: [{ text: "instructions", edge: "arc", at: 15 }], big: true, on: () => { const h = helpGeom(); return { cx: h.cx, cy: h.cy, s: 2 * h.r, rot: 0 }; }, gap: 0.04, size: () => META_BOARD * screenUnit(), after: true, board: true },
 ];
 /** One of your cards on the board, on screen: { cx, cy, s, rot }, or null (not on the board, or in hand). */
 function cardPose(i) {
@@ -2098,7 +2099,7 @@ function metaHints(a) {
     // Built round the part's centre (0, 0) and placed there, so a pan only moves it (the artwork stays the same).
     const at = { x: g.cx, y: g.cy };
     g = { ...g, cx: 0, cy: 0 };
-    const size = h.size ? h.size() : 0.055 * g.s, ht = size * 1.6, off = g.s / 2 + h.gap * g.s + ht / 2; // the line's middle, this far from the part's
+    const size = (h.size ? h.size() : 0.055 * g.s) * (h.big ? CORNER_K : 1), ht = size * 1.6, off = g.s / 2 + h.gap * g.s + ht / 2; // the line's middle, this far from the part's
     const items = [];
     for (const pt of h.parts) {
       if (pt.edge === "arc") {
