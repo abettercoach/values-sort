@@ -105,25 +105,6 @@
       "blocks": [
         {
           "type": "text",
-          "text": "\"…you can do whatever you want, as long as you're acknowledging, I'm in conversation with this person.\"",
-          "size": "small",
-          "space": "large",
-          "italic": [
-            [
-              65,
-              101
-            ]
-          ]
-        },
-        {
-          "type": "text",
-          "text": "– Carmen María Machado",
-          "size": "xsmall",
-          "align": "right",
-          "space": "small"
-        },
-        {
-          "type": "text",
           "text": "Click here to read who's work inspired\npressing values.",
           "size": "xsmall",
           "space": "large",
@@ -143,6 +124,25 @@
               54
             ]
           ]
+        },
+        {
+          "type": "text",
+          "text": "\"…you can do whatever you want, as long as you're acknowledging, I'm in conversation with this person.\"",
+          "size": "small",
+          "space": "large",
+          "italic": [
+            [
+              65,
+              101
+            ]
+          ]
+        },
+        {
+          "type": "text",
+          "text": "– Carmen María Machado",
+          "size": "xsmall",
+          "align": "right",
+          "space": "small"
         }
       ],
       "tips": []
