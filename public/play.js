@@ -1862,6 +1862,7 @@ function tipCard(tip) {
 function setTip(t) {
   if (!t || t.tip !== G2.itip?.tip || t.c !== G2.itip?.c) G2.tipAt = null;
   G2.itip = t;
+  if (t && G2.metaShown.has("explore")) metaDone("explore"); // a tip open: "zoom and pan" has had its moment
 }
 // A tip kept on the landing: a click on its phrase leaves the open tip where it is, as one more card in
 // the pile (it drags, stacks and goes into the button with the others); a click again takes it off.
