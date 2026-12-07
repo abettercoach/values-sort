@@ -250,7 +250,8 @@ pinScreen = true;
 function assemble() {
   const list = [], stack = []; // stack: the board's cards, bottom to top (outlines are hidden under higher cards)
   for (const [peer, o] of G2.others) {
-    for (const [i, x, y, rot] of o.cards || []) if (!(o.drag && o.drag[0] === i)) { const c = instance(peer + ":" + i, i); placeCard(c, x, y, 1, rot); list.push(...c.all); stack.push(c); }
+    const gs = (i) => (o.group?.cards.has(i) ? o.group.d : [0, 0]); // a selection they're dragging comes along
+    for (const [i, x, y, rot] of o.cards || []) if (!(o.drag && o.drag[0] === i)) { const c = instance(peer + ":" + i, i), [gx, gy] = gs(i); placeCard(c, x + gx, y + gy, 1, rot); list.push(...c.all); stack.push(c); }
     if (o.drag) { const [i, x, y, k, rot] = o.drag; const c = instance(peer + ":" + i, i); placeCard(c, x, y, k, rot); list.push(...c.all); stack.push(c); }
   }
   const mine = Object.entries(G2.me.placed).sort((a, b) => (a[1].z || 0) - (b[1].z || 0));
@@ -261,15 +262,15 @@ function assemble() {
       const D = G2.deal, t = easeOut(Math.min(1, (performance.now() - D.at) / DEAL_MS)), k = lerp(D.from[2], 1, t);
       const x = lerp(D.from[0], pl.x + CARD / 2, t), y = lerp(D.from[1], pl.y + CARD / 2, t);
       placeCard(c, x - (CARD * k) / 2, y - (CARD * k) / 2, k, turning(i, pl));
-    } else placeCard(c, pl.x, pl.y, 1, turning(i, pl));
+    } else { const [gx, gy] = groupShift(Number(i)); placeCard(c, pl.x + gx, pl.y + gy, 1, turning(i, pl)); }
     list.push(...c.all); stack.push(c);
   }
   // Notes: everyone else's, then yours, over the cards.
   const memoLive = new Set();
-  for (const [peer, o] of G2.others) (o.memos || []).forEach((sh, k) => { const c = memoInstance(peer + ":memo:" + k); c.shape = sh; c.mine = false; placeMemo(c, sh[0] + MEMO / 2, sh[1] + MEMO / 2, MEMO, sh[2]); list.push(c.proxy); memoLive.add(c); });
+  for (const [peer, o] of G2.others) (o.memos || []).forEach((sh, k) => { const c = memoInstance(peer + ":memo:" + k), [gx, gy] = o.group?.memos.has(k) ? o.group.d : [0, 0]; c.shape = sh; c.mine = false; placeMemo(c, sh[0] + MEMO / 2 + gx, sh[1] + MEMO / 2 + gy, MEMO, sh[2]); list.push(c.proxy); memoLive.add(c); });
   for (const m of myMemos().slice().sort((a, b) => (a.z || 0) - (b.z || 0))) {
     if (G2.drag?.m === m) continue;
-    const c = memoInstance("me:memo:" + m.id); c.m = m; c.mine = true; placeMemo(c, m.x + MEMO / 2, m.y + MEMO / 2, MEMO, m.rot || 0); list.push(c.proxy); memoLive.add(c);
+    const c = memoInstance("me:memo:" + m.id), [gx, gy] = groupShift(null, m); c.m = m; c.mine = true; placeMemo(c, m.x + MEMO / 2 + gx, m.y + MEMO / 2 + gy, MEMO, m.rot || 0); list.push(c.proxy); memoLive.add(c);
   }
   for (const [k, c] of G2.memoInst) if (!memoLive.has(c) && c !== G2.drag?.mc && k !== "fly:memo") G2.memoInst.delete(k);
   // Cards no longer shown leave the board.
@@ -607,19 +608,27 @@ ov.addEventListener("pointerdown", (e) => {
     const covered = myCardCovered(i), pl = G2.me.placed[i]; pl.z = topZ();
     const c = instance("me:" + i, i);
     G2.drag = { kind: "move", i, c, sx, sy, off: [pl.x - wx, pl.y - wy], moved: false, covered, hold: 0, slot: 0.35 + Math.random() * 0.3, tilts: fanTilts() };
+    // A selected card brings the rest of the selection along; any other card ends the selection.
+    if (G2.sel?.cards.has(i) && selCount() > 1) G2.drag.group = { from: [pl.x, pl.y], cards: [...G2.sel.cards].filter((j) => j !== i && j in G2.me.placed), memos: [...G2.sel.memos].filter((m) => myMemos().includes(m)) };
+    else if (G2.sel) G2.sel = null;
     G2.inst.set("me:" + i, c);
     assemble(); return;
   }
   // Someone else's card: say only they can move it, on the card itself.
   const theirs = otherCardAt(wx, wy);
   if (theirs) { G2.nope = { c: theirs, at: performance.now(), w: [wx, wy] }; nopeSoon(); }
-  // Scrolling pans with a mouse or trackpad. Touch still pans by dragging: phones have no other way yet.
-  if (e.pointerType !== "touch") return;
-  G2.drag = { kind: "pan", sx, sy, cam: { ...S.cam } };
+  // Empty board: a mouse drag draws a box round your cards to select them (scrolling pans). On touch a drag
+  // pans; pressed and held first, it selects.
+  if (e.pointerType !== "touch") { if (!theirs) { G2.drag = { kind: "sel", sx, sy, x1: sx, y1: sy, add: e.shiftKey, base: e.shiftKey ? G2.sel : null }; } return; }
+  const d = { kind: "pan", sx, sy, cam: { ...S.cam } };
+  d.holdTimer = setTimeout(() => { if (G2.drag === d && !theirs) { G2.drag = { kind: "sel", sx, sy, x1: sx, y1: sy, base: null }; navigator.vibrate?.(8); assemble(); } }, SEL_HOLD_MS);
+  G2.drag = d;
 }, true);
 
 function dragTo(sx, sy) {
   const d = G2.drag, z = S.cam.z;
+  if (d.kind === "sel") { d.x1 = sx; d.y1 = sy; if (Math.hypot(sx - d.sx, sy - d.sy) > 4) d.moved = true; selectIn(d); assemble(); return; }
+  if (d.kind === "pan" && d.holdTimer && Math.hypot(sx - d.sx, sy - d.sy) > 8) { clearTimeout(d.holdTimer); d.holdTimer = null; }
   if (d.kind === "pan") { S.cam = { ...d.cam, x: d.cam.x - (sx - d.sx) / z, y: d.cam.y - (sy - d.sy) / z }; cameraMoved(); return; }
   if (Math.hypot(sx - d.sx, sy - d.sy) > 4 && !d.moved && d.kind === "ins" && d.ic.j === AB.coverJ) metaDone("cover");
   if (Math.hypot(sx - d.sx, sy - d.sy) > 4 && !d.moved && d.kind === "ins" && d.ic.j === AB.firstStdJ) metaShow("pile");
@@ -738,6 +747,9 @@ ov.addEventListener("pointerup", (e) => {
   if (e.pointerType === "touch") G2.primary = null;
   const d = G2.drag; G2.drag = null; ov.style.cursor = "default";
   if (!d) return;
+  if (d.holdTimer) clearTimeout(d.holdTimer);
+  if (d.kind === "sel") { if (!d.moved) G2.sel = null; else if (!selCount()) G2.sel = null; assemble(); return; } // a click on the board: nothing selected
+  if (d.kind === "pan" && !d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 8 && G2.sel) { G2.sel = null; assemble(); }
   if (d.kind === "memo-new") {
     if (!d.moved) { assemble(); return; } // a click: nothing taken
     // Let go over the pile, or brought back to it after leaving: it goes back in. Anywhere else it's put down,
@@ -797,9 +809,17 @@ ov.addEventListener("pointerup", (e) => {
     if (G2.intro > 0) G2.lit.add(d.c); // put down during the landing: it was never under the black
     save();
   } else if (d.kind === "move" && d.moved && (d.hold > 0 || onPile(e.clientX, e.clientY))) { // the deck reached for it: it goes in
-    backToDeck(d); save();
+    // The rest of a selection goes in too, each somewhere around the middle; its notes stay where they were.
+    for (const j of d.group?.cards || []) intoDeck(j);
+    backToDeck(d); if (G2.sel) G2.sel = null; save();
   } else if (d.kind === "move" && d.moved) {
     const pl = G2.me.placed[d.i], k = d.k || 1; pl.x = Math.round(d.x + (CARD * (k - 1)) / 2); pl.y = Math.round(d.y + (CARD * (k - 1)) / 2);
+    if (d.group) { // the selection comes along, keeping its layout
+      const [dx, dy] = [pl.x - d.group.from[0], pl.y - d.group.from[1]];
+      for (const j of d.group.cards) { const q = G2.me.placed[j]; if (q) { q.x += dx; q.y += dy; } }
+      for (const m of d.group.memos) { m.x += dx; m.y += dy; }
+      share();
+    }
     save();
   } else if (d.kind === "move") {
     // A click: a card under another comes forward; one on top straightens, or (straight) tilts again.
@@ -816,7 +836,8 @@ ov.addEventListener("pointerup", (e) => {
 // "zoom and pan to explore" is for the moment after the cover is first let go: anything else done then
 // (another press, the wheel, a key), and it goes. Picking the cover up again keeps it. (After the
 // pointerdown above, which has set what's being dragged.)
-const exploreOver = () => { if (G2.metaShown.has("explore")) metaDone("explore"); };
+// "drag to start" likewise: anything done other than picking the cover up, and it goes.
+const exploreOver = () => { metaDone("cover"); if (G2.metaShown.has("explore")) metaDone("explore"); };
 // The board's own listeners stop the event, so these listen first, on the window, and look once it's been
 // handled (not in a microtask: those run between an event's listeners).
 addEventListener("pointerdown", (e) => { if (e.target === ov) setTimeout(() => { if (!(G2.drag?.kind === "ins" && G2.drag.ic.j === AB.coverJ)) exploreOver(); }); }, true);
@@ -851,11 +872,11 @@ addEventListener("keydown", (e) => {
   if (PRESET !== "play") return;
   e.stopImmediatePropagation();
   if (memoInput && e.target === memoInput) { if (e.key === "Escape") doneMemo(); return; } // writing a note: the keys are the note's
-  if (e.key === "Escape") { if (G2.finish) finish(false); else showIntro(false); }
+  if (e.key === "Escape") { if (G2.sel) { G2.sel = null; assemble(); } else if (G2.finish) finish(false); else showIntro(false); }
   else if (e.key === "?") showIntro(true);
   else if ((e.metaKey || e.ctrlKey) && ["=", "+", "-", "0"].includes(e.key)) {
     e.preventDefault();
-    if (G2.introTo > 0.5) { if (ART && G2.lcam) { if (e.key === "0") { G2.lcam = { ...G2.lcam, z: G2.lcam.z0 }; assemble(); } else landingZoomAt(W / 2, H / 2, e.key === "-" ? 0.8 : 1.25); } return; }
+    if (G2.introTo > 0.5) { if (ART && G2.lcam) { if (e.key === "0") { metaDone("explore"); G2.lcam = { ...G2.lcam, z: G2.lcam.z0 }; assemble(); } else landingZoomAt(W / 2, H / 2, e.key === "-" ? 0.8 : 1.25); } return; }
     if (e.key === "0") zoomAt(W / 2, H / 2, startZoom() / S.cam.z); else zoomAt(W / 2, H / 2, e.key === "-" ? 0.8 : 1.25);
   }
 }, true);
@@ -934,6 +955,32 @@ function backToDeck(d) {
   G2.fly = { i: d.i, c: cardInstance("fly", d.i), at: performance.now(), k, from, tilts: d.tilts, ...(() => { const r = reachOf(d); return { e0: r.e, v0: [r.dx, r.dy] }; })() };
   flySoon();
 }
+// ---- selecting: a box drawn round your cards and notes on the board; dragging one of them moves them all.
+const SEL_HOLD_MS = 450; // on touch, how long a press on the board waits before it selects instead of panning
+const selCount = () => (G2.sel ? G2.sel.cards.size + G2.sel.memos.size : 0);
+/** Your cards and notes whose middles are inside the box being drawn (added to the selection with shift). */
+function selectIn(d) {
+  const x0 = Math.min(d.sx, d.x1), x1 = Math.max(d.sx, d.x1), y0 = Math.min(d.sy, d.y1), y1 = Math.max(d.sy, d.y1), z = S.cam.z;
+  const inBox = (wx, wy) => { const sx = (wx - S.cam.x) * z, sy = (wy - S.cam.y) * z; return sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1; };
+  const cards = new Set(d.base?.cards), memos = new Set(d.base?.memos);
+  for (const [i, pl] of Object.entries(G2.me.placed)) if (inBox(pl.x + CARD / 2, pl.y + CARD / 2)) cards.add(Number(i));
+  for (const m of myMemos()) if (inBox(m.x + MEMO / 2, m.y + MEMO / 2)) memos.add(m);
+  G2.sel = { cards, memos };
+}
+/** How far a card (i) or note (m) of the selection being dragged has come along with the card in hand. */
+function groupShift(i, m) {
+  const d = G2.drag, g = d?.kind === "move" && d.moved && d.group;
+  if (!g || (i !== null ? !g.cards.includes(i) : !g.memos.includes(m))) return [0, 0];
+  const k = d.k || 1;
+  return [d.x + (CARD * (k - 1)) / 2 - g.from[0], d.y + (CARD * (k - 1)) / 2 - g.from[1]];
+}
+/** One of your cards straight back into the deck, somewhere around the middle (no animation). */
+function intoDeck(j) {
+  delete G2.me.placed[j]; G2.flipped.delete(j); G2.turns.delete(j);
+  const left = remaining().filter((x) => x !== j), n = left.length, k = Math.min(n, Math.floor(n * (0.35 + Math.random() * 0.3)));
+  left.splice(k, 0, j);
+  G2.me.order = [...left, ...G2.me.order.filter((x) => x in G2.me.placed)];
+}
 // ---- a click on the deck: the card is dealt out to a free spot nearby, between the deck and the middle.
 const DEAL_MS = 520;
 function dealSoon() {
@@ -993,17 +1040,31 @@ const MEMO_FIT = new Map();
 function memoFit(text) {
   const t = text || "";
   if (MEMO_FIT.has(t)) return MEMO_FIT.get(t);
-  let fit = { size: MEMO_SIZES[0], lines: [] };
+  let fit = { size: MEMO_SIZES[0], lines: [], text: t };
   if (t && AB.art?.layoutText) {
     for (let size = MEMO_SIZES[0]; size >= MEMO_SIZES[1]; size -= 2) {
-      const lines = AB.art.layoutText(memoText(t, size)) || [];
-      fit = { size, lines };
-      if (lines.length * size * 1.25 <= MEMO - 2 * MEMO_PAD) break;
+      // From MEMO_BREAK down, a word too long for the note is broken across lines rather than shrunk further.
+      const set = size <= MEMO_BREAK ? breakLong(t, size) : t, lines = AB.art.layoutText(memoText(set, size)) || [];
+      fit = { size, lines, text: set };
+      // Fits when every line is within the width and all the lines within the height.
+      if (lines.length * size * 1.25 <= MEMO - 2 * MEMO_PAD && lines.every((l) => l.width <= MEMO_W + 0.5)) break;
     }
     if (MEMO_FIT.size > 200) MEMO_FIT.clear();
     MEMO_FIT.set(t, fit);
   }
   return fit;
+}
+const MEMO_BREAK = 22;
+/** The words of t wider than a note at this size, broken into pieces that fit, one per line. */
+function breakLong(t, size) {
+  const width = (str) => AB.art.layoutText({ ...memoText(str, size), w: 1e5, wrap: false })?.[0]?.width ?? 0;
+  return t.replace(/\S+/g, (w) => {
+    if (width(w) <= MEMO_W) return w;
+    const out = [];
+    let rest = w;
+    while (rest) { let n = 1; while (n < rest.length && width(rest.slice(0, n + 1)) <= MEMO_W) n++; out.push(rest.slice(0, n)); rest = rest.slice(n); }
+    return out.join("\n");
+  });
 }
 const memoText = (text, size) => ({ type: "text", x: MEMO_PAD, y: MEMO_PAD, w: MEMO_W, h: MEMO - 2 * MEMO_PAD, text, font: "Sato", weight: 400, size, lineHeight: 1.25, inset: 0, inks: { 0: 1 } });
 /** What the room gets for one of your notes: place, turn, type size and each line's length (0–1 of the width). */
@@ -1019,7 +1080,7 @@ function memoArt(mine, text, shape, ink, caret, align = 0) {
   const top = (n, size) => MEMO_PAD + (H - n * lh(size)) / 2;
   if (mine) {
     const f = memoFit(text), nl = text.endsWith("\n"), n = Math.max(1, f.lines.length + (nl ? 1 : 0));
-    if (text) items.push({ ...memoText(text, f.size), align: MEMO_ALIGN[align], verticalAlign: "middle", swatch: "paper", knockout: true, inks: undefined });
+    if (text) items.push({ ...memoText(f.text, f.size), align: MEMO_ALIGN[align], verticalAlign: "middle", swatch: "paper", knockout: true, inks: undefined });
     if (caret) {
       const last = f.lines.at(-1), size = f.size, w = last && !nl ? last.width : 0;
       items.push({ type: "rect", x: lineX(w) + w + 2, y: top(n, size) + (n - 1) * lh(size) + size * 0.12, w: 2, h: size * 1.05, swatch: "paper", knockout: true });
@@ -1303,6 +1364,7 @@ function boilWhenSettled() {
       if (o.drag) { const k = G2.inst.get(peer + ":" + o.drag[0]); if (k) ink.set(k, [o.color, false]); }
     }
     for (const [i, pl] of Object.entries(G2.me.placed)) if (pl.hl) { const k = G2.inst.get("me:" + i); if (k) ink.set(k, [G2.me.color, true]); }
+    for (const i of G2.sel?.cards || []) { const k = G2.inst.get("me:" + i); if (k && !ink.has(k)) ink.set(k, [G2.me.color, false]); }
     if (ink.size) {
       const L = G2.haloLayer || (G2.haloLayer = document.createElement("canvas")), h = L.getContext("2d");
       if (L.width !== Math.round(W * DPR) || L.height !== Math.round(H * DPR)) { L.width = Math.round(W * DPR); L.height = Math.round(H * DPR); }
@@ -1326,6 +1388,20 @@ function boilWhenSettled() {
         h.restore();
       }
       c.drawImage(L, 0, 0, W, H);
+    }
+    // Selected notes, outlined in your ink; the box being drawn.
+    for (const m of G2.sel?.memos || []) {
+      const b = G2.memoInst.get("me:memo:" + m.id)?.box;
+      if (!b || G2.drag?.m === m) continue;
+      const [x, y] = toScreen(b.cx, b.cy), s = b.s * z, pad = 3;
+      c.save(); c.translate(x, y); c.rotate((b.rot || 0) * D2R);
+      c.strokeStyle = G2.me.color; c.lineWidth = 2.5; c.beginPath(); c.roundRect(-s / 2 - pad, -s / 2 - pad, s + 2 * pad, s + 2 * pad, 6 * z + pad); c.stroke();
+      c.restore();
+    }
+    if (G2.drag?.kind === "sel" && G2.drag.moved) {
+      const d = G2.drag, x = Math.min(d.sx, d.x1), y = Math.min(d.sy, d.y1), w = Math.abs(d.x1 - d.sx), hh = Math.abs(d.y1 - d.sy);
+      c.save(); c.strokeStyle = G2.me.color; c.fillStyle = G2.me.color; c.globalAlpha *= 0.08; c.fillRect(x, y, w, hh);
+      c.globalAlpha = (1 - ease(G2.intro)) * 0.9; c.lineWidth = 1.5; c.setLineDash([5, 4]); c.strokeRect(x + 0.5, y + 0.5, w, hh); c.restore();
     }
     // Everyone else's cursor, in their ink. No names: the room has no identities.
     for (const [, o] of G2.others) {
@@ -1361,10 +1437,19 @@ function share() {
   // Bottom to top: others draw your cards in this order, so a card you bring forward is on top for them too.
   const cards = Object.entries(G2.me.placed).sort((a, b) => (a[1].z || 0) - (b[1].z || 0)).filter(([i]) => G2.drag?.i !== Number(i) || G2.drag.kind !== "move").map(([i, p]) => [G2.deck[i].id, r1(p.x), r1(p.y), r1(p.rot || 0), p.hl ? 1 : 0]);
   // Your notes: where they are and the length of each line, never the words.
-  const memos = myMemos().slice().sort((a, b) => (a.z || 0) - (b.z || 0)).filter((m) => G2.drag?.m !== m && (m.text || "").trim()).map(memoShape);
+  const memos = sharedMemos().map(memoShape);
   const key = G2.me.color + JSON.stringify(cards) + JSON.stringify(memos);
   if (key !== G2.sentCards) { G2.sentCards = key; send({ t: "cards", c: G2.me.color, cards, memos }); }
   sendMove();
+}
+/** Your notes as the room has them, in this order (a group being dragged names its notes by place here). */
+const sharedMemos = () => myMemos().slice().sort((a, b) => (a.z || 0) - (b.z || 0)).filter((m) => G2.drag?.m !== m && (m.text || "").trim());
+/** A selection being dragged, for the room: how far it has come, its other cards' ids and its notes' places. */
+function groupMsg() {
+  const d = G2.drag, g = d?.kind === "move" && d.moved && d.group;
+  if (!g) return null;
+  const [dx, dy] = groupShift(g.cards[0] ?? null, g.cards.length ? undefined : g.memos[0]), shared = sharedMemos();
+  return [r1(dx), r1(dy), g.cards.map((j) => G2.deck[j].id), g.memos.map((m) => shared.indexOf(m)).filter((k) => k >= 0)];
 }
 function sendMove() {
   if (!G2.ws) return;
@@ -1373,7 +1458,7 @@ function sendMove() {
   if (wait > 0) { G2.moveTimer = setTimeout(sendMove, wait); return; }
   G2.moveAt = Date.now();
   const d = G2.drag && (G2.drag.kind === "move" || G2.drag.kind === "new") && G2.drag.moved ? [G2.deck[G2.drag.i].id, Math.round(G2.drag.x), Math.round(G2.drag.y), Math.round((G2.drag.k || 1) * 1000) / 1000, r1(G2.drag.rot || (G2.me.placed[G2.drag.i]?.rot ?? 0))] : null;
-  send({ t: "move", drag: d, cur: G2.cursor ? [r1(G2.cursor[0]), r1(G2.cursor[1])] : null });
+  send({ t: "move", drag: d, group: groupMsg(), cur: G2.cursor ? [r1(G2.cursor[0]), r1(G2.cursor[1])] : null });
 }
 function fresh() {
   const order = shuffle(G2.deck.map((_, i) => i));
@@ -2162,6 +2247,8 @@ const okCards = (a) => (Array.isArray(a) ? a.filter((x) => Array.isArray(x) && d
 const okDrag = (d) => (Array.isArray(d) && deckIndex().has(d[0]) && d.slice(1, 5).every(Number.isFinite) ? [deckIndex().get(d[0]), ...d.slice(1)] : null);
 const okMemos = (a) => (Array.isArray(a) ? a.filter((x) => Array.isArray(x) && x.slice(0, 4).every(Number.isFinite) && Array.isArray(x[4]) && x[4].every(Number.isFinite)).slice(0, MEMO_MAX)
   .map((x) => [x[0], x[1], x[2], Math.max(MEMO_SIZES[1], Math.min(MEMO_SIZES[0], x[3])), x[4].slice(0, 16).map((w) => Math.max(0, Math.min(1, w))), [0, 1, 2].includes(x[5]) ? x[5] : 0]) : []);
+const okGroup = (g) => (Array.isArray(g) && g.length === 4 && Number.isFinite(g[0]) && Number.isFinite(g[1]) && Array.isArray(g[2]) && Array.isArray(g[3])
+  ? { d: [g[0], g[1]], cards: new Set(g[2].filter((id) => deckIndex().has(id)).map((id) => deckIndex().get(id))), memos: new Set(g[3].filter(Number.isInteger)) } : null);
 const okCur = (c) => (Array.isArray(c) && c.length === 2 && c.every(Number.isFinite) ? c : null);
 
 /**
@@ -2186,11 +2273,11 @@ function onRoom(m) {
   } else if (typeof m.id !== "string") return;
   else if (m.t === "cards") {
     const o = G2.others.get(m.id) || { drag: null, cur: null };
-    G2.others.set(m.id, { ...o, color: okColor(m.c), cards: okCards(m.cards), memos: okMemos(m.memos) });
+    G2.others.set(m.id, { ...o, color: okColor(m.c), cards: okCards(m.cards), memos: okMemos(m.memos), group: null }); // put down: where they are now
   } else if (m.t === "move") {
     const o = G2.others.get(m.id);
     if (!o) return;
-    o.drag = okDrag(m.drag); o.cur = okCur(m.cur);
+    o.drag = okDrag(m.drag); o.group = okGroup(m.group); o.cur = okCur(m.cur);
   } else if (m.t === "leave") G2.others.delete(m.id);
   else return;
   assemble();

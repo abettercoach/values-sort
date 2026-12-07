@@ -8,11 +8,13 @@
 //                    when cards, notes or ink change. A note is its place, turn, type size and each line's
 //                    length (0–1 of its width), and how its lines line up (0 left, 1 centre, 2 right):
 //                    never its words, which stay in the writer's browser.
-//                    { t: "move", drag: [id, x, y, scale, rot] | null, cur: [x, y] | null }   ≤ 30/s
+//                    { t: "move", drag: [id, x, y, scale, rot] | null, group: [dx, dy, [id, ...], [note, ...]] | null,
+//                      cur: [x, y] | null }   ≤ 30/s. group: a selection dragged with the card in hand, how far
+//                      it has come, its other cards' ids and its notes (by place in the sender's notes list).
 //   A card is named by its value's id in the deck file, so players whose copies of a deck differ
 //   (it was published again while they played) still agree on which card is which.
 //   server → client  { t: "hello", peers: { id: { c, cards, memos, drag, cur } } }   on connect
-//                    { t: "cards", id, c, cards, memos } · { t: "move", id, drag, cur } · { t: "leave", id }
+//                    { t: "cards", id, c, cards, memos } · { t: "move", id, drag, group, cur } · { t: "leave", id }
 
 import { randomBytes } from "node:crypto";
 import { WebSocketServer } from "ws";
@@ -62,7 +64,11 @@ export function clean(msg) {
     if (d != null && !drag) return null;
     const c = Array.isArray(cur) && cur.length === 2 && cur.every(isNum) ? cur.slice() : null;
     if (cur != null && !c) return null;
-    return { t: "move", drag, cur: c };
+    const g = msg.group;
+    const group = Array.isArray(g) && g.length === 4 && isNum(g[0]) && isNum(g[1]) && Array.isArray(g[2]) && g[2].length <= LIMITS.maxCards && g[2].every(isId)
+      && Array.isArray(g[3]) && g[3].length <= LIMITS.maxMemos && g[3].every((k) => Number.isInteger(k) && k >= 0 && k < LIMITS.maxMemos) ? [g[0], g[1], g[2].slice(), g[3].slice()] : null;
+    if (g != null && !group) return null;
+    return { t: "move", drag, group, cur: c };
   }
   return null;
 }
@@ -136,7 +142,7 @@ export function attachRoom(server, { hasDeck }) {
       } else if (me.c) {
         me.drag = msg.drag;
         me.cur = msg.cur;
-        others(ws, JSON.stringify({ t: "move", id: me.id, drag: me.drag, cur: me.cur }));
+        others(ws, JSON.stringify({ t: "move", id: me.id, drag: me.drag, group: msg.group, cur: me.cur })); // group: passed on, not kept
       }
     });
     ws.on("error", () => {}); // e.g. an oversized message; the socket closes, and nothing is logged
