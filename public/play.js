@@ -380,7 +380,7 @@ const BACKS = new Map();
 function backArt(i) {
   let a = BACKS.get(i);
   if (a) return a;
-  a = riso.artwork.parse(backSrc(i)).artwork;
+  a = riso.artwork.parse(cardArt(backSrc(i))).artwork; // with the paper margin round it, as the front has
   BACKS.set(i, a);
   return a;
 }
