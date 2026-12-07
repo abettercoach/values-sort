@@ -1672,7 +1672,8 @@ const instructionArt = (c, n) => instructionCards.art(c, n);
 function insGeom() { const z = G2.lcam.z; return { s: G2.insW * z, size: G2.insW, cx: G2.insHome[0], cy: G2.insHome[1] }; }
 /** The landing's own camera: it pans and zooms the instruction pile only (the board's camera stays put);
  *  it starts where the board's camera is, and zooms between LCAM_ZOOM times that. */
-const LCAM_ZOOM = [0.35, 4];
+const LCAM_ZOOM = [0.3, 3.5]; // (from the zoomed-in start)
+const LANDING_ZOOM = 1.3; // how much closer than the board's first view the landing starts
 const toLanding = (sx, sy) => [G2.lcam.x + sx / G2.lcam.z, G2.lcam.y + sy / G2.lcam.z];
 function landingZoomAt(sx, sy, factor) {
   metaDone("explore");
@@ -2197,6 +2198,8 @@ async function startArt(deck) {
   G2.lcam = { ...S.cam, z0: S.cam.z }; // the landing's camera starts where the board's is
   G2.insW = (1.05 * 344 * screenUnit()) / G2.lcam.z; // a little bigger than the deck in the corner, at this zoom
   G2.insHome = toLanding(W * 0.46, H * 0.5);
+  // The landing starts zoomed in on the pile (LANDING_ZOOM times), about its middle.
+  { const z = G2.lcam.z * LANDING_ZOOM; G2.lcam = { ...G2.lcam, z, z0: z, x: G2.insHome[0] - (W * 0.46) / z, y: G2.insHome[1] - (H * 0.5) / z }; }
   AB.ready = true;
   artDraw = drawArt;
   invalidate();
