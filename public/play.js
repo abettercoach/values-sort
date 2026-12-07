@@ -805,7 +805,9 @@ ov.addEventListener("pointerup", (e) => {
       G2.turnCard = d.i; G2.tease = { i: d.i, at: performance.now() + TEASE_WAIT }; metaShow("turn"); requestRender();
     }
     // The first card drawn (or the second, when the first says to turn it over): it can go back.
-    if (G2.discardCard == null && G2.turnCard !== d.i && !G2.metaGone.has("discard")) { G2.discardCard = d.i; metaShow("discard"); }
+    // It goes after a little while, or once another card is put down.
+    if (G2.discardCard != null && G2.discardCard !== d.i) metaDone("discard");
+    if (G2.discardCard == null && G2.turnCard !== d.i && !G2.metaGone.has("discard")) { G2.discardCard = d.i; metaShow("discard"); setTimeout(() => metaDone("discard"), DISCARD_MS); }
     if (G2.intro > 0) G2.lit.add(d.c); // put down during the landing: it was never under the black
     save();
   } else if (d.kind === "move" && d.moved && (d.hold > 0 || onPile(e.clientX, e.clientY))) { // the deck reached for it: it goes in
@@ -1993,6 +1995,8 @@ function placeLanding(order, used) {
 // its top; align "start", "center" or "end" of the edge as it reads. gap: how far out from the
 // edge, in the part's sides; size: the type's, on screen (default: from the part's side). On the landing
 // the words are paper showing through its black; a note with board: true is on the board instead, in ink.
+const META_BOARD = 15; // the board's labels' type size, in screen units
+const DISCARD_MS = 6000; // how long "discard by dragging back to deck" stays, at most
 const META = [
   // The cover: up its left edge from the bottom, until it's first dragged.
   { key: "cover", parts: [{ text: "drag to start", edge: "left", align: "start" }], on: () => insPose(AB.coverJ), gap: 0.02 },
@@ -2001,13 +2005,13 @@ const META = [
   // The deck in the corner: along its top edge up to the right, once the first built-in card is moved, until the first card is played.
   { key: "pile", parts: [{ text: "drag to play", edge: "top", align: "end" }], on: () => (G2.top ? pileGeom() : null), gap: 0.06, after: true },
   // The first card with a definition put down: along its bottom edge, up to the corner, until a card is turned over.
-  { key: "turn", parts: [{ text: "turn over for definition", edge: "bottom", align: "end" }], on: () => { const i = G2.turnCard, g = i != null && i in G2.me.placed && cornerGeom(i); return g ? { cx: g.cx, cy: g.cy, s: g.s, rot: g.rot } : null; }, gap: 0.02, size: () => 12 * screenUnit(), after: true, board: true },
+  { key: "turn", parts: [{ text: "turn over for definition", edge: "bottom", align: "end" }], on: () => { const i = G2.turnCard, g = i != null && i in G2.me.placed && cornerGeom(i); return g ? { cx: g.cx, cy: g.cy, s: g.s, rot: g.rot } : null; }, gap: 0.02, size: () => META_BOARD * screenUnit(), after: true, board: true },
   // The first card drawn (the second, if the first has "turn over"): along its top, until a card goes back.
-  { key: "discard", parts: [{ text: "discard by dragging back to deck", edge: "top", align: "start" }], on: () => cardPose(G2.discardCard), gap: 0.02, size: () => 12 * screenUnit(), after: true, board: true },
+  { key: "discard", parts: [{ text: "discard by dragging back to deck", edge: "top", align: "start" }], on: () => cardPose(G2.discardCard), gap: 0.02, size: () => META_BOARD * screenUnit(), after: true, board: true },
   // The first note: along its top, until a note goes back.
-  { key: "memo", parts: [{ text: "discard to remove", edge: "top", align: "start" }], on: () => memoPose(G2.memoMeta), gap: 0.03, size: () => 12 * screenUnit(), after: true, board: true },
+  { key: "memo", parts: [{ text: "discard to remove", edge: "top", align: "start" }], on: () => memoPose(G2.memoMeta), gap: 0.03, size: () => META_BOARD * screenUnit(), after: true, board: true },
   // The help button, on the board: over it, once the landing is first left, until it's first clicked.
-  { key: "help", parts: [{ text: "instructions", edge: "arc", at: 15 }], on: () => { const h = helpGeom(); return { cx: h.cx, cy: h.cy, s: 2 * h.r, rot: 0 }; }, gap: 0.04, size: () => 13 * screenUnit(), after: true, board: true },
+  { key: "help", parts: [{ text: "instructions", edge: "arc", at: 15 }], on: () => { const h = helpGeom(); return { cx: h.cx, cy: h.cy, s: 2 * h.r, rot: 0 }; }, gap: 0.04, size: () => META_BOARD * screenUnit(), after: true, board: true },
 ];
 /** One of your cards on the board, on screen: { cx, cy, s, rot }, or null (not on the board, or in hand). */
 function cardPose(i) {
