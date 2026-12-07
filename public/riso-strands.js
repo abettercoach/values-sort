@@ -266,11 +266,11 @@ var riso = (() => {
       p._renderer.GL.colorMask(true, true, true, true);
       p._renderer.activeFramebuffer().end();
     }
-    function shaderFor(fresh, writes) {
-      const key = `${fresh}|${writes.map((w) => w.reach !== 0 ? "e" : "-").join("")}`;
+    function shaderFor(fresh, writes, marks = false) {
+      const key = `${fresh}|${marks}|${writes.map((w) => w.reach !== 0 ? "e" : "-").join("")}`;
       let sh = shaders.get(key);
       if (!sh) {
-        sh = p.buildFilterShader(source(fresh, writes), { p, st, CHANNEL, MODE, amountUniforms });
+        sh = p.buildFilterShader(source(fresh, writes, marks), { p, st, CHANNEL, MODE, amountUniforms });
         shaders.set(key, sh);
       }
       return sh;
@@ -281,12 +281,17 @@ var riso = (() => {
         drum.fit();
         st.writes = drum.writes;
         const sh = shaderFor(drum.fresh, drum.writes);
+        const shm = shaderFor(drum.fresh, drum.writes, true);
         if (drum.fresh) {
           drawFilter(p, sh, drum.current, sheets[0] ?? drum.other);
+          drawFilter(p, shm, drum.marksCurrent, sheets[0] ?? drum.marksOther);
         } else {
           st.prev = drum.current;
           drawFilter(p, sh, drum.other, drum.current);
           drum.swap();
+          st.prev = drum.marksCurrent;
+          drawFilter(p, shm, drum.marksOther, drum.marksCurrent);
+          drum.swapMarks();
         }
         drum.writes = [];
         drum.fresh = false;
@@ -340,7 +345,7 @@ var riso = (() => {
     return { a: [g.from, g.to, g.kind === "linear" ? 1 : 0, g.kind === "radial" ? 1 : 0], c: g.c };
   }
   var over = (b, a, t) => `(${b}) * (1.0 - (${t})) + (${a}) * (${t})`;
-  function source(fresh, writes) {
+  function source(fresh, writes, marks) {
     let s = "function () {\n";
     if (!fresh) s += "  const prev = p.uniformTexture(() => st.prev);\n";
     writes.forEach((w, j) => {
@@ -360,7 +365,7 @@ var riso = (() => {
       }
     });
     s += "  p.filterColor.begin();\n  const uv = p.filterColor.texCoord;\n";
-    s += fresh ? "  let d = 0.0;\n  let f = 0.0;\n" : "  const pv = p.getTexture(prev, uv);\n  let d = pv.r;\n  let f = p.clamp(pv.g - pv.b, 0.0, 1.0);\n";
+    s += fresh ? "  let d = 0.0;\n  let f = 0.0;\n  let c = 0.0;\n" : "  const pv = p.getTexture(prev, uv);\n  let d = pv.r;\n  let f = pv.g;\n  let c = pv.r;\n";
     writes.forEach((w, j) => {
       s += `  const t${j} = p.getTexture(sheet${j}, uv);
   let m${j} = p.dot(t${j}, ch${j});
@@ -389,6 +394,12 @@ var riso = (() => {
         s += `  m${j} = ${over(`lo${j}`, `hi${j}`, `grow${j}`)};
 `;
       }
+      if (marks) {
+        s += `  f = ${over("f", `pin${j}`, `m${j}`)};
+  c = ${over("c", "0.0", `m${j}`)};
+`;
+        return;
+      }
       s += `  const lin${j} = p.clamp(p.dot(uv, [grad${j}.x, grad${j}.y]) + grad${j}.z, 0.0, 1.0);
   const rad${j} = p.clamp(p.length(uv * [grad${j}.x, grad${j}.y] + [grad${j}.z, grad${j}.w]), 0.0, 1.0);
   const gt${j} = lin${j} * amt${j}.z + rad${j} * amt${j}.w;
@@ -397,10 +408,10 @@ var riso = (() => {
   const add${j} = p.max(d, a${j} * m${j});
   const inv${j} = ${over("d", "(1.0 - d)", `a${j} * m${j}`)};
   d = cover${j} * mode${j}.x + add${j} * mode${j}.y + inv${j} * mode${j}.z;
-  f = ${over("f", `pin${j}`, `m${j}`)};
 `;
     });
-    s += "  p.filterColor.set([d, f, 0.0, 1.0]);\n  p.filterColor.end();\n}";
+    s += marks ? "  p.filterColor.set([c, f, 0.0, 1.0]);\n" : "  p.filterColor.set([d, d, d, 1.0]);\n";
+    s += "  p.filterColor.end();\n}";
     return s;
   }
 
@@ -636,7 +647,7 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
   var wobble = (i) => `  const wq${i} = sp${i} / tu * 0.15 + oWobble${i};
   const wob${i} = [${nz(`wq${i}`, "g")} - 0.5, ${nz(`wq${i} + [17.3, 5.1]`, "b")} - 0.5] * fxWobble * ${lit2(WOBBLE_AMP * 2)} * tu;
 `;
-  function drumSource(i, screen, fx, baked, pinned = false) {
+  function drumSource(i, screen, fx, baked, pinned = false, cut = false) {
     const d = `state.drums[${i}]`;
     const tu = fx.size > 0 || screen === "grain";
     const solid = fx.has("mottle");
@@ -660,6 +671,11 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
   const raw${i} = p.getTexture(drum${i}, uv${i}).r;
   // Invert flips the grayscale before screening, as in file prep, and only on the sheet.
   let v${i} = p.mix(raw${i}, 1.0 - raw${i}, inv${i}) * in${i} * vis${i};
+`;
+    if (cut)
+      s += `  const cutw${i} = p.getTexture(mk${i}, uv${i}).r * in${i};
+  const isCut${i} = p.step(0.02, cutw${i});
+  v${i} = p.mix(v${i}, p.clamp(v${i} / p.max(cutw${i}, 0.02), 0.0, 1.0), isCut${i});
 `;
     if (tu) s += `  const su${i} = sp${i} / tu;
 `;
@@ -756,6 +772,8 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
     }
     if (screen !== "solid") s += `  a${i} = p.mix(v${i}, a${i}, scr${i});
 `;
+    if (cut) s += `  a${i} = p.mix(a${i}, a${i} * cutw${i}, isCut${i});
+`;
     if (fx.has("streaks")) {
       s += `  a${i} = a${i} * p.clamp(1.0 - fxStreaks * p.max(${nz(`su${i} * [0.04, 0.0015] + oStreaks${i}`, "b")} - 0.45, 0.0) * 0.9, 0.0, 1.0);
 `;
@@ -838,14 +856,14 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
   // Pixel centers, local to the canvas.
   const px = p.floor(p.filterColor.texCoord * size) + 0.5;
 `;
+    if (pinned || config.cut)
+      for (let i = 0; i < drums; i++)
+        s += `  const mk${i} = p.uniformTexture(() => state.drums[${i}].marks);
+`;
     if (pinned) {
       s += "  let pin = 0.0;\n";
-      for (let i = 0; i < drums; i++) {
-        s += `  const pd${i} = p.uniformTexture(() => state.drums[${i}].framebuffer);
-  const pv${i} = p.getTexture(pd${i}, px / size);
-  pin = p.max(pin, pv${i}.g - pv${i}.b);
+      for (let i = 0; i < drums; i++) s += `  pin = p.max(pin, p.getTexture(mk${i}, px / size).g);
 `;
-      }
       s += "  pin = p.step(0.5, pin);\n";
     }
     s += view("sheetQ", "Vector2", "sheetQ") + view("sheetH", "Vector2", "sheetH") + view("zoom", "Float", "zoom");
@@ -879,7 +897,7 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       s += `  const fine = ${baked.get("fine")};
 `;
     }
-    for (let i = 0; i < drums; i++) s += drumSource(i, screens[i], fx, baked, pinned);
+    for (let i = 0; i < drums; i++) s += drumSource(i, screens[i], fx, baked, pinned, !!config.cut);
     for (let i = 0; i < drums; i++) s += `  const b${i} = 1.0 - a${i};
 `;
     s += "  const e = [invN, invN, invN];\n  let acc = [0.0, 0.0, 0.0];\n";
@@ -1394,6 +1412,7 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       this.sheet = options.sheet;
       this.maxDensity = options.maxDensity;
       this.pinnedUsed = false;
+      this.cutUsed = false;
       this.effects = options.effects === false ? Object.fromEntries(EFFECTS.map((e) => [e, false])) : { ...options.effects === true ? {} : options.effects };
       this.boil = {};
       this.seed = options.seed ?? Math.floor(Math.random() * 1e3);
@@ -1504,13 +1523,20 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
      */
     ensurePrinter(fx, boiling) {
       const effects = EFFECTS.filter((e) => fx[e] !== false);
-      const key = `${effects}|${boiling}|${this.pinnedUsed}`;
+      const key = `${effects}|${boiling}|${this.pinnedUsed}|${this.cutUsed}`;
       if (this.printer && key === this.printerKey) return;
       if (effects.length > 0) this.state.noise = noiseTexture(this.p);
       this.printer?.remove();
       this.printer = createPrinter(
         this.p,
-        { drums: this.drums.length, screens: this.screens, effects, boiling, pinned: this.pinnedUsed },
+        {
+          drums: this.drums.length,
+          screens: this.screens,
+          effects,
+          boiling,
+          pinned: this.pinnedUsed,
+          cut: this.cutUsed
+        },
         this.state
       );
       this.printerKey = key;
@@ -1792,11 +1818,14 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       const fb = () => press.p.createFramebuffer({ antialias: false, depth: false });
       this.current = fb();
       this.other = fb();
+      this.marksCurrent = fb();
+      this.marksOther = fb();
       this.writes = [];
       this.fresh = true;
       this.version = 0;
       this.uniforms = {
         framebuffer: this.current,
+        marks: this.marksCurrent,
         offset: [0, 0],
         rotation: 0,
         angle: 0,
@@ -1806,14 +1835,23 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       };
     }
     /**
-     * The drum's coverage as a p5.Framebuffer, with every waiting write applied. Get it right before
-     * drawing into it directly, then call touch(). Red is the ink (white = full). Green above blue
-     * marks pinned drawing (ADR-0009): drawing gray (red = green = blue) is on the sheet; to draw
-     * pinned, write green 1 and blue 0.
+     * The drum's coverage as a p5.Framebuffer, with every waiting write applied: one separation,
+     * white = full ink. Get it right before drawing into it directly, then call touch().
      */
     get framebuffer() {
       this.press.composer.flush();
       return this.current;
+    }
+    /**
+     * The drum's marks layer as a p5.Framebuffer, with every waiting write applied: green 1 where
+     * the drawing is pinned to the canvas (its screen and texture anchored there, ADR-0009), red the
+     * coverage of drawing the stencil cuts instead of screening (ADR-0016). Swatches,
+     * `drum.draw({ pinned })` and the artwork package write it; to pin drawing made straight into
+     * `drum.framebuffer`, draw its shape here in green and set `press.pinnedUsed = true`.
+     */
+    get marks() {
+      this.press.composer.flush();
+      return this.marksCurrent;
     }
     /**
      * The drum's ink. Can change while the sketch runs.
@@ -1883,10 +1921,16 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       const d = this.press.drumDensity();
       fit(p, this.current, d);
       fit(p, this.other, d);
+      fit(p, this.marksCurrent, d);
+      fit(p, this.marksOther, d);
     }
     swap() {
       [this.current, this.other] = [this.other, this.current];
       this.uniforms.framebuffer = this.current;
+    }
+    swapMarks() {
+      [this.marksCurrent, this.marksOther] = [this.marksOther, this.marksCurrent];
+      this.uniforms.marks = this.marksCurrent;
     }
     /** Marks the drum changed, after drawing into `drum.framebuffer` directly. */
     touch() {
@@ -1896,6 +1940,8 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
     remove() {
       this.current.remove();
       this.other.remove();
+      this.marksCurrent.remove();
+      this.marksOther.remove();
     }
     /**
      * Converts the live properties into shader units.
@@ -1925,6 +1971,6 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
   var DOT = "dot";
   var LINE = "line";
   var SOLID = "solid";
-  var VERSION = "0.2.0-beta.3";
+  var VERSION = "0.2.0-beta.4";
   return __toCommonJS(index_exports);
 })();

@@ -854,7 +854,7 @@ function placeArt(key, artwork, at, srcKey) {
 function drawArt() {
   if (!AB.ready) return;
   if (AB.art?.press !== press) {
-    AB.art?.remove(); AB.art = riso.artwork(press, { defaultFont: UI_FONT }); AB.placed.clear(); AB.src.clear(); AB.at.clear(); AB.order = [];
+    AB.art?.remove(); AB.art = riso.artwork(press, { defaultFont: UI_FONT, fonts: AB.fonts ?? [] }); AB.placed.clear(); AB.src.clear(); AB.at.clear(); AB.order = [];
     // Rich blacks hold their other inks back from the darkest drum; the landing drum must never be it.
     // (Overrides the package's darkest(); worth a public option in riso.strands.)
     const deckDrums = S.press.drums.length;
@@ -1314,6 +1314,7 @@ async function startArt(deck) {
   }
   const link = document.createElement("link"); link.rel = "stylesheet"; link.href = "fonts-ofl/fonts.css"; document.head.append(link);
   await new Promise((r) => { link.onload = r; link.onerror = r; });
+  AB.fonts = await printFonts(S.fonts); // the press shapes these itself, glyph by glyph
   AB.deckFile = deck;
   AB.cards = AB.values.map((v) => riso.artwork.parse(cardArt(v.card)).artwork);
   // Every face the cards and screens name, loaded before any type is laid out.

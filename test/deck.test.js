@@ -7,7 +7,7 @@ import { parseDeck, newDeck, dealt, LIMITS } from "../public/deck.mjs";
 
 const pub = new URL("../public/", import.meta.url);
 const read = (f) => readFileSync(new URL(f, pub), "utf8");
-const ctx = {};
+const ctx = { TextDecoder, TextEncoder }; // the artwork build's text shaper wants these as it loads
 ctx.globalThis = ctx;
 createContext(ctx);
 runInContext(read("riso-strands.js"), ctx);

@@ -75,7 +75,8 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 | `public/` | The site: static files, no build |
 | `public/index.html` | Riso Room (canvas + press) in "play" mode |
 | `public/play.js` | The game: pile, dragging, halos, cursors, popups, finish, saving, `playConnect()` |
-| `public/riso-strands.js` | The riso press: riso.strands 0.2.0-beta.3, vendored (credits in `riso-strands-NOTICE.md`) |
+| `public/riso-strands.js` | The riso press: riso.strands `main` at 97ec9f4 (after 0.2.0-beta.4, before beta.5), vendored (credits in `riso-strands-NOTICE.md`) |
+| `public/print-fonts.js` | The fonts the press shapes and prints glyph by glyph (`riso.artwork`'s `fonts`): cards.json's own and the Latin files in `fonts-ofl/` |
 | `public/cards.json` / `public/scenes.json` | Card designs, swatches, press settings / landing, pile, help, end card |
 | `public/fonts/` | Zorzal and Sato (commercial web licenses) |
 | `public/fonts-ofl/` | Free fonts the cards use, self-hosted (SIL OFL; licenses in each folder) |

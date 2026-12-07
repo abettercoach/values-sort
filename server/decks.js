@@ -40,7 +40,8 @@ const hash = (key) => createHash("sha256").update(key).digest();
 
 /** What decks are checked against: riso.strands' ink and paper names and its artwork parser. */
 function pressEnv(publicDir) {
-  const ctx = {};
+  // The artwork build carries a text shaper (HarfBuzz) that wants these as it loads; nothing here shapes type.
+  const ctx = { TextDecoder, TextEncoder };
   ctx.globalThis = ctx;
   createContext(ctx);
   for (const f of ["riso-strands.js", "riso-strands-artwork.js"]) runInContext(readFileSync(join(publicDir, f), "utf8"), ctx);

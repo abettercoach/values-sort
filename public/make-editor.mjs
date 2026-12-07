@@ -7,7 +7,7 @@
 
 import * as E from "./make-card-edit.mjs";
 import * as C from "./make-card-controls.mjs";
-import { newPress, applyPress, fontsOf, CARD } from "./make-print.mjs";
+import { newPress, applyPress, fontsOf, CARD, printFaces } from "./make-print.mjs";
 import { LIMITS, linkOk } from "./deck.mjs?v=0.1";
 import { reorderable, justDragged } from "./make-reorder.mjs";
 import { renameOnCard, wordRuns } from "./make-word.mjs";
@@ -106,7 +106,7 @@ async function ensurePress() {
   if (!st.press || st.W !== W || st.H !== H || st.screens !== p.screens.join()) {
     st.art?.remove(); st.press?.remove();
     st.press = newPress(st.sk, p, W, H);
-    st.art = riso.artwork(st.press, { defaultFont: "Space Grotesk" });
+    st.art = riso.artwork(st.press, { defaultFont: "Space Grotesk", fonts: printFaces });
     st.screens = p.screens.join();
     const paper = riso.artwork.parse({ schema: "riso-artwork", version: 1, units: "px", items: [{ type: "rect", x: 0, y: 0, w: W, h: H, swatch: "paper", knockout: true }] }).artwork;
     st.paper = st.art.place(paper, { x: 0, y: 0, pinned: true });

@@ -11,6 +11,8 @@ export const CARD = 360; // a card's side, artwork units
 export const ARTWORK = { schema: "riso-artwork", version: 1, units: "px" };
 
 let base; // the room's press settings (cards.json), under what a deck's press names
+/** The fonts the press prints with, as files (print-fonts.js): set once the room's list is in. */
+export let printFaces = [];
 const printer = { sk: null, press: null, art: null, screens: "" };
 const backs = new Map(); // back artwork by ink, parsed once
 
@@ -19,6 +21,7 @@ export async function startPrinter(host) {
   const room = await (await fetch("cards.json")).json();
   base = room.press;
   await Promise.all((room.fonts ?? []).map(addFont));
+  printFaces = await printFonts(room.fonts ?? []);
   await new Promise((ok) => new p5((sk) => {
     sk.setup = () => { sk.createCanvas(SQUARE, SQUARE, sk.WEBGL); sk.noLoop(); printer.sk = sk; ok(); };
   }, host));
@@ -61,7 +64,7 @@ export function setPress(p) {
   if (!printer.press || printer.screens !== p.screens.join()) {
     printer.art?.remove(); printer.press?.remove();
     printer.press = newPress(printer.sk, p, SQUARE);
-    printer.art = riso.artwork(printer.press, { defaultFont: "Space Grotesk" });
+    printer.art = riso.artwork(printer.press, { defaultFont: "Space Grotesk", fonts: printFaces });
     printer.screens = p.screens.join();
   }
   applyPress(printer.press, p);
