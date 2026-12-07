@@ -493,6 +493,15 @@ ov.addEventListener("pointerup", (e) => {
   assemble(); share();
 }, true);
 // The instructions are a page, not the board: no zooming or panning under them.
+// "zoom and pan to explore" is for the moment after the cover is first let go: anything else done then
+// (another press, the wheel, a key), and it goes. Picking the cover up again keeps it. (After the
+// pointerdown above, which has set what's being dragged.)
+const exploreOver = () => { if (G2.metaShown.has("explore")) metaDone("explore"); };
+// The board's own listeners stop the event, so these listen first, on the window, and look once it's been
+// handled (not in a microtask: those run between an event's listeners).
+addEventListener("pointerdown", (e) => { if (e.target === ov) setTimeout(() => { if (!(G2.drag?.kind === "ins" && G2.drag.ic.j === AB.coverJ)) exploreOver(); }); }, true);
+addEventListener("wheel", (e) => { if (e.target === ov) exploreOver(); }, { capture: true, passive: true });
+addEventListener("keydown", exploreOver, true);
 ov.addEventListener("wheel", (e) => {
   if (PRESET !== "play" || G2.introTo <= 0.5) return;
   e.preventDefault(); e.stopImmediatePropagation();
@@ -1308,7 +1317,7 @@ function buttonArt(a) {
   }
   // On the board, "¿?" on the top card, the way to the instructions (fades with the landing coming back).
   const [dx, dy, rot] = BUTTON_CARDS.at(-1);
-  if (a < 0.99) items.push({ type: "text", x: h.cx + dx * r - cs / 2, y: h.cy + dy * r - cs / 2, w: cs, h: cs, rotate: rot, text: "¿?", font: "Zorzal", weight: 700, italic: true, size: cs * 0.5, inset: 0, align: "center", valign: "middle", wrap: false, inks: { 0: q(1 - a) } });
+  if (a < 0.99) items.push({ type: "text", x: h.cx + dx * r - cs / 2, y: h.cy + dy * r - cs / 2, w: cs, h: cs, rotate: rot, text: "¿?", font: "Zorzal", weight: 700, italic: true, size: cs * 0.5, inset: 0, align: "center", verticalAlign: "middle", wrap: false, inks: { 0: q(1 - a) } });
   return { ...ARTWORK, items };
 }
 /** Fetches and checks this board's deck file; null (with a message) if it can't be read. Only the
