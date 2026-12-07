@@ -320,13 +320,25 @@ function liftStep() {
   const L = G2.lift, want = cornerCard(), now = performance.now(), dt = L.at ? Math.min(50, now - L.at) : 0, d = dt / LIFT_MS;
   if (want !== L.i) { if (L.i !== null && L.v > 0) L.v = Math.max(0, L.v - d); else { L.i = want; L.v = 0; } }
   else if (want !== null) L.v = Math.min(1, L.v + d);
-  const moving = want !== L.i || (want !== null && L.v < 1);
+  const moving = want !== L.i || (want !== null && L.v < 1) || !!G2.tease;
   L.at = moving ? now : 0;
   return moving;
 }
 /** The card whose corner is showing (lifting, lifted or folding back), or null; and how far, eased. */
-const liftShown = () => (G2.lift.i !== null && G2.lift.v > 0 && G2.lift.i in G2.me.placed ? G2.lift.i : null);
-const liftK = () => ease(G2.lift.v);
+// The first card with a definition put down: its corner lifts and folds back once (a tease), and the label
+// "turn over for definition" stays by it until a card is first turned over.
+const TEASE_MS = 900, TEASE_WAIT = 250;
+function teaseK() {
+  const t = G2.tease && (performance.now() - G2.tease.at) / TEASE_MS;
+  if (!G2.tease || t < 0) return 0;
+  if (t >= 1 || !(G2.tease.i in G2.me.placed)) { G2.tease = null; return 0; }
+  return Math.min(1, Math.sin(Math.PI * t) * 1.6); // up, held a moment, down
+}
+const liftShown = () => {
+  if (G2.lift.i !== null && G2.lift.v > 0 && G2.lift.i in G2.me.placed) return G2.lift.i;
+  return teaseK() > 0 ? G2.tease.i : null;
+};
+const liftK = () => (G2.lift.i !== null && G2.lift.v > 0 ? ease(G2.lift.v) : ease(teaseK()));
 /** The lifted corner on screen: the card's bottom right corner c, its sides' directions ex, ey, the fold's size f
  *  (times k, as it lifts). */
 function cornerGeom(i, k = 1) {
@@ -337,12 +349,19 @@ function cornerGeom(i, k = 1) {
   const f = Math.min(36 * screenUnit(), (b.s * z) / 2 * 0.4) * dip * k; // about a fingertip, less on a small card; shrinks as the card turns
   return { c: [cx + (ex[0] + ey[0]) * h, cy + (ex[1] + ey[1]) * h], ex, ey, f, rot: b.rot || 0, cx, cy, s: 2 * h };
 }
-/** Whether a screen point is on the lifted corner (a little more than the fold, to be easy to hit). */
-function onCorner(sx, sy) {
-  const i = cornerCard(), g = i !== null && cornerGeom(i);
-  if (!g) return null;
+/** Whether a screen point is in card i's corner (a little more than the fold, to be easy to hit). */
+function inCorner(i, sx, sy) {
+  const g = cornerGeom(i);
+  if (!g) return false;
   const dx = g.c[0] - sx, dy = g.c[1] - sy, u = dx * g.ex[0] + dy * g.ex[1], v = dx * g.ey[0] + dy * g.ey[1]; // in from the corner
-  return u >= -4 && v >= -4 && u + v <= g.f * 1.4 ? i : null;
+  return u >= -4 && v >= -4 && u + v <= g.f * 1.4;
+}
+/** Whether a screen point is on the lifted corner: its card, or null. */
+function onCorner(sx, sy) { const i = cornerCard(); return i !== null && inCorner(i, sx, sy) ? i : null; }
+/** Your card (on top, with a definition) whose corner is under a screen point, or null: hovering there lifts it. */
+function cornerZoneAt(sx, sy) {
+  const [wx, wy] = toWorld(sx, sy), i = myCardAt(wx, wy);
+  return i !== null && hasMeaning(i) && !myCardCovered(i) && inCorner(i, sx, sy) ? i : null;
 }
 /** The fold, screen artwork: the corner cut away to the board, the flap turned up over the card. */
 function cornerArt(i) {
@@ -564,9 +583,8 @@ ov.addEventListener("pointermove", (e) => {
     const sx = e.clientX, sy = e.clientY;
     // Over one of your cards (a mouse), its corner lifts if it has a definition.
     if (e.pointerType === "mouse" && G2.intro < 0.5) {
-      const h = onCorner(sx, sy) ?? myCardAt(wx, wy);
+      const h = cornerZoneAt(sx, sy);
       if (h !== G2.hoverCard) { G2.hoverCard = h; assemble(); }
-      if (cornerCard() !== null) metaShow("turn");
     }
     // On the landing, hovering the deck brings it up out of the corner.
     if (ART && G2.intro > 0.5) { const up = onPile(sx, sy) ? 1 : 0; if (up !== G2.deckUpTo) { G2.deckUpTo = up; animate(); } }
@@ -626,13 +644,15 @@ ov.addEventListener("pointerup", (e) => {
     G2.me.placed[d.i] = { x: Math.round(cx - s / 2), y: Math.round(cy - s / 2), rot: TILT(), z: topZ() };
     G2.turns.set(d.i, { from: d.rot || 0, at: performance.now() }); turnSoon();
     d.c.key = "me:" + d.i; G2.inst.set(d.c.key, d.c); // now one of your cards on the board
+    if (G2.turnCard == null && hasMeaning(d.i) && !G2.metaGone.has("turn")) { // the first with a definition: tease its corner
+      G2.turnCard = d.i; G2.tease = { i: d.i, at: performance.now() + TEASE_WAIT }; metaShow("turn"); requestRender();
+    }
     if (G2.intro > 0) G2.lit.add(d.c); // put down during the landing: it was never under the black
     save();
   } else if (d.kind === "move" && d.moved) {
     const pl = G2.me.placed[d.i]; pl.x = Math.round(d.x); pl.y = Math.round(d.y);
     save();
   } else if (d.kind === "move") {
-    if (cornerCard() !== null) metaShow("turn"); // its corner lifted: say what it's for, the first time
     // A click: a card under another comes forward; one on top straightens, or (straight) tilts again.
     if (!d.covered) {
       const pl = G2.me.placed[d.i], from = pl.rot || 0;
@@ -1058,12 +1078,12 @@ function drawArt() {
     const cut = mine && liftShown() === c.i ? cornerGeom(c.i, liftK()) : null; // its corner lifted: cut away
     const sd = s * dip, art = cut ? cornered(c.i, back, cut.f / sd) : back ? backArt(c.i) : f >= 1 ? AB.cards[c.i] : fadedCard(c.i, f);
     order.push(placeArt(key, art, { x: (b.cx - S.cam.x) * z - (CARD / 2) * sd, y: (b.cy - S.cam.y) * z - (CARD / 2) * sd, scale: sd, rotate: b.rot || 0 }, `${c.i}:${f}:${back ? "back" : "front"}:${cut ? Math.round(cut.f / sd) : ""}`));
+    // Its flap, just over it (so the notice, the button and the deck stay over both).
+    const fold = cut && cornerArt(c.i);
+    if (fold) { used.add("corner"); order.push(placeArt("corner", fold, { x: 0, y: 0 }, JSON.stringify(fold))); }
   }
   flush();
   if (!landing) placeLanding(order, used);
-  // The lifted corner's flap, over its card (last: a card being pressed is drawn over everything else).
-  const ci = liftShown(), fold = ci !== null && cornerArt(ci);
-  if (fold) { used.add("corner"); order.push(placeArt("corner", fold, { x: 0, y: 0 }, JSON.stringify(fold))); }
   for (const [k, pl] of AB.placed) if (!used.has(k)) { pl.remove(); AB.placed.delete(k); AB.src.delete(k); AB.at.delete(k); }
   // Reordered only when the order changed.
   if (order.length !== AB.order.length || order.some((pl, i) => pl !== AB.order[i])) { AB.art.order(order); AB.order = order; }
@@ -1409,8 +1429,8 @@ const META = [
   { key: "explore", parts: [{ text: "zoom and pan", edge: "top", align: "end" }, { text: "to explore", edge: "right", align: "start" }], on: () => insPose(AB.firstInsJ), gap: 0.05, after: true }, // clear of the cards beneath
   // The deck in the corner: along its top edge up to the right, once the first built-in card is moved, until the first card is played.
   { key: "pile", parts: [{ text: "drag to play", edge: "top", align: "end" }], on: () => (G2.top ? pileGeom() : null), gap: 0.06, after: true },
-  // A card's lifted corner, the first time: along the card's bottom edge, up to the corner, until a card is turned over.
-  { key: "turn", parts: [{ text: "turn over for definition", edge: "bottom", align: "end" }], on: () => { const i = cornerCard(), g = i !== null && cornerGeom(i); return g ? { cx: g.cx, cy: g.cy, s: g.s, rot: g.rot } : null; }, gap: 0.02, size: () => 12 * screenUnit(), after: true, board: true },
+  // The first card with a definition put down: along its bottom edge, up to the corner, until a card is turned over.
+  { key: "turn", parts: [{ text: "turn over for definition", edge: "bottom", align: "end" }], on: () => { const i = G2.turnCard, g = i != null && i in G2.me.placed && cornerGeom(i); return g ? { cx: g.cx, cy: g.cy, s: g.s, rot: g.rot } : null; }, gap: 0.02, size: () => 12 * screenUnit(), after: true, board: true },
   // The help button, on the board: over it, once the landing is first left, until it's first clicked.
   { key: "help", parts: [{ text: "instructions", edge: "arc", at: 15 }], on: () => { const h = helpGeom(); return { cx: h.cx, cy: h.cy, s: 2 * h.r, rot: 0 }; }, gap: 0.04, size: () => 13 * screenUnit(), after: true, board: true },
 ];
