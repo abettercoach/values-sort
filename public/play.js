@@ -1710,7 +1710,7 @@ const NOTE_PEEK = [[0.6, 0.34], [0.72, 0.48]]; // how much of its side shows acr
 const NOTE_ROT = -7;
 function noticeText() {
   const n = TRY ? 0 : G2.others.size; // a deck tried from the maker is played alone
-  return n === 0 ? "it's just\nyou here" : n === 1 ? "1 visitor\nis present" : `${n} visitors\nare present`; // two lines: the corner shows only so much
+  return n === 0 ? "just you,\nfor now" : n === 1 ? "1 visitor\nis present" : `${n} visitors\nare present`; // two lines: the corner shows only so much
 }
 const NOTE_ART = new Map();
 function noticeArt() {
