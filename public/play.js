@@ -512,8 +512,9 @@ ov.addEventListener("pointerdown", (e) => {
   if (G2.confirmReset) { G2.confirmReset = false; assemble(); }
   if (G2.finish) { finish(false); return; }
   if (G2.top && onPile(sx, sy)) {
+    if (ART && G2.intro > 0.5 && !G2.landed) beginLanding(); // the first card off the deck this visit: the view starts far out
     const p = pileGeom(), c = cardInstance("drag", G2.top.i);
-    G2.drag = { kind: "new", i: G2.top.i, c, fromPile: true, sx, sy, k0: p.s / CARD / S.cam.z, off: [p.cx - sx, p.cy - sy], moved: false, intro0: G2.intro };
+    G2.drag = { kind: "new", i: G2.top.i, c, fromPile: true, sx, sy, k0: p.s / CARD / S.cam.z, k0s: p.s / CARD, off: [p.cx - sx, p.cy - sy], moved: false, intro0: G2.intro };
     dragTo(sx, sy);
     return;
   }
@@ -554,8 +555,12 @@ function dragTo(sx, sy) {
   }
   if (d.kind === "new") {
     // Leaving the pile, the card shrinks from its pile size to its size on the board.
-    const t = ease(clamp01(Math.hypot(sx - d.sx, sy - d.sy) / (240 * screenUnit()))), k = lerp(d.k0, 1, t), rot = lerp(-12.2, 0, t);
-    const scx = sx + d.off[0] * (k / d.k0), scy = sy + d.off[1] * (k / d.k0), [wx, wy] = toWorld(scx, scy), s = CARD * k;
+    // Sized on screen (from the pile's size to a board card's at the view it's headed for), so a view
+    // flying in (the landing) doesn't shrink or grow it in the hand.
+    d.last = [sx, sy];
+    const t = ease(clamp01(Math.hypot(sx - d.sx, sy - d.sy) / (240 * screenUnit()))), zT = G2.land ? G2.land.to.z : S.cam.z;
+    const ks = lerp(d.k0s, zT, t), k = ks / S.cam.z, rot = lerp(-12.2, 0, t);
+    const scx = sx + d.off[0] * (ks / d.k0s), scy = sy + d.off[1] * (ks / d.k0s), [wx, wy] = toWorld(scx, scy), s = CARD * k;
     d.k = k; d.rot = rot; d.x = wx - s / 2; d.y = wy - s / 2;
     placeCard(d.c, d.x, d.y, k, rot);
   } else {
@@ -642,7 +647,11 @@ ov.addEventListener("pointerup", (e) => {
   if (d.kind === "new") {
     if (!d.moved || onPile(e.clientX, e.clientY)) { assemble(); return; } // back onto the pile
     // Lands at its board size with a slight turn, like a card put down by hand.
-    const s = CARD, cx = d.x + CARD * d.k / 2, cy = d.y + CARD * d.k / 2;
+    let s = CARD, cx = d.x + CARD * d.k / 2, cy = d.y + CARD * d.k / 2;
+    if (G2.land) { // let go while the view flies in: where it was on screen, in the view being landed in
+      const T = G2.land.to, px = (cx - S.cam.x) * S.cam.z, py = (cy - S.cam.y) * S.cam.z;
+      cx = T.x + px / T.z; cy = T.y + py / T.z;
+    }
     metaDone("pile"); // the first card is played
     G2.me.placed[d.i] = { x: Math.round(cx - s / 2), y: Math.round(cy - s / 2), rot: TILT(), z: topZ() };
     G2.turns.set(d.i, { from: d.rot || 0, at: performance.now() }); turnSoon();
@@ -716,6 +725,57 @@ addEventListener("keydown", (e) => {
 // ---- the frame: animation and layout -------------------------------------------------------------
 
 let animating = false;
+// ---- landing on the board: the first card off the deck each visit starts the view far out over the room;
+// once the black is half gone, it flies in to where you'll start: your own cards if you have some here,
+// else the middle, or, if others are busy there, the nearest free spot by them.
+const LAND_MS = 1200;
+/** Where your view starts: a board point. */
+function landSpot() {
+  const mine = Object.values(G2.me.placed);
+  if (mine.length) return [mine.reduce((a, p) => a + p.x, 0) / mine.length + CARD / 2, mine.reduce((a, p) => a + p.y, 0) / mine.length + CARD / 2];
+  const theirs = [];
+  for (const [, o] of G2.others) for (const [, x, y] of o.cards || []) theirs.push([x + CARD / 2, y + CARD / 2]);
+  const R = 2.2 * CARD, free = (q) => theirs.every((t) => Math.hypot(t[0] - q[0], t[1] - q[1]) >= R);
+  if (free([0, 0])) return [0, 0];
+  // Busy: outward from the room's middle, ring by ring, the first point clear of everyone's cards.
+  const mid = [theirs.reduce((a, t) => a + t[0], 0) / theirs.length, theirs.reduce((a, t) => a + t[1], 0) / theirs.length];
+  for (let r = 1; r < 40; r++) {
+    const n = Math.max(8, Math.round(2 * Math.PI * r)), best = [];
+    for (let k = 0; k < n; k++) { const a = (2 * Math.PI * k) / n, q = [mid[0] + Math.cos(a) * r * CARD, mid[1] + Math.sin(a) * r * CARD]; if (free(q)) best.push(q); }
+    if (best.length) return best.sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]))[0];
+  }
+  return [0, 0];
+}
+const camAt = (c, z) => ({ z, x: c[0] - W / 2 / z, y: c[1] - H / 2 / z });
+/** Sets the view far out (behind the full black) and the flight in. */
+function beginLanding() {
+  const to = landSpot(), zT = startZoom();
+  // Far enough out to see everyone's cards and the spot, at most half the starting zoom.
+  const pts = [to];
+  for (const [, o] of G2.others) for (const [, x, y] of o.cards || []) pts.push([x + CARD / 2, y + CARD / 2]);
+  const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]), mid = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+  const fit = Math.min(W / (Math.max(...xs) - Math.min(...xs) + 4 * CARD), H / (Math.max(...ys) - Math.min(...ys) + 4 * CARD));
+  G2.land = { from: camAt(mid, Math.min(zT * 0.5, fit)), to: camAt(to, zT), toC: to, fromC: mid, at: null };
+  S.cam = { ...G2.land.from }; cameraMoved();
+  landSoon();
+}
+function landSoon() {
+  requestAnimationFrame(() => {
+    const L = G2.land;
+    if (!L) return;
+    if (G2.introTo > 0.5 && !G2.drag) { G2.land = null; return; } // the card went back onto the deck: next time, again
+    if (L.at === null && G2.intro <= 0.5) L.at = performance.now();
+    if (L.at !== null) {
+      const t = Math.min(1, (performance.now() - L.at) / LAND_MS), e = ease(t);
+      const z = L.from.z * Math.pow(L.to.z / L.from.z, e), c = [lerp(L.fromC[0], L.toC[0], e), lerp(L.fromC[1], L.toC[1], e)];
+      S.cam = camAt(c, z);
+      if (t >= 1) { G2.land = null; G2.landed = true; }
+      cameraMoved();
+      if (G2.drag?.kind === "new" && G2.drag.last) dragTo(...G2.drag.last); // the card in hand stays under the pointer
+    }
+    if (G2.land) landSoon();
+  });
+}
 function animate() {
   if (animating) return;
   animating = true;
