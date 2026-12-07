@@ -2079,17 +2079,20 @@ function explorePose() {
   if (above.some((q) => pts.some(([x, y]) => on(q, x, y)))) return null;
   const others = G2.ins.filter((c) => c.j !== AB.firstInsJ).map((c) => ({ c, p: insPos(c) }));
   // the notice in its corner, before it's taken onto the pile (then it's one of G2.ins)
-  if (!G2.note.c) { const d = noticeDock(); others.push({ p: { x: d.x, y: d.y, rot: d.rot, k: d.side / s } }); }
+  if (!G2.note.c) { const d = noticeDock(), q = { p: { x: d.x, y: d.y, rot: d.rot, k: d.side / s } }; others.push(q); above.push(q); }
   const size = 0.055 * g.s, ht = size * 1.6, off = g.s / 2 + 0.05 * g.s + ht / 2;
-  const clear = (parts) => parts.every((pt) => {
+  const clear = (cards) => (parts) => parts.every((pt) => {
     const [nx, ny, turn] = META_EDGE[pt.edge], L = metaLetters(pt.text, size).at(-1)?.[1] ?? pt.text.length * size * 0.5;
     // along the edge, in its reading direction: from its start, or back from its end
     const rd = ((g.rot + turn) * Math.PI) / 180, dx = Math.cos(rd), dy = Math.sin(rd);
     const [mx, my] = rotPt(g.cx + nx * off, g.cy + ny * off, g.cx, g.cy, g.rot);
     const from = pt.align === "end" ? g.s / 2 - L : -g.s / 2;
-    return [0, 0.5, 1].every((f) => { const t = from + f * L; return !others.some((q) => on(q, mx + dx * t, my + dy * t, ht / 2)); });
+    return [0, 0.5, 1].every((f) => { const t = from + f * L; return !cards.some((q) => on(q, mx + dx * t, my + dy * t, ht / 2)); });
   });
-  return { ...g, parts: EXPLORE_AT.find(clear) ?? EXPLORE_AT[0] };
+  // Clear of every card if it can be; else at least of those above the first card (the label is printed
+  // over everything, so on one of those it would read as above a card its own card is under); else none.
+  const parts = EXPLORE_AT.find(clear(others)) ?? EXPLORE_AT.find(clear(above));
+  return parts ? { ...g, parts } : null;
 }
 function insPose(j) {
   const c = j >= 0 && G2.ins?.find((c) => c.j === j);
