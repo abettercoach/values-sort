@@ -53,6 +53,14 @@
     .new:hover .label, .new:hover .choices { opacity: 1; pointer-events: auto; }
   }
 
+  /* ---- home: the deck screen's frame, a black bar over paper, the decks printed on it ---- */
+  #home { position: fixed; inset: 0; display: grid; grid-template-rows: 72px 1fr; max-width: none; margin: 0; padding: 0; background: var(--black); }
+  #home[hidden] { display: none; }
+  #home .bar h1 { flex: 1; padding-left: 14px; font: italic 900 26px/1.1 "Fraunces", serif; color: var(--paper); }
+  #home-body { overflow-y: auto; background: var(--paper); padding: 22px 32px 60px; }
+  #home-body h2 { margin: 0 0 26px; color: var(--ink); }
+  #home-body .grid + h2 { margin-top: 52px; }
+
   /* ---- a deck: black top bar and band, values on the deck's paper ---- */
   #deck { position: fixed; inset: 0; display: grid; grid-template: 72px auto 1fr / 220px 1fr; }
   #deck[hidden] { display: none; }
@@ -321,15 +329,17 @@
 </head>
 <body>
 <main id="home">
-  <header>
+  <div class="bar">
     <h1>deck maker</h1>
-    <button class="plain" id="open">open a deck file</button>
+    <button class="t" id="open">open a deck file</button>
     <input type="file" id="file" accept=".json,application/json" hidden>
-  </header>
-  <h2>your decks · on this device</h2>
-  <div class="grid" id="yours"></div>
-  <h2>public decks · anyone can play them</h2>
-  <div class="grid" id="public"></div>
+  </div>
+  <div id="home-body">
+    <h2 class="caps">your decks · on this device</h2>
+    <div class="grid" id="yours"></div>
+    <h2 class="caps">public decks · anyone can play them</h2>
+    <div class="grid" id="public"></div>
+  </div>
 </main>
 
 <div id="deck" hidden>
