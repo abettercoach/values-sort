@@ -846,7 +846,7 @@ ov.addEventListener("pointerup", (e) => {
 // (another press, the wheel, a key), and it goes. Picking the cover up again keeps it. (After the
 // pointerdown above, which has set what's being dragged.)
 // "drag to start" likewise: anything done other than picking the cover up, and it goes.
-const exploreOver = () => { metaDone("cover"); if (G2.metaShown.has("explore")) metaDone("explore"); };
+const exploreOver = () => { metaDone("cover"); if (G2.metaShown.has("explore")) metaDone("explore"); titleGo(); };
 // The board's own listeners stop the event, so these listen first, on the window, and look once it's been
 // handled (not in a microtask: those run between an event's listeners).
 addEventListener("pointerdown", (e) => { if (e.target === ov) setTimeout(() => { if (!(G2.drag?.kind === "ins" && G2.drag.ic.j === AB.coverJ)) exploreOver(); }); }, true);
@@ -1948,12 +1948,29 @@ function tipSpot(t, p, S, T) {
   return best;
 }
 /** The black, the instruction pile and the button, in screen pixels. */
+/** The tool's name, top left of the landing: paper showing through the black, in Zorzal. The first thing
+ *  done there (a press, the wheel, a key), and black ink fills it up from the bottom, once a visit. */
+const TITLE_MS = 1100;
+function titleGo() { if (G2.titleAt == null && G2.intro > 0.5) { G2.titleAt = performance.now(); titleSoon(); } }
+function titleFill() { return G2.titleAt == null ? 0 : Math.min(1, (performance.now() - G2.titleAt) / TITLE_MS); }
+function titleSoon() { requestAnimationFrame(() => { assemble(); if (titleFill() < 1) titleSoon(); }); }
+function titleArt(a, fill) {
+  const u = screenUnit(), size = 44 * u, ht = size * 1.3, D = S.press.drums.length;
+  const box = { x: 30 * u, y: 22 * u, w: 12 * size, h: ht, text: "pressing values", font: "Zorzal", weight: 700, italic: true, size, inset: 0, wrap: false };
+  const items = [{ type: "text", ...box, swatch: "paper", knockout: true }];
+  // The ink's level rises through the letters, with the slightest tilt, as if poured.
+  const e = fill < 0.5 ? 2 * fill * fill : 1 - Math.pow(-2 * fill + 2, 2) / 2, level = box.y + ht * 1.1 - ht * 1.25 * e;
+  if (fill > 0) items.push({ type: "group", mask: [{ type: "rect", x: box.x - size, y: level, w: box.w + 2 * size, h: ht * 2, rotate: -1.5 }], items: [{ type: "text", ...box, inks: { [D]: Math.round(a * 1000) / 1000 } }] }); // as dark as the black round it
+  return roundArt({ ...ARTWORK, items });
+}
 function placeLanding(order, used) {
   const a = ease(G2.intro);
   const put = (key, artwork, at, src) => { used.add(key); order.push(placeArt(key, artwork, at, src)); };
   // One pass of black on the landing's own drum (after the deck's), with its dust and texture. No card
   // prints on that drum, so every card's ink prints over it alike as the cards fade in (cardInk).
   if (a > 0.004) put("black", { ...ARTWORK, items: [{ type: "rect", x: 0, y: 0, w: W, h: H, inks: { [S.press.drums.length]: Math.round(a * 1000) / 1000 } }] }, { x: 0, y: 0 }, `${W}x${H}:${a.toFixed(3)}`);
+  const tf = titleFill();
+  if (a > 0.004 && tf < 1) { const t = titleArt(a, tf); put("title", t, { x: 0, y: 0 }, JSON.stringify(t)); }
   if (G2.ins && G2.intro > 0.02) {
     const s = insGeom().s;
     // The open tip (hidden while a card is being dragged; back on release, placed afresh for where
