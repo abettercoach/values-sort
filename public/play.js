@@ -2019,8 +2019,13 @@ const META = [
   { key: "discard", parts: [{ text: "discard by dragging back to deck", edge: "top", align: "start" }], on: () => cardPose(G2.discardCard), gap: 0.02, size: () => META_BOARD * screenUnit(), after: true, board: true },
   // The first note: along its top, until a note goes back.
   { key: "memo", parts: [{ text: "discard to remove", edge: "top", align: "start" }], on: () => memoPose(G2.memoMeta), gap: 0.03, size: () => META_BOARD * screenUnit(), after: true, board: true },
-  // The notes pile, on the board: up its right edge to the top, once the landing is first left, until a note is first taken.
-  { key: "notes", parts: [{ text: "notes", edge: "rightUp", align: "end" }], on: () => { if (!memoTime()) return null; const q = padGeom(); return { cx: q.cx, cy: q.cy, s: q.s, rot: q.rot }; }, gap: 0.08, size: () => META_BOARD * screenUnit(), after: true, board: true },
+  // The notes pile, on the board: up its right edge from the bottom of the window, once the landing is first left, until a note is first taken.
+  { key: "notes", parts: [{ text: "notes", edge: "rightUp", align: "start" }], on: () => {
+    // Its start at the bottom of the window: the part slid up along the pile's edge so its lower end is there.
+    if (!memoTime()) return null;
+    const q = padGeom(), dy = H - 16 * q.u - (q.cy + q.s / 2), [cx, cy] = rotPt(q.cx, q.cy + dy, q.cx, q.cy, q.rot);
+    return { cx, cy, s: q.s, rot: q.rot };
+  }, gap: 0.01, size: () => META_BOARD * screenUnit(), after: true, board: true },
   // The help button, on the board: over it, once the landing is first left, until it's first clicked.
   { key: "help", parts: [{ text: "instructions", edge: "arc", at: 15 }], on: () => { const h = helpGeom(); return { cx: h.cx, cy: h.cy, s: 2 * h.r, rot: 0 }; }, gap: 0.04, size: () => META_BOARD * screenUnit(), after: true, board: true },
 ];
