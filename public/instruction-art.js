@@ -44,8 +44,9 @@
   /** Every face the cards print with: loaded before they're laid out. */
   const FACES = ['400 22px "Sato"', '500 22px "Sato"', 'italic 400 22px "Sato"', 'italic 500 22px "Sato"', 'italic 700 40px "Zorzal"', '400 40px "TAN Meringue"'];
   // Blocks in a face of their own print in it whole, without bold or italic words: the heading's (Zorzal bold
-  // italic) or the display face (TAN Meringue).
-  const OWN_FACE = { heading: { font: HEAD_FONT, weight: 700, italic: true }, display: { font: "TAN Meringue", weight: 400, italic: false } };
+  // italic) or the display face (TAN Meringue). room: space kept above the block's letters, in ems. Zorzal's
+  // line has about 0.14 em above its tallest letters; TAN Meringue's letters reach the top of its line.
+  const OWN_FACE = { heading: { font: HEAD_FONT, weight: 700, italic: true, room: 0 }, display: { font: "TAN Meringue", weight: 400, italic: false, room: 0.14 } };
 
   // Quotes as they print: opening at the start of a line or after a space or an opening bracket, closing
   // elsewhere, whichever was typed (" or “ or ”; ' or ‘ or ’, so an apostrophe is ’). One letter for one.
@@ -132,7 +133,7 @@
       const size = ((x.hf ? HEAD : SIZE)[x.b.size] ?? (x.hf ? HEAD : SIZE).normal) * k;
       return { ...x, size, pitch: size * (x.hf ? 1.1 : 1.3), lines: wrapStyled(x.text, x.style, size, W, x.hf) };
     }) });
-    const words = (L) => L.blocks.reduce((h, x) => h + x.lines.length * x.pitch, L.headH);
+    const words = (L) => L.blocks.reduce((h, x) => h + x.lines.length * x.pitch + (x.hf?.room ?? 0) * x.size, L.headH);
     const gaps = blocks.reduce((g, x, i) => g + (i ? GAP : FIRST)[x.b.space ?? "normal"], 0);
     let L = lay(1);
     while (words(L) + gaps / 2 > AVAIL && L.k > 0.6) L = lay(Math.round((L.k - 0.02) * 100) / 100);
@@ -149,8 +150,8 @@
     const links = (c.links ?? []).map((l) => ({ url: l.url, phrase: l.phrase, boxes: [] }));
     let y = TOP + off + headH;
     laid.forEach((x, i) => {
-      y += gapOf(x, i);
       const { text, raw, style, size, lines, pitch, hf } = x, align = x.b.align;
+      y += gapOf(x, i) + (hf?.room ?? 0) * size;
       const lefts = lines.map((l) => {
         const w = measure(text, style, l.start, l.end, size, hf);
         return INSET + (align === "center" ? (W - w) / 2 : align === "right" ? W - w : 0);
