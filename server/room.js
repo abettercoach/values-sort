@@ -4,12 +4,15 @@
 // Privacy (AGENTS.md hard rule 3): nothing is logged or stored. No messages, ids or IPs.
 //
 // Protocol, JSON over one WebSocket at /room/<deck id>:
-//   client → server  { t: "cards", c, cards: [[id, x, y, rot, hl], ...] }   when cards or ink change
+//   client → server  { t: "cards", c, cards: [[id, x, y, rot, hl], ...], memos: [[x, y, rot, size, [line, ...], align], ...] }
+//                    when cards, notes or ink change. A note is its place, turn, type size and each line's
+//                    length (0–1 of its width), and how its lines line up (0 left, 1 centre, 2 right):
+//                    never its words, which stay in the writer's browser.
 //                    { t: "move", drag: [id, x, y, scale, rot] | null, cur: [x, y] | null }   ≤ 30/s
 //   A card is named by its value's id in the deck file, so players whose copies of a deck differ
 //   (it was published again while they played) still agree on which card is which.
-//   server → client  { t: "hello", peers: { id: { c, cards, drag, cur } } }   on connect
-//                    { t: "cards", id, c, cards } · { t: "move", id, drag, cur } · { t: "leave", id }
+//   server → client  { t: "hello", peers: { id: { c, cards, memos, drag, cur } } }   on connect
+//                    { t: "cards", id, c, cards, memos } · { t: "move", id, drag, cur } · { t: "leave", id }
 
 import { randomBytes } from "node:crypto";
 import { WebSocketServer } from "ws";
@@ -18,6 +21,8 @@ export const LIMITS = {
   maxPayload: 32 * 1024, // 300 cards with ids of ~12 characters is ~14 KB (the longest ids, 40, fit about 400 cards)
   maxPeers: 200, // in one room
   maxPeersTotal: 2000, // in all rooms together
+  maxMemos: 30, // notes per player
+  maxMemoLines: 16,
   maxCards: 300, // the most values a deck holds (public/deck.mjs); the client also checks against its own deck
   ratePerSecond: 60, // twice the client's 30/s, to absorb bursts
   burst: 120,
@@ -40,7 +45,16 @@ export function clean(msg) {
       if (!Array.isArray(a) || !isId(a[0]) || !a.slice(1, 4).every(isNum)) return null;
       cards.push([a[0], a[1], a[2], a[3], a[4] ? 1 : 0]);
     }
-    return { t: "cards", c: msg.c.toLowerCase(), cards };
+    const memos = [];
+    if (msg.memos != null) {
+      if (!Array.isArray(msg.memos) || msg.memos.length > LIMITS.maxMemos) return null;
+      for (const m of msg.memos) {
+        if (!Array.isArray(m) || m.length !== 6 || !m.slice(0, 4).every(isNum) || ![0, 1, 2].includes(m[5])) return null;
+        if (!Array.isArray(m[4]) || m[4].length > LIMITS.maxMemoLines || !m[4].every((w) => isNum(w) && w >= 0 && w <= 1)) return null;
+        memos.push([m[0], m[1], m[2], m[3], m[4].slice(), m[5]]);
+      }
+    }
+    return { t: "cards", c: msg.c.toLowerCase(), cards, memos };
   }
   if (msg.t === "move") {
     const d = msg.drag, cur = msg.cur;
@@ -70,7 +84,7 @@ function sameOrigin(req) {
  */
 export function attachRoom(server, { hasDeck }) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: LIMITS.maxPayload });
-  const rooms = new Map(); // deck id -> Map(ws -> { id, c, cards, drag, cur, tokens, last, alive })
+  const rooms = new Map(); // deck id -> Map(ws -> { id, c, cards, memos, drag, cur, tokens, last, alive })
   let total = 0;
 
   server.on("upgrade", (req, socket, head) => {
@@ -91,10 +105,10 @@ export function attachRoom(server, { hasDeck }) {
     const others = (except, data) => {
       for (const [w] of peers) if (w !== except && w.readyState === w.OPEN) w.send(data);
     };
-    const me = { id: randomBytes(6).toString("base64url"), c: null, cards: [], drag: null, cur: null,
+    const me = { id: randomBytes(6).toString("base64url"), c: null, cards: [], memos: [], drag: null, cur: null,
       tokens: LIMITS.burst, last: Date.now(), alive: true };
     const snapshot = {};
-    for (const p of peers.values()) if (p.c) snapshot[p.id] = { c: p.c, cards: p.cards, drag: p.drag, cur: p.cur };
+    for (const p of peers.values()) if (p.c) snapshot[p.id] = { c: p.c, cards: p.cards, memos: p.memos, drag: p.drag, cur: p.cur };
     peers.set(ws, me);
     ws.send(JSON.stringify({ t: "hello", peers: snapshot }));
 
@@ -117,8 +131,8 @@ export function attachRoom(server, { hasDeck }) {
       if (!msg) return;
       if (msg.t === "cards") {
         me.c = msg.c;
-        me.cards = msg.cards;
-        others(ws, JSON.stringify({ t: "cards", id: me.id, c: me.c, cards: me.cards }));
+        me.cards = msg.cards; me.memos = msg.memos;
+        others(ws, JSON.stringify({ t: "cards", id: me.id, c: me.c, cards: me.cards, memos: me.memos }));
       } else if (me.c) {
         me.drag = msg.drag;
         me.cur = msg.cur;

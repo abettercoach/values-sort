@@ -182,7 +182,7 @@ function finish(on) {
 }
 function startOver() {
   G2.confirmReset = false; G2.finish = false;
-  G2.me.placed = {}; G2.me.order = shuffle(G2.deck.map((_, i) => i));
+  G2.me.placed = {}; G2.me.memos = []; G2.edit = null; G2.me.order = shuffle(G2.deck.map((_, i) => i));
   save(); share(); showIntro(true);
   { const z = startZoom(); S.cam = { z, x: -W / 2 / z, y: -H / 2 / z }; } cameraMoved();
 }
@@ -256,8 +256,22 @@ function assemble() {
   const mine = Object.entries(G2.me.placed).sort((a, b) => (a[1].z || 0) - (b[1].z || 0));
   for (const [i, pl] of mine) {
     if (G2.drag?.i === Number(i)) continue;
-    const c = instance("me:" + i, Number(i)); placeCard(c, pl.x, pl.y, 1, turning(i, pl)); list.push(...c.all); stack.push(c);
+    const c = instance("me:" + i, Number(i));
+    if (G2.deal?.i === Number(i)) { // dealt from the deck: on its way out to its place
+      const D = G2.deal, t = easeOut(Math.min(1, (performance.now() - D.at) / DEAL_MS)), k = lerp(D.from[2], 1, t);
+      const x = lerp(D.from[0], pl.x + CARD / 2, t), y = lerp(D.from[1], pl.y + CARD / 2, t);
+      placeCard(c, x - (CARD * k) / 2, y - (CARD * k) / 2, k, turning(i, pl));
+    } else placeCard(c, pl.x, pl.y, 1, turning(i, pl));
+    list.push(...c.all); stack.push(c);
   }
+  // Notes: everyone else's, then yours, over the cards.
+  const memoLive = new Set();
+  for (const [peer, o] of G2.others) (o.memos || []).forEach((sh, k) => { const c = memoInstance(peer + ":memo:" + k); c.shape = sh; c.mine = false; placeMemo(c, sh[0] + MEMO / 2, sh[1] + MEMO / 2, MEMO, sh[2]); list.push(c.proxy); memoLive.add(c); });
+  for (const m of myMemos().slice().sort((a, b) => (a.z || 0) - (b.z || 0))) {
+    if (G2.drag?.m === m) continue;
+    const c = memoInstance("me:memo:" + m.id); c.m = m; c.mine = true; placeMemo(c, m.x + MEMO / 2, m.y + MEMO / 2, MEMO, m.rot || 0); list.push(c.proxy); memoLive.add(c);
+  }
+  for (const [k, c] of G2.memoInst) if (!memoLive.has(c) && c !== G2.drag?.mc && k !== "fly:memo") G2.memoInst.delete(k);
   // Cards no longer shown leave the board.
   const live = new Set(list);
   for (const [k, c] of G2.inst) if (!live.has(c.frame) && c !== G2.drag?.c && c !== G2.pileCard) G2.inst.delete(k);
@@ -283,8 +297,16 @@ function assemble() {
     if (at < 0) at = G2.pileCard ? ix(G2.pileCard.all.at(-1)) + 1 : hud.length; // on top
     hud.splice(Math.max(0, at), 0, ...c.all);
   }
+  // A note in hand, or on its way into the pad: near the pad, under its top sheet; else over everything.
+  const dm = G2.drag?.kind?.startsWith("memo") ? G2.drag : null;
+  let memoTop = [];
+  if (dm) { const c = dm.mc; c.m = dm.m; c.mine = true; placeMemo(c, dm.cx, dm.cy, dm.ss / S.cam.z, dm.rot); if (!(dm.hold > 0)) memoTop = [c.proxy]; } // near the pile: drawn with it, under the button
+  if (G2.memoFly) {
+    const P = memoFlyPose(), c = memoInstance("fly:memo"), [wx, wy] = toWorld(P.sx, P.sy);
+    c.m = { text: G2.memoFly.text, align: G2.memoFly.align }; c.mine = true; placeMemo(c, wx, wy, P.ss / S.cam.z, P.rot);
+  }
   // The card in your hand goes over everything, the pile included.
-  S.objects = [...list, ...hud, ...(G2.drag?.c && G2.drag.c !== held ? G2.drag.c.all : [])];
+  S.objects = [...list, ...hud, ...(G2.drag?.c && G2.drag.c !== held ? G2.drag.c.all : []), ...memoTop];
   G2.stack = G2.drag?.c ? [...stack, G2.drag.c] : stack;
   changedLive();
 }
@@ -464,7 +486,15 @@ function turning(i, pl) {
 function turnSoon() { requestAnimationFrame(() => { assemble(); if (G2.turns.size) turnSoon(); }); }
 const topZ = () => Math.max(0, ...Object.values(G2.me.placed).map((p) => p.z || 0)) + 1;
 
-function showIntro(on) { G2.introTo = on && ART ? 1 : 0; if (!on) metaShow("help"); /* on the board: where the instructions are */ if (on) G2.lit.clear(); else setTip(null); animate(); }
+function showIntro(on) {
+  G2.introTo = on && ART ? 1 : 0;
+  if (!on) metaShow("help"); // on the board: where the instructions are
+  // Leaving the landing for the board (the button, Escape) before any card has flown you in this visit:
+  // the same flight in, from far out to your spot.
+  if (!on && ART && G2.intro > 0.5 && !G2.landed && !G2.land) beginLanding();
+  if (on) G2.lit.clear(); else setTip(null);
+  animate();
+}
 
 // ---- pinch-zoom on touchscreens (#26) ------------------------------------------------------------
 
@@ -502,6 +532,23 @@ ov.addEventListener("pointerdown", (e) => {
   ov.setPointerCapture(e.pointerId);
   const sx = e.clientX, sy = e.clientY, [wx, wy] = toWorld(sx, sy);
   if (onHelp(sx, sy)) { metaDone("help"); showIntro(G2.introTo < 0.5); return; }
+  // Writing a note: a press anywhere but on it finishes.
+  const onEdit = G2.edit && memoAt(wx, wy) === G2.edit;
+  if (G2.edit && !onEdit) doneMemo();
+  if (onPad(sx, sy) && myMemos().length < MEMO_MAX) { // a blank note off the pad
+    const q = padGeom(), [cx, cy] = toWorld(q.cx, q.cy);
+    G2.drag = { kind: "memo-new", m: { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), text: "" }, mc: memoInstance("hand:memo"), sx, sy, off: [q.cx - sx, q.cy - sy], cx, cy, ss: q.s, rot: q.rot, moved: false, hold: 0, tilts: fanTilts() };
+    assemble(); return;
+  }
+  if (memoTime() || G2.introTo < 0.5) {
+    const m = memoAt(wx, wy);
+    if (m) {
+      m.z = Math.max(0, ...myMemos().map((x) => x.z || 0)) + 1; // brought to the top
+      const z = S.cam.z;
+      G2.drag = { kind: "memo", m, mc: memoInstance("hand:memo"), sx, sy, off: [(m.x + MEMO / 2 - wx) * z, (m.y + MEMO / 2 - wy) * z], cx: m.x + MEMO / 2, cy: m.y + MEMO / 2, ss: MEMO * S.cam.z, rot: m.rot || 0, moved: false, hold: 0, left: true, tilts: fanTilts() };
+      assemble(); return;
+    }
+  }
   if (ART && onNoticeDock(sx, sy)) {
     const c = takeNotice();
     if (G2.intro > 0.5) { // on the landing: in hand, from its corner
@@ -578,6 +625,16 @@ function dragTo(sx, sy) {
   if (Math.hypot(sx - d.sx, sy - d.sy) > 4 && !d.moved && d.kind === "ins" && d.ic.j === AB.firstStdJ) metaShow("pile");
   if (Math.hypot(sx - d.sx, sy - d.sy) > 4 && !d.moved) { d.moved = true; if (d.kind === "new" && !(ART && d.intro0 > 0.5)) showIntro(false); }
   if (d.kind === "ins") { const [lx, ly] = toLanding(sx, sy); d.ic.x = lx + d.off[0]; d.ic.y = ly + d.off[1]; assemble(); return; }
+  if (d.kind === "memo" || d.kind === "memo-new") {
+    // On screen: a board note's size away from the pad, the pad's size near it (and its turn).
+    d.ss0 ??= d.ss;
+    const q = padGeom(), padness = memoNearPad(d, sx, sy), rot0 = d.kind === "memo" ? d.m.rot || 0 : 0;
+    d.ss = lerp(MEMO * z, q.s, padness); d.rot = lerp(rot0, q.rot, padness);
+    const k = d.ss / d.ss0;
+    [d.cx, d.cy] = toWorld(sx + d.off[0] * k, sy + d.off[1] * k);
+    if (G2.edit === d.m && d.moved) doneMemo();
+    assemble(); return;
+  }
   if (d.kind === "lpan") { metaDone("explore"); G2.lcam = { ...d.lcam, x: d.lcam.x - (sx - d.sx) / d.lcam.z, y: d.lcam.y - (sy - d.sy) / d.lcam.z }; assemble(); return; }
   if (d.kind === "new" && ART && d.intro0 > 0.5) {
     // The first card off the deck: the farther it goes, the thinner the black and the nearer the
@@ -681,6 +738,26 @@ ov.addEventListener("pointerup", (e) => {
   if (e.pointerType === "touch") G2.primary = null;
   const d = G2.drag; G2.drag = null; ov.style.cursor = "default";
   if (!d) return;
+  if (d.kind === "memo-new") {
+    if (!d.moved) { assemble(); return; } // a click: nothing taken
+    // Let go over the pile, or brought back to it after leaving: it goes back in. Anywhere else it's put down,
+    // even close by.
+    if (d.left ? d.hold > 0 : onPad(e.clientX, e.clientY)) { memoAway(d); return; }
+    const m = d.m, z = Math.max(0, ...myMemos().map((x) => x.z || 0)) + 1;
+    Object.assign(m, { x: Math.round(d.cx - MEMO / 2), y: Math.round(d.cy - MEMO / 2), rot: TILT(), z });
+    myMemos().push(m); save(); share();
+    if (!G2.memoMeta && !G2.metaGone.has("memo")) { G2.memoMeta = m; metaShow("memo"); }
+    editMemo(m); return; // straight to writing on it
+  }
+  if (d.kind === "memo") {
+    if (d.moved && d.hold > 0) { memoAway(d); return; }
+    if (d.moved) { d.m.x = Math.round(d.cx - MEMO / 2); d.m.y = Math.round(d.cy - MEMO / 2); save(); share(); assemble(); return; }
+    // A click: write on it. A second click soon after: its words line up the next way (left, centre, right).
+    const now = performance.now(), dbl = G2.memoClick?.m === d.m && now - G2.memoClick.at < 400;
+    G2.memoClick = dbl ? null : { m: d.m, at: now };
+    if (dbl) { d.m.align = ((d.m.align || 0) + 1) % 3; save(); share(); }
+    editMemo(d.m); return;
+  }
   if (d.kind === "ins" && !d.moved && d.note) {
     const [x1, y1, r1] = noticeSpot();
     G2.note.glide = { x0: d.ic.x, y0: d.ic.y, r0: d.ic.rot, x1, y1, r1, t: 0 }; G2.note.outTo = 0; animate(); return;
@@ -695,10 +772,16 @@ ov.addEventListener("pointerup", (e) => {
   if (d.kind === "new" && ART && d.intro0 > 0.5) showIntro(false); // far enough: the rest of the way by itself
   if (d.kind === "new") {
     if (d.left && d.hold > 0) { backToDeck(d); save(); return; } // brought back: skipped, into the deck
-    if (!d.moved || onPile(e.clientX, e.clientY)) { assemble(); return; } // back onto the pile
+    const click = !d.moved && !(ART && d.intro0 > 0.5); // a click on the deck, on the board: it deals the card
+    if (!click && (!d.moved || onPile(e.clientX, e.clientY))) { assemble(); return; } // back onto the pile
     // Lands at its board size with a slight turn, like a card put down by hand.
     let s = CARD, cx = d.x + CARD * d.k / 2, cy = d.y + CARD * d.k / 2;
-    if (G2.land) { // let go while the view flies in: where it was on screen, in the view being landed in
+    if (click) {
+      const p = pileGeom(), [fx, fy] = toWorld(p.cx, p.cy);
+      [cx, cy] = dealSpot();
+      d.rot = p.rot;
+      G2.deal = { i: d.i, from: [fx, fy, p.s / CARD / S.cam.z], at: performance.now() }; dealSoon();
+    } else if (G2.land) { // let go while the view flies in: where it was on screen, in the view being landed in
       const T = G2.land.to, px = (cx - S.cam.x) * S.cam.z, py = (cy - S.cam.y) * S.cam.z;
       cx = T.x + px / T.z; cy = T.y + py / T.z;
     }
@@ -709,6 +792,8 @@ ov.addEventListener("pointerup", (e) => {
     if (G2.turnCard == null && hasMeaning(d.i) && !G2.metaGone.has("turn")) { // the first with a definition: tease its corner
       G2.turnCard = d.i; G2.tease = { i: d.i, at: performance.now() + TEASE_WAIT }; metaShow("turn"); requestRender();
     }
+    // The first card drawn (or the second, when the first says to turn it over): it can go back.
+    if (G2.discardCard == null && G2.turnCard !== d.i && !G2.metaGone.has("discard")) { G2.discardCard = d.i; metaShow("discard"); }
     if (G2.intro > 0) G2.lit.add(d.c); // put down during the landing: it was never under the black
     save();
   } else if (d.kind === "move" && d.moved && (d.hold > 0 || onPile(e.clientX, e.clientY))) { // the deck reached for it: it goes in
@@ -765,6 +850,7 @@ ov.addEventListener("dblclick", (e) => {
 addEventListener("keydown", (e) => {
   if (PRESET !== "play") return;
   e.stopImmediatePropagation();
+  if (memoInput && e.target === memoInput) { if (e.key === "Escape") doneMemo(); return; } // writing a note: the keys are the note's
   if (e.key === "Escape") { if (G2.finish) finish(false); else showIntro(false); }
   else if (e.key === "?") showIntro(true);
   else if ((e.metaKey || e.ctrlKey) && ["=", "+", "-", "0"].includes(e.key)) {
@@ -838,6 +924,7 @@ function flySoon() {
 }
 /** Your card d.i, dropped on the deck: off the board (for everyone), into the deck around the middle. */
 function backToDeck(d) {
+  metaDone("discard");
   const pl = G2.me.placed[d.i] || {}, k0 = d.k || 1, from = { cx: d.x + (CARD * k0) / 2, cy: d.y + (CARD * k0) / 2, k: k0, rot: d.rot ?? pl.rot ?? 0 };
   delete G2.me.placed[d.i]; G2.flipped.delete(d.i); G2.turns.delete(d.i);
   const left = remaining().filter((x) => x !== d.i), n = left.length;
@@ -846,6 +933,179 @@ function backToDeck(d) {
   G2.me.order = [...left, ...G2.me.order.filter((x) => x in G2.me.placed)];
   G2.fly = { i: d.i, c: cardInstance("fly", d.i), at: performance.now(), k, from, tilts: d.tilts, ...(() => { const r = reachOf(d); return { e0: r.e, v0: [r.dx, r.dy] }; })() };
   flySoon();
+}
+// ---- a click on the deck: the card is dealt out to a free spot nearby, between the deck and the middle.
+const DEAL_MS = 520;
+function dealSoon() {
+  requestAnimationFrame(() => { if (!G2.deal) return; if (performance.now() - G2.deal.at >= DEAL_MS) G2.deal = null; assemble(); if (G2.deal) dealSoon(); });
+}
+function dealSpot() {
+  const p = pileGeom(), z = S.cam.z, [tx, ty] = toWorld(lerp(p.cx, W / 2, 0.5), lerp(p.cy, H / 2, 0.5));
+  const taken = Object.entries(G2.me.placed).map(([, q]) => [q.x + CARD / 2, q.y + CARD / 2]);
+  for (const [, o] of G2.others) for (const [, x, y] of o.cards || []) taken.push([x + CARD / 2, y + CARD / 2]);
+  const m = 0.6 * CARD * z, onScreen = (x, y) => { const sx = (x - S.cam.x) * z, sy = (y - S.cam.y) * z; return sx > m && sx < W - m && sy > m && sy < H - m; };
+  // Clear of the cards on the board, and of the deck in the corner.
+  const clearOfDeck = (x, y) => Math.hypot((x - S.cam.x) * z - p.cx, (y - S.cam.y) * z - p.cy) > (p.s + CARD * z) * 0.55;
+  const free = (x, y) => clearOfDeck(x, y) && taken.every(([a, b]) => Math.hypot(a - x, b - y) > 1.05 * CARD);
+  for (let r = 0; r <= 8; r++) {
+    const n = Math.max(1, 8 * r);
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * 2 * Math.PI, x = tx + Math.cos(a) * r * 0.5 * CARD, y = ty + Math.sin(a) * r * 0.5 * CARD;
+      if (free(x, y) && (onScreen(x, y) || r > 6)) return [x, y];
+    }
+  }
+  return [tx, ty];
+}
+// ---- note cards: a note you write on and put on the board. Yours shows your words; everyone else sees
+// only lines where the words are (the room gets each line's length, never the text). Kept in your browser.
+// Taken off the pad by the help button; thrown away by dragging it back there.
+const MEMO = 216, MEMO_PAD = 20, MEMO_MAX = 30, MEMO_CHARS = 280, MEMO_SIZES = [40, 12];
+const MEMO_W = MEMO - 2 * MEMO_PAD;
+/** The notes pile, on screen: a small deck of blank notes right of the help button, a little lower and
+ *  running off the bottom of the screen; s is a note's side in it. */
+function padGeom() { const h = helpGeom(), u = h.u, s = 104 * u; return { u, cx: h.cx + 0.35 * h.r + s / 2, cy: H - 26 * u, r: s * 0.6, s, rot: 8 }; } // its left edge under the button
+function onPad(sx, sy) { if (!memoTime()) return false; const p = padGeom(), [lx, ly] = rotPt(sx, sy, p.cx, p.cy, -p.rot); return Math.abs(lx - p.cx) <= p.s * 0.55 && Math.abs(ly - p.cy) <= p.s * 0.55; }
+const MEMO_ALIGN = ["left", "center", "right"];
+const PAD_UNDER = [[6, 2, -5], [-6, -4, 3]]; // the notes under the top one: offset (screen units) and turn
+/** The notes pile: black notes, the top one with "T" and a caret on it, reaching out for a note held near. */
+function padArt() {
+  const q = padGeom(), u = q.u, R = padReach(), s = q.s, qq = (v) => Math.round(v * 100) / 100, items = [];
+  const note = (cx, cy, rot) => {
+    const box = { x: qq(cx - s / 2), y: qq(cy - s / 2), w: qq(s), h: qq(s), rotate: qq(rot) }, m = 3 * u;
+    items.push({ type: "rect", x: box.x - m, y: box.y - m, w: box.w + 2 * m, h: box.h + 2 * m, rotate: box.rotate, corner: 7 * u, swatch: "paper", knockout: true });
+    items.push({ type: "rect", ...box, corner: 5 * u, inks: { 0: 1 } });
+    items.push({ type: "rect", x: box.x + 3 * u, y: box.y + 3 * u, w: box.w - 6 * u, h: box.h - 6 * u, rotate: box.rotate, corner: 3 * u, stroke: 1.1 * u, swatch: "paper", knockout: true });
+  };
+  PAD_UNDER.forEach(([dx, dy, t], j) => note(q.cx + dx * u + R.dx * 0.15, q.cy + dy * u + R.dy * 0.15, q.rot + t + (R.tilts[j + 1] || 0) * R.e * 0.4));
+  const cx = q.cx + R.dx, cy = q.cy + R.dy - 0.12 * s * R.e, rot = q.rot + (R.tilts[0] || 0) * R.e;
+  note(cx, cy, rot);
+  // "T" and a caret beside it, in paper, a little above the middle (the bottom runs off the screen).
+  const [tx, ty] = rotPt(cx - s * 0.07, cy - s * 0.1, cx, cy, rot), [kx, ky] = rotPt(cx + s * 0.15, cy - s * 0.1, cx, cy, rot);
+  items.push({ type: "text", x: qq(tx - s / 2), y: qq(ty - s / 2), w: qq(s), h: qq(s), rotate: qq(rot), text: "T", font: "Sato", weight: 700, size: qq(s * 0.36), inset: 0, align: "center", verticalAlign: "middle", wrap: false, swatch: "paper", knockout: true });
+  items.push({ type: "rect", x: qq(kx - 0.9 * u), y: qq(ky - s * 0.19), w: qq(1.8 * u), h: qq(s * 0.38), rotate: qq(rot), swatch: "paper", knockout: true });
+  return { ...ARTWORK, items };
+}
+/** Notes are made and thrown away on the board, not on the landing or at the end. */
+const memoTime = () => G2.introTo < 0.5 && G2.intro < 0.5 && !G2.finish;
+const memoReachR = () => padGeom().r + 200 * screenUnit();
+/** A note's words set as large as they fit (MEMO_SIZES, down by 2s): { size, lines: [{ text, x, y, width }] }. */
+const MEMO_FIT = new Map();
+function memoFit(text) {
+  const t = text || "";
+  if (MEMO_FIT.has(t)) return MEMO_FIT.get(t);
+  let fit = { size: MEMO_SIZES[0], lines: [] };
+  if (t && AB.art?.layoutText) {
+    for (let size = MEMO_SIZES[0]; size >= MEMO_SIZES[1]; size -= 2) {
+      const lines = AB.art.layoutText(memoText(t, size)) || [];
+      fit = { size, lines };
+      if (lines.length * size * 1.25 <= MEMO - 2 * MEMO_PAD) break;
+    }
+    if (MEMO_FIT.size > 200) MEMO_FIT.clear();
+    MEMO_FIT.set(t, fit);
+  }
+  return fit;
+}
+const memoText = (text, size) => ({ type: "text", x: MEMO_PAD, y: MEMO_PAD, w: MEMO_W, h: MEMO - 2 * MEMO_PAD, text, font: "Sato", weight: 400, size, lineHeight: 1.25, inset: 0, inks: { 0: 1 } });
+/** What the room gets for one of your notes: place, turn, type size and each line's length (0–1 of the width). */
+function memoShape(m) { const f = memoFit(m.text); return [r1(m.x), r1(m.y), r1(m.rot || 0), f.size, f.lines.slice(0, 16).map((l) => Math.round(Math.min(1, l.width / MEMO_W) * 100) / 100), m.align || 0]; }
+/** A note's artwork, MEMO units square: paper, its edge, and your words (with a caret while you write) or,
+ *  for someone else's, a line where each of their lines is. */
+function memoArt(mine, text, shape, ink, caret, align = 0) {
+  // Black stock with a paper line just inside its edge (like the instruction cards); words in paper.
+  const items = [{ type: "rect", x: 0, y: 0, w: MEMO, h: MEMO, corner: 6, inks: { 0: ink } }, { type: "rect", x: 4, y: 4, w: MEMO - 8, h: MEMO - 8, corner: 3, stroke: 1.5, swatch: "paper", knockout: true }];
+  const lh = (size) => size * 1.25, H = MEMO - 2 * MEMO_PAD;
+  // Where a line of this width starts, and the first line's top, set in the middle.
+  const lineX = (w) => MEMO_PAD + [0, (MEMO_W - w) / 2, MEMO_W - w][align];
+  const top = (n, size) => MEMO_PAD + (H - n * lh(size)) / 2;
+  if (mine) {
+    const f = memoFit(text), nl = text.endsWith("\n"), n = Math.max(1, f.lines.length + (nl ? 1 : 0));
+    if (text) items.push({ ...memoText(text, f.size), align: MEMO_ALIGN[align], verticalAlign: "middle", swatch: "paper", knockout: true, inks: undefined });
+    if (caret) {
+      const last = f.lines.at(-1), size = f.size, w = last && !nl ? last.width : 0;
+      items.push({ type: "rect", x: lineX(w) + w + 2, y: top(n, size) + (n - 1) * lh(size) + size * 0.12, w: 2, h: size * 1.05, swatch: "paper", knockout: true });
+    }
+  } else {
+    const [, , , size, lines] = shape;
+    lines.forEach((w, i) => { if (w > 0) items.push({ type: "rect", x: lineX(w * MEMO_W), y: top(lines.length, size) + i * lh(size) + size * 0.42, w: w * MEMO_W, h: size * 0.38, corner: size * 0.19, swatch: "paper", knockout: true }); });
+  }
+  return { ...ARTWORK, items: [{ type: "frame", w: MEMO, h: MEMO, corner: 6, clip: true, items }] };
+}
+/** A note on the board: no objects of its own in the scene, only a stand-in that keeps its place in the drawing order. */
+G2.memoInst = new Map();
+function memoInstance(key) {
+  let c = G2.memoInst.get(key);
+  if (!c) { c = { key, memo: true, proxy: make({ t: "rect", x: 0, y: 0, w: 1, h: 1, noClip: true }) }; c.all = [c.proxy]; AB.owner?.set(c.proxy, c); G2.memoInst.set(key, c); }
+  return c;
+}
+function placeMemo(c, cx, cy, s, rot) { c.box = { cx, cy, s, rot }; return c; }
+const myMemos = () => (G2.me.memos ||= []);
+function memoAt(wx, wy) {
+  const ms = myMemos().slice().sort((a, b) => (b.z || 0) - (a.z || 0));
+  for (const m of ms) if (G2.drag?.m !== m && inCard({ cx: m.x + MEMO / 2, cy: m.y + MEMO / 2, s: MEMO, rot: m.rot || 0 }, wx, wy)) return m;
+  return null;
+}
+/** A note in hand near the pad: it takes the pad's size and turn, and the pad reaches out for it. */
+function memoNearPad(d, sx, sy) {
+  const p = padGeom(), r = Math.hypot(sx - p.cx, sy - p.cy), R = memoReachR();
+  if (r > R) d.left = true;
+  d.close = clamp01(1 - r / R); d.toCard = [sx - p.cx, sy - p.cy];
+  const hold = d.left && r < R ? 1 : 0;
+  if (hold !== d.hold || (hold === 0 && d.on > 0)) { d.hold = hold; reachSoon(d); }
+  return d.left ? ease(clamp01(1 - (r - p.r) / (200 * screenUnit()))) : 1 - ease(clamp01(r / (200 * screenUnit())));
+}
+/** The pad's sheets lifting toward a note held near it (reachOf), or settling after one went in. */
+function padReach() {
+  const F = G2.memoFly, d = G2.drag?.kind?.startsWith("memo") && (G2.drag.hold > 0 || G2.drag.on > 0) ? G2.drag : null;
+  if (F) { const r = 1 - easeOut(Math.min(1, (performance.now() - F.at) / FLY_MS)); return { e: F.e0 * r, dx: F.v0[0] * r, dy: F.v0[1] * r, tilts: F.tilts }; }
+  if (d) return { ...reachOf(d), tilts: d.tilts };
+  return { e: 0, dx: 0, dy: 0, tilts: [] };
+}
+/** A note's way into the pad after you let go of it near there, on screen. */
+function memoFlyPose() {
+  const F = G2.memoFly, p = padGeom(), m = easeOut(Math.min(1, (performance.now() - F.at) / FLY_MS / 0.7));
+  return { sx: lerp(F.from.sx, p.cx, m), sy: lerp(F.from.sy, p.cy, m), ss: lerp(F.from.ss, p.s, m), rot: lerp(F.from.rot, p.rot, m) };
+}
+function memoFlySoon() {
+  const step = () => { if (!G2.memoFly) return; if (performance.now() - G2.memoFly.at >= FLY_MS) G2.memoFly = null; assemble(); if (G2.memoFly) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+/** Your note, let go near the pad: it goes in, and it's gone. */
+function memoAway(d) {
+  metaDone("memo");
+  const z = S.cam.z, r = reachOf(d);
+  G2.memoFly = { from: { sx: (d.cx - S.cam.x) * z, sy: (d.cy - S.cam.y) * z, ss: d.ss, rot: d.rot }, at: performance.now(), e0: r.e, v0: [r.dx, r.dy], tilts: d.tilts, text: d.m.text, align: d.m.align };
+  G2.me.memos = myMemos().filter((m) => m !== d.m);
+  if (G2.edit === d.m) G2.edit = null;
+  save(); share(); memoFlySoon();
+}
+// Writing: a hidden text field over the note takes the typing (and brings up a phone's keyboard).
+let memoInput = null;
+function editMemo(m) {
+  if (!memoInput) {
+    memoInput = document.createElement("textarea");
+    memoInput.setAttribute("aria-label", "note");
+    memoInput.maxLength = MEMO_CHARS;
+    Object.assign(memoInput.style, { position: "fixed", opacity: "0", fontSize: "16px", width: "1px", height: "1px", border: "0", padding: "0", resize: "none", zIndex: "-1" });
+    document.body.append(memoInput);
+    memoInput.addEventListener("input", () => { if (!G2.edit) return; G2.edit.text = memoInput.value.slice(0, MEMO_CHARS); memoInput.setSelectionRange(memoInput.value.length, memoInput.value.length); assemble(); save(); share(); });
+    memoInput.addEventListener("blur", () => { if (G2.edit) doneMemo(); });
+  }
+  G2.edit = m;
+  const z = S.cam.z;
+  Object.assign(memoInput.style, { left: (m.x - S.cam.x) * z + "px", top: (m.y - S.cam.y) * z + "px" });
+  memoInput.value = m.text || "";
+  memoInput.focus({ preventScroll: true });
+  memoInput.setSelectionRange(memoInput.value.length, memoInput.value.length);
+  assemble();
+}
+/** Done writing: an empty note goes away. */
+function doneMemo() {
+  const m = G2.edit;
+  if (!m) return;
+  G2.edit = null;
+  if (memoInput && document.activeElement === memoInput) memoInput.blur();
+  if (!(m.text || "").trim()) G2.me.memos = myMemos().filter((x) => x !== m);
+  assemble(); save(); share();
 }
 // ---- landing on the board: the first card off the deck each visit starts the view far out over the room;
 // once the black is half gone, it flies in to where you'll start: your own cards if you have some here,
@@ -1085,7 +1345,7 @@ function save() {
   G2.me.savedAt = Date.now();
   // Cards are saved by their value's id, not their place in the deck, so a sort survives the deck changing.
   const id = (i) => G2.deck[i].id, me = G2.me;
-  const st = { by: "id", color: me.color, order: me.order.map(id), placed: Object.fromEntries(Object.entries(me.placed).map(([i, p]) => [id(i), p])), savedAt: me.savedAt };
+  const st = { by: "id", color: me.color, order: me.order.map(id), placed: Object.fromEntries(Object.entries(me.placed).map(([i, p]) => [id(i), p])), memos: (me.memos || []).map(({ id, x, y, rot, z, text, align }) => ({ id, x, y, rot, z, text, align })), savedAt: me.savedAt };
   try { localStorage.setItem(STORE_KEY, JSON.stringify(st)); } catch {}
 }
 /** Value id -> its place in the deck you're dealt. */
@@ -1100,8 +1360,10 @@ function share() {
   if (!G2.ws) return;
   // Bottom to top: others draw your cards in this order, so a card you bring forward is on top for them too.
   const cards = Object.entries(G2.me.placed).sort((a, b) => (a[1].z || 0) - (b[1].z || 0)).filter(([i]) => G2.drag?.i !== Number(i) || G2.drag.kind !== "move").map(([i, p]) => [G2.deck[i].id, r1(p.x), r1(p.y), r1(p.rot || 0), p.hl ? 1 : 0]);
-  const key = G2.me.color + JSON.stringify(cards);
-  if (key !== G2.sentCards) { G2.sentCards = key; send({ t: "cards", c: G2.me.color, cards }); }
+  // Your notes: where they are and the length of each line, never the words.
+  const memos = myMemos().slice().sort((a, b) => (a.z || 0) - (b.z || 0)).filter((m) => G2.drag?.m !== m && (m.text || "").trim()).map(memoShape);
+  const key = G2.me.color + JSON.stringify(cards) + JSON.stringify(memos);
+  if (key !== G2.sentCards) { G2.sentCards = key; send({ t: "cards", c: G2.me.color, cards, memos }); }
   sendMove();
 }
 function sendMove() {
@@ -1115,7 +1377,7 @@ function sendMove() {
 }
 function fresh() {
   const order = shuffle(G2.deck.map((_, i) => i));
-  return { color: PALETTE[Math.floor(Math.random() * PALETTE.length)][1], order, placed: {}, savedAt: 0 };
+  return { color: PALETTE[Math.floor(Math.random() * PALETTE.length)][1], order, placed: {}, memos: [], savedAt: 0 };
 }
 function adopt(st) {
   if (!st || !Array.isArray(st.order)) return false;
@@ -1136,7 +1398,9 @@ function adopt(st) {
     if (st.order.length !== G2.deck.length) return false;
     order = st.order.slice(); placed = JSON.parse(JSON.stringify(st.placed || {}));
   }
-  G2.me = { color: st.color || fresh().color, order, placed, savedAt: st.savedAt || 0 };
+  const memos = (Array.isArray(st.memos) ? st.memos : []).filter((m) => m && typeof m.text === "string" && [m.x, m.y].every(Number.isFinite)).slice(0, MEMO_MAX)
+    .map((m) => ({ id: String(m.id || Math.random().toString(36).slice(2)), x: m.x, y: m.y, rot: Number(m.rot) || 0, z: Number(m.z) || 0, text: m.text.slice(0, MEMO_CHARS), align: [0, 1, 2].includes(m.align) ? m.align : 0 }));
+  G2.me = { color: st.color || fresh().color, order, placed, memos, savedAt: st.savedAt || 0 };
   return true;
 }
 
@@ -1229,6 +1493,14 @@ function placeArt(key, artwork, at, srcKey) {
   AB.placed.set(key, pl); AB.src.set(key, srcKey); AB.at.set(key, atKey);
   return pl;
 }
+/** Draws a note (its stand-in's place in the order decides where it goes). */
+function placeMemoArt(c) {
+  const z = S.cam.z, b = c.box, sc = (b.s / MEMO) * z, caret = c.mine && G2.edit === c.m;
+  const ink = c.key.startsWith("fly:") || G2.drag?.mc === c ? 1 : Math.round((1 - ease(G2.intro)) * (c.mine ? 1 : OTHERS_INK) * 40) / 40;
+  const align = (c.mine ? c.m?.align : c.shape?.[5]) || 0;
+  const src = c.mine ? `m:${ink}:${caret}:${align}:${c.m.text}` : `o:${ink}:${JSON.stringify(c.shape)}`;
+  return placeArt("memo:" + c.key, memoArt(c.mine, c.m?.text || "", c.shape, ink, caret, align), { x: (b.cx - S.cam.x) * z - (MEMO / 2) * sc, y: (b.cy - S.cam.y) * z - (MEMO / 2) * sc, scale: sc, rotate: b.rot || 0 }, src);
+}
 function drawArt() {
   if (!AB.ready) return;
   if (AB.art?.press !== press) {
@@ -1259,6 +1531,7 @@ function drawArt() {
     if (!c) { run.push(o); continue; }
     if (seen.has(c) || !c.box) continue;
     seen.add(c); flush();
+    if (c.memo) { used.add("memo:" + c.key); order.push(placeMemoArt(c)); continue; }
     const b = c.box, s = (b.s / CARD) * z, key = "card:" + cardId(c) + ":" + c.i;
     used.add(key);
     // The artwork turns about its root frame's center, at (CARD / 2, CARD / 2) in card units.
@@ -1612,6 +1885,11 @@ function placeLanding(order, used) {
     const d = noticeDock(), k = d.side / CARD, n = noticeArt();
     put("note", n.art, { x: d.x - (CARD / 2) * k, y: d.y - (CARD / 2) * k, scale: k, rotate: d.rot }, n.text);
   }
+  // The notes pile, under the button.
+  if (memoTime() || G2.memoFly || G2.drag?.kind?.startsWith("memo")) { const pa = padArt(); put("memopad", pa, { x: 0, y: 0 }, JSON.stringify(pa)); }
+  // A note held near the pile, or on its way into it: over the pile, under the button.
+  const near = G2.drag?.kind?.startsWith("memo") && G2.drag.hold > 0 ? G2.drag.mc : null;
+  for (const c of [near, G2.memoFly && G2.memoInst.get("fly:memo")]) if (c?.box) { used.add("memo:" + c.key); order.push(placeMemoArt(c)); }
   const art = buttonArt(G2.intro);
   put("button", art, { x: 0, y: 0 }, JSON.stringify(art));
 }
@@ -1633,9 +1911,24 @@ const META = [
   { key: "pile", parts: [{ text: "drag to play", edge: "top", align: "end" }], on: () => (G2.top ? pileGeom() : null), gap: 0.06, after: true },
   // The first card with a definition put down: along its bottom edge, up to the corner, until a card is turned over.
   { key: "turn", parts: [{ text: "turn over for definition", edge: "bottom", align: "end" }], on: () => { const i = G2.turnCard, g = i != null && i in G2.me.placed && cornerGeom(i); return g ? { cx: g.cx, cy: g.cy, s: g.s, rot: g.rot } : null; }, gap: 0.02, size: () => 12 * screenUnit(), after: true, board: true },
+  // The first card drawn (the second, if the first has "turn over"): along its top, until a card goes back.
+  { key: "discard", parts: [{ text: "discard by dragging back to deck", edge: "top", align: "start" }], on: () => cardPose(G2.discardCard), gap: 0.02, size: () => 12 * screenUnit(), after: true, board: true },
+  // The first note: along its top, until a note goes back.
+  { key: "memo", parts: [{ text: "discard to remove", edge: "top", align: "start" }], on: () => memoPose(G2.memoMeta), gap: 0.03, size: () => 12 * screenUnit(), after: true, board: true },
   // The help button, on the board: over it, once the landing is first left, until it's first clicked.
   { key: "help", parts: [{ text: "instructions", edge: "arc", at: 15 }], on: () => { const h = helpGeom(); return { cx: h.cx, cy: h.cy, s: 2 * h.r, rot: 0 }; }, gap: 0.04, size: () => 13 * screenUnit(), after: true, board: true },
 ];
+/** One of your cards on the board, on screen: { cx, cy, s, rot }, or null (not on the board, or in hand). */
+function cardPose(i) {
+  const b = i != null && i in G2.me.placed && G2.drag?.i !== i && G2.inst.get("me:" + i)?.box, z = S.cam.z;
+  return b ? { cx: (b.cx - S.cam.x) * z, cy: (b.cy - S.cam.y) * z, s: b.s * z, rot: b.rot || 0 } : null;
+}
+/** One of your notes, on screen, or null. */
+function memoPose(m) {
+  if (!m || !myMemos().includes(m) || G2.drag?.m === m) return null;
+  const z = S.cam.z;
+  return { cx: (m.x + MEMO / 2 - S.cam.x) * z, cy: (m.y + MEMO / 2 - S.cam.y) * z, s: MEMO * z, rot: m.rot || 0 };
+}
 /** An instruction card on the landing's pile, on screen: { cx, cy, s, rot }, or null. */
 function insPose(j) {
   const c = j >= 0 && G2.ins?.find((c) => c.j === j);
@@ -1867,6 +2160,8 @@ const okColor = (c) => (typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? c :
 // doesn't have (their deck is newer or older than yours) is left out.
 const okCards = (a) => (Array.isArray(a) ? a.filter((x) => Array.isArray(x) && deckIndex().has(x[0]) && x.slice(1, 4).every(Number.isFinite)).slice(0, G2.deck.length).map((x) => [deckIndex().get(x[0]), ...x.slice(1)]) : []);
 const okDrag = (d) => (Array.isArray(d) && deckIndex().has(d[0]) && d.slice(1, 5).every(Number.isFinite) ? [deckIndex().get(d[0]), ...d.slice(1)] : null);
+const okMemos = (a) => (Array.isArray(a) ? a.filter((x) => Array.isArray(x) && x.slice(0, 4).every(Number.isFinite) && Array.isArray(x[4]) && x[4].every(Number.isFinite)).slice(0, MEMO_MAX)
+  .map((x) => [x[0], x[1], x[2], Math.max(MEMO_SIZES[1], Math.min(MEMO_SIZES[0], x[3])), x[4].slice(0, 16).map((w) => Math.max(0, Math.min(1, w))), [0, 1, 2].includes(x[5]) ? x[5] : 0]) : []);
 const okCur = (c) => (Array.isArray(c) && c.length === 2 && c.every(Number.isFinite) ? c : null);
 
 /**
@@ -1886,12 +2181,12 @@ function onRoom(m) {
   if (!m || typeof m !== "object") return;
   if (m.t === "hello" && m.peers && typeof m.peers === "object") {
     G2.others.clear();
-    for (const [id, p] of Object.entries(m.peers)) if (p) G2.others.set(id, { color: okColor(p.c), cards: okCards(p.cards), drag: okDrag(p.drag), cur: okCur(p.cur) });
+    for (const [id, p] of Object.entries(m.peers)) if (p) G2.others.set(id, { color: okColor(p.c), cards: okCards(p.cards), memos: okMemos(p.memos), drag: okDrag(p.drag), cur: okCur(p.cur) });
     freeInk();
   } else if (typeof m.id !== "string") return;
   else if (m.t === "cards") {
     const o = G2.others.get(m.id) || { drag: null, cur: null };
-    G2.others.set(m.id, { ...o, color: okColor(m.c), cards: okCards(m.cards) });
+    G2.others.set(m.id, { ...o, color: okColor(m.c), cards: okCards(m.cards), memos: okMemos(m.memos) });
   } else if (m.t === "move") {
     const o = G2.others.get(m.id);
     if (!o) return;
