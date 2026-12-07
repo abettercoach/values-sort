@@ -1046,6 +1046,9 @@ function drawArt() {
   }
   flush();
   if (!landing) placeLanding(order, used);
+  // The lifted corner's flap, over its card (last: a card being pressed is drawn over everything else).
+  const ci = cornerCard(), fold = ci !== null && cornerArt(ci);
+  if (fold) { used.add("corner"); order.push(placeArt("corner", fold, { x: 0, y: 0 }, JSON.stringify(fold))); }
   for (const [k, pl] of AB.placed) if (!used.has(k)) { pl.remove(); AB.placed.delete(k); AB.src.delete(k); AB.at.delete(k); }
   // Reordered only when the order changed.
   if (order.length !== AB.order.length || order.some((pl, i) => pl !== AB.order[i])) { AB.art.order(order); AB.order = order; }
@@ -1362,9 +1365,6 @@ function placeLanding(order, used) {
     const label = G2.ilink && G2.intro > 0.5 && !dragging ? linkLabel(G2.ilink) : null;
     if (label) put("linkLabel", label, { x: 0, y: 0 }, JSON.stringify(label));
   }
-  // The lifted corner on your card, if it has a definition.
-  const ci = cornerCard(), fold = ci !== null && cornerArt(ci);
-  if (fold) put("corner", fold, { x: 0, y: 0 }, JSON.stringify(fold));
   // "Not yours": on someone else's card that was pressed, along its top, fading after a while.
   const nope = nopeArt();
   if (nope) put("nope", nope, { x: 0, y: 0 }, JSON.stringify(nope));
