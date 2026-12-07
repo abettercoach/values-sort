@@ -21,7 +21,8 @@ test("an instruction card opens in the editor, and its words save as they're typ
   const page = await newPage(app.browser);
   await openCard(page, 0);
   assert.equal(await page.textContent("#e-name"), "instruction card 1");
-  assert.ok(!(await page.isVisible("#e-tabs")), "no style and layers tabs");
+  assert.equal(await page.textContent('#e-tabs [data-tab="style"]'), "card", "a lone card tab");
+  assert.ok(!(await page.isVisible("#e-tabs [data-tab=layers]")), "no layers tab");
   await block(page, 0).fill("Sort each card into one of three piles.");
   await block(page, 0).press("Tab"); // leaving the field keeps it
   await saved(page);

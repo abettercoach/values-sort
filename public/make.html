@@ -246,7 +246,10 @@
   .echips button, .eicons button, #e-panel button.t { font: 400 12px/1 "IBM Plex Mono", monospace; color: var(--paper); background: none; border: 1.5px solid #f5f0e466; border-radius: 5px; padding: 6px 9px; cursor: pointer; }
   .echips button.on, .echips button:hover, .eicons button:hover, #e-panel button.t:hover { background: var(--paper); color: var(--black); border-color: var(--paper); }
   #e-panel button.t:disabled { opacity: 0.35; pointer-events: none; }
-  #editor.ins #e-rail > *, #editor.ins #e-tabs { visibility: hidden; }
+  /* An instruction card has no tools and no layers: its panel is the card's, under a lone "card" tab where the card editor's is. */
+  #editor.ins #e-rail > *, #editor.ins #e-tabs [data-tab=layers] { visibility: hidden; }
+  #editor.ins #e-tabs button { pointer-events: none; }
+  #editor.ins #e-tabs [data-tab=style] { color: var(--paper); border-bottom-color: var(--paper); }
   #e-panel textarea[data-block], #e-panel textarea[data-tip] { font: 400 15px/1.4 "Space Grotesk", sans-serif; }
   #e-panel .eblock, #e-panel .etip { margin-bottom: 6px; }
   #e-panel input.eword { width: 100%; font: 400 22px/1.2 "Fraunces", serif; color: var(--paper); background: transparent; border: 1.5px solid #f5f0e466; border-radius: 5px; padding: 6px 8px; margin-bottom: 4px; }
