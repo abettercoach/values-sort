@@ -2120,13 +2120,15 @@ function metaHints(a) {
       const [x, y] = rotPt(g.cx + nx * off, g.cy + ny * off, g.cx, g.cy, g.rot);
       const box = { x: x - g.s / 2, y: y - ht / 2, w: g.s, h: ht, rotate: g.rot + turn, text: pt.text, font: "Sato", weight: 400, italic: true, size, inset: 2, align: pt.align === "end" ? "right" : pt.align === "center" ? "center" : "left", wrap: false }; // turned, a line's left is where it starts reading
       if (h.board) { items.push(...boardInk(box, seen, size)); continue; }
-      // Paper showing through the black; fading, the black comes back over it.
+      // Paper showing through the black, in a black outline (so it reads where it crosses a card); fading,
+      // the black comes back over it and the outline goes.
+      items.push({ type: "text", ...box, outline: { width: Math.max(2, size * 0.3), swatch: "landOutline", only: true } });
       items.push({ type: "text", ...box, swatch: "paper", knockout: true });
       if (f > 0) items.push({ type: "text", ...box, inks: { [S.press.drums.length]: Math.round(a * f * 1000) / 1000 } });
     }
     // The board's labels: every paper gap first, then all the black type, so no letter's gap cuts into its neighbour.
     const paper = items.filter((o) => o.swatch === "paper" && h.board), rest = items.filter((o) => !(o.swatch === "paper" && h.board));
-    const art = roundArt({ ...ARTWORK, items: [...paper, ...rest] });
+    const art = roundArt({ ...ARTWORK, swatches: { landOutline: { inks: { [S.press.drums.length]: Math.round(a * (1 - f) * 1000) / 1000 } } }, items: [...paper, ...rest] });
     out.push({ key: h.key, art, at, src: JSON.stringify(art) });
   }
   return out;
