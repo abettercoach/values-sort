@@ -892,7 +892,7 @@ ov.addEventListener("dblclick", (e) => {
 addEventListener("keydown", (e) => {
   if (PRESET !== "play") return;
   e.stopImmediatePropagation();
-  if (memoInput && e.target === memoInput) { if (e.key === "Escape") doneMemo(); return; } // writing a note: the keys are the note's
+  if (memoInput && e.target === memoInput) { if (e.key === "Escape") doneMemo(); else memoArrow(e); return; } // writing a note: the keys are the note's
   if (e.key === "Escape") { if (G2.sel) { G2.sel = null; assemble(); } else if (G2.finish) finish(false); else showIntro(false); }
   else if (e.key === "?") showIntro(true);
   else if ((e.metaKey || e.ctrlKey) && ["=", "+", "-", "0"].includes(e.key)) {
@@ -1087,6 +1087,42 @@ function breakLong(t, size) {
     return out.join("\n");
   });
 }
+/** Where each laid-out line of a note starts and ends in its text as set (memoFit's text, with the breaks
+ *  inside long words), and which index of that text each index of the note's own text is. */
+function memoLines(text) {
+  const f = memoFit(text), set = f.text, spans = [];
+  let idx = 0;
+  f.lines.forEach((l, li) => {
+    if (li) { if (set[idx] === "\n") idx++; else while (idx < set.length && /[^\S\n]/.test(set[idx])) idx++; }
+    spans.push([idx, idx + l.text.length]); idx += l.text.length;
+  });
+  const to = [], from = [];
+  for (let i = 0, j = 0; i <= text.length; i++, j++) {
+    while (j < set.length && set[j] === "\n" && text[i] !== "\n") { from[j] = i; j++; } // a break added inside a long word
+    to[i] = j; from[j] = i;
+  }
+  return { f, set, spans, to, from };
+}
+const memoWidth = (t, size) => (t ? AB.art.layoutText({ ...memoText(t, size), w: 1e5, wrap: false })?.[0]?.width ?? 0 : 0);
+/** The caret at index i of a note's text: its line and how far along it. */
+function memoCaretAt(text, i) {
+  if (!text || !AB.art?.layoutText) return { li: 0, x: 0 };
+  const { f, set, spans, to } = memoLines(text), j = to[Math.min(i, text.length)] ?? set.length;
+  let li = 0;
+  spans.forEach(([a], k) => { if (a <= j) li = k; });
+  const [a, b] = spans[li] || [0, 0];
+  return { li, x: memoWidth(set.slice(a, Math.min(j, b)), f.size) };
+}
+/** Up or down a line in a note: the index nearest the same distance along the line above or below, or null. */
+function memoCaretLine(text, i, dir) {
+  if (!text || !AB.art?.layoutText) return null;
+  const at = memoCaretAt(text, i), { f, set, spans, from } = memoLines(text), span = spans[at.li + dir];
+  if (!span) return dir < 0 ? 0 : text.length;
+  const [a, b] = span;
+  let best = a, d = Infinity;
+  for (let j = a; j <= b; j++) { const e = Math.abs(memoWidth(set.slice(a, j), f.size) - at.x); if (e < d) { d = e; best = j; } }
+  return from[best] ?? text.length;
+}
 const memoText = (text, size) => ({ type: "text", x: MEMO_PAD, y: MEMO_PAD, w: MEMO_W, h: MEMO - 2 * MEMO_PAD, text, font: "Sato", weight: 400, size, lineHeight: 1.25, inset: 0, inks: { 0: 1 } });
 /** What the room gets for one of your notes: place, turn, type size and each line's length (0–1 of the width). */
 function memoShape(m) { const f = memoFit(m.text); return [r1(m.x), r1(m.y), r1(m.rot || 0), f.size, f.lines.slice(0, 16).map((l) => Math.round(Math.min(1, l.width / MEMO_W) * 100) / 100), m.align || 0]; }
@@ -1102,9 +1138,10 @@ function memoArt(mine, text, shape, ink, caret, align = 0) {
   if (mine) {
     const f = memoFit(text), nl = text.endsWith("\n"), n = Math.max(1, f.lines.length + (nl ? 1 : 0));
     if (text) items.push({ ...memoText(f.text, f.size), align: MEMO_ALIGN[align], verticalAlign: "middle", swatch: "paper", knockout: true, inks: undefined });
-    if (caret) {
-      const last = f.lines.at(-1), size = f.size, w = last && !nl ? last.width : 0;
-      items.push({ type: "rect", x: lineX(w) + w + 2, y: top(n, size) + (n - 1) * lh(size) + size * 0.12, w: 2, h: size * 1.05, swatch: "paper", knockout: true });
+    if (caret !== false && caret != null) {
+      const size = f.size, at = memoCaretAt(text, caret === true ? text.length : caret), ln = Math.max(1, f.lines.length);
+      const w = f.lines[at.li]?.width ?? 0;
+      items.push({ type: "rect", x: lineX(w) + at.x + 1, y: top(ln, size) + at.li * lh(size) + size * 0.12, w: 2, h: size * 1.05, swatch: "paper", knockout: true });
     }
   } else {
     const [, , , size, lines] = shape;
@@ -1192,7 +1229,10 @@ function editMemo(m) {
     memoInput.maxLength = MEMO_CHARS;
     Object.assign(memoInput.style, { position: "fixed", opacity: "0", fontSize: "16px", width: "1px", height: "1px", border: "0", padding: "0", resize: "none", zIndex: "-1" });
     document.body.append(memoInput);
-    memoInput.addEventListener("input", () => { if (!G2.edit) return; G2.edit.text = memoInput.value.slice(0, MEMO_CHARS); memoInput.setSelectionRange(memoInput.value.length, memoInput.value.length); assemble(); save(); share(); });
+    memoInput.addEventListener("input", () => { if (!G2.edit) return; G2.edit.text = memoInput.value.slice(0, MEMO_CHARS); memoCaretMoved(); assemble(); save(); share(); });
+    // The caret follows the cursor (arrows, Home, End…); up and down go by the note's own lines.
+    for (const ev of ["keyup", "select", "pointerup"]) memoInput.addEventListener(ev, memoCaretMoved);
+    document.addEventListener("selectionchange", () => { if (document.activeElement === memoInput) memoCaretMoved(); });
     memoInput.addEventListener("blur", () => { if (G2.edit) doneMemo(); });
   }
   G2.edit = m;
@@ -1201,7 +1241,21 @@ function editMemo(m) {
   memoInput.value = m.text || "";
   memoInput.focus({ preventScroll: true });
   memoInput.setSelectionRange(memoInput.value.length, memoInput.value.length);
+  G2.memoCaret = memoInput.value.length;
   assemble();
+}
+/** Up and down while writing: by the note's own lines (the hidden field's are not the note's). */
+function memoArrow(e) {
+  if (!G2.edit || (e.key !== "ArrowUp" && e.key !== "ArrowDown") || e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return;
+  const i = memoCaretLine(G2.edit.text || "", memoInput.selectionStart, e.key === "ArrowUp" ? -1 : 1);
+  if (i == null) return;
+  e.preventDefault(); memoInput.setSelectionRange(i, i); memoCaretMoved();
+}
+/** The cursor in the hidden field moved: the caret on the note goes with it. */
+function memoCaretMoved() {
+  if (!G2.edit || !memoInput) return;
+  const i = memoInput.selectionEnd;
+  if (G2.memoCaret !== i) { G2.memoCaret = i; assemble(); }
 }
 /** Done writing: an empty note goes away. */
 function doneMemo() {
@@ -1652,7 +1706,7 @@ function placeArt(key, artwork, at, srcKey) {
 }
 /** Draws a note (its stand-in's place in the order decides where it goes). */
 function placeMemoArt(c) {
-  const z = S.cam.z, b = c.box, sc = (b.s / MEMO) * z, caret = c.mine && G2.edit === c.m;
+  const z = S.cam.z, b = c.box, sc = (b.s / MEMO) * z, caret = c.mine && G2.edit === c.m ? Math.min(G2.memoCaret ?? Infinity, (c.m.text || "").length) : false;
   const ink = c.key.startsWith("fly:") || G2.drag?.mc === c ? 1 : Math.round((1 - ease(G2.intro)) * (c.mine ? 1 : OTHERS_INK) * 40) / 40;
   const align = (c.mine ? c.m?.align : c.shape?.[5]) || 0;
   const src = c.mine ? `m:${ink}:${caret}:${align}:${c.m.text}` : `o:${ink}:${JSON.stringify(c.shape)}`;
