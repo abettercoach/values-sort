@@ -67,6 +67,7 @@ const G2 = {
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const ease = (t) => t * t * (3 - 2 * t);
+const easeOut = (t) => 1 - (1 - t) ** 3;
 const clamp01 = (t) => Math.max(0, Math.min(1, t));
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 function rotPt(x, y, cx, cy, deg) {
@@ -147,12 +148,12 @@ function pinned(src, u, ax, ay, rx = 0, ry = 0, rot = 0, pcx = 0, pcy = 0) {
   return o;
 }
 
-const remaining = () => G2.me.order.filter((i) => !(i in G2.me.placed) && !(G2.drag?.fromPile && G2.drag.i === i));
+const remaining = () => G2.me.order.filter((i) => !(i in G2.me.placed) && !(G2.drag?.fromPile && G2.drag.i === i) && G2.fly?.i !== i);
 function pileGeom() {
   const u = screenUnit(), s = 344 * u;
   // On the landing the deck peeks up from the corner; hovering it, or leaving the landing, brings it up.
   const up = ART ? Math.max(G2.deckUp, 1 - G2.intro) : 1;
-  return { u, cx: W - 180 * u, cy: H - 178 * u + (1 - up) * s * 0.62, s, rot: -12.2 };
+  return { u, cx: W - 180 * u, cy: H - 178 * u + (1 - up) * s * 0.62 - 0.04 * s * deckFan().e, s, rot: -12.2 };
 }
 /** Which link of the end card is under a screen point. */
 function endLinkAt(sx, sy) {
@@ -196,12 +197,20 @@ function layoutHUD() {
   const pileSrc = sc.pile.slice(0, 4); // stipple, lines, wood, crosshatch, from the sketch
   const under = Math.min(4, Math.max(0, left.length - 1));
   const pc = [1088 + 172, 550 + 172]; // the sketch's pile centre
-  pileSrc.slice(0, under).forEach((src, j) => keep("under" + j, pinned(src, u, p.cx, p.cy, pc[0], pc[1])));
+  // Opening for a card coming back: the layers above the gap lift and fan, the ones below spread a little.
+  const L = under + (left.length ? 1 : 0), F = deckFan(), above = F.above(left.length, L);
+  const shift = (idx) => { // idx: 0 the bottom layer, L - 1 the top card
+    const fromTop = L - 1 - idx;
+    const tilt = F.tilts[fromTop] || 0;
+    if (fromTop < above) { const f = 1 - 0.25 * fromTop; return { dx: F.dx * f, dy: F.dy * f - 0.1 * p.s * F.e, drot: tilt * F.e }; }
+    return { dx: F.dx * 0.12, dy: F.dy * 0.12 + 0.015 * p.s * F.e, drot: tilt * 0.35 * F.e };
+  };
+  pileSrc.slice(0, under).forEach((src, j) => { const o = pinned(src, u, p.cx, p.cy, pc[0], pc[1]), m = shift(j); o.x += m.dx / z; o.y += m.dy / z; o.rot = (o.rot || 0) + m.drot; keep("under" + j, o); });
   if (left.length) {
     // The top card knocks out the pile under it with a negative trap: a ring of bare paper.
-    const s = p.s / z, [cx, cy] = sw2w(p.cx, p.cy);
-    keep("cut", { t: "rect", x: cx - s / 2, y: cy - s / 2, w: s, h: s, r: 8 * s / CARD, rot: p.rot, sw: "paper", trap: -0.7, noClip: true });
-    G2.top = { i: left[0], cx, cy, k: s / CARD, rot: p.rot };
+    const m = shift(L - 1), s = p.s / z, [cx0, cy0] = sw2w(p.cx, p.cy), cx = cx0 + m.dx / z, cy = cy0 + m.dy / z, rot = p.rot + m.drot;
+    keep("cut", { t: "rect", x: cx - s / 2, y: cy - s / 2, w: s, h: s, r: 8 * s / CARD, rot, sw: "paper", trap: -0.7, noClip: true });
+    G2.top = { i: left[0], cx, cy, k: s / CARD, rot };
   } else {
     G2.top = null;
     // That's all the cards.
@@ -262,8 +271,20 @@ function assemble() {
     const at = hud.findIndex((o) => o === G2.hudObjs.get("cut")) + 1;
     hud.splice(at, 0, ...G2.pileCard.all);
   }
+  // A card on its way back into the deck: between the layers at its gap.
+  const held = (G2.drag?.kind === "move" || G2.drag?.kind === "new") && G2.drag.hold > 0 ? G2.drag.c : null;
+  if (G2.fly || held) {
+    let c = held;
+    if (G2.fly) { const P = flyPose(); c = G2.fly.c; placeCard(c, P.cx - (CARD * P.k) / 2, P.cy - (CARD * P.k) / 2, P.k, P.rot); }
+    const left = remaining().length, under = Math.min(4, Math.max(0, left - 1)), L = under + (left ? 1 : 0), below = L - deckFan().above(left, L);
+    const ix = (o) => hud.indexOf(o);
+    let at = below <= 0 ? ix(G2.hudObjs.get("under0")) : below <= under ? ix(G2.hudObjs.get("under" + (below - 1))) + 1 : -1;
+    if (below <= 0 && at < 0) at = ix(G2.hudObjs.get("cut")); // no layers under the top card
+    if (at < 0) at = G2.pileCard ? ix(G2.pileCard.all.at(-1)) + 1 : hud.length; // on top
+    hud.splice(Math.max(0, at), 0, ...c.all);
+  }
   // The card in your hand goes over everything, the pile included.
-  S.objects = [...list, ...hud, ...(G2.drag?.c ? G2.drag.c.all : [])];
+  S.objects = [...list, ...hud, ...(G2.drag?.c && G2.drag.c !== held ? G2.drag.c.all : [])];
   G2.stack = G2.drag?.c ? [...stack, G2.drag.c] : stack;
   changedLive();
 }
@@ -525,7 +546,7 @@ ov.addEventListener("pointerdown", (e) => {
   if (G2.top && onPile(sx, sy)) {
     if (ART && G2.intro > 0.5 && !G2.landed) beginLanding(); // the first card off the deck this visit: the view starts far out
     const p = pileGeom(), c = cardInstance("drag", G2.top.i);
-    G2.drag = { kind: "new", i: G2.top.i, c, fromPile: true, sx, sy, k0: p.s / CARD / S.cam.z, k0s: p.s / CARD, off: [p.cx - sx, p.cy - sy], moved: false, intro0: G2.intro };
+    G2.drag = { kind: "new", i: G2.top.i, c, fromPile: true, sx, sy, k0: p.s / CARD / S.cam.z, k0s: p.s / CARD, off: [p.cx - sx, p.cy - sy], moved: false, intro0: G2.intro, hold: 0, slot: 0.35 + Math.random() * 0.3, tilts: fanTilts() };
     dragTo(sx, sy);
     return;
   }
@@ -538,7 +559,7 @@ ov.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "touch") G2.tapCard = i; // no hover on a touch screen: the card last tapped keeps its corner up
     const covered = myCardCovered(i), pl = G2.me.placed[i]; pl.z = topZ();
     const c = instance("me:" + i, i);
-    G2.drag = { kind: "move", i, c, sx, sy, off: [pl.x - wx, pl.y - wy], moved: false, covered };
+    G2.drag = { kind: "move", i, c, sx, sy, off: [pl.x - wx, pl.y - wy], moved: false, covered, hold: 0, slot: 0.35 + Math.random() * 0.3, tilts: fanTilts() };
     G2.inst.set("me:" + i, c);
     assemble(); return;
   }
@@ -574,10 +595,27 @@ function dragTo(sx, sy) {
     const scx = sx + d.off[0] * (ks / d.k0s), scy = sy + d.off[1] * (ks / d.k0s), [wx, wy] = toWorld(scx, scy), s = CARD * k;
     d.k = k; d.rot = rot; d.x = wx - s / 2; d.y = wy - s / 2;
     placeCard(d.c, d.x, d.y, k, rot);
+    // Once it has been out of the deck's reach, bringing it back is a skip: the deck reaches for it, and
+    // it goes back in around the middle, as a card from the board does (not the first card, on the landing).
+    if (!(ART && d.intro0 > 0.5)) {
+      const p = pileGeom(), r = Math.hypot(sx - p.cx, sy - p.cy), R = p.s * 0.3 + 240 * screenUnit();
+      if (r > R) d.left = true;
+      if (d.left) { d.close = clamp01(1 - r / R); d.toCard = [sx - p.cx, sy - p.cy]; d.hold = r < R ? 1 : 0; if ((d.hold > 0) !== ((d.on || 0) >= 1) || (d.hold === 0 && d.on > 0)) reachSoon(d); }
+    }
   } else {
-    const [wx, wy] = toWorld(sx, sy), pl = G2.me.placed[d.i];
-    d.x = wx + d.off[0]; d.y = wy + d.off[1];
-    placeCard(d.c, d.x, d.y, 1, pl.rot || 0);
+    // Nearing the deck it takes the deck's size and turn (as one taken off the deck takes the board's),
+    // and the deck opens a little at the card's gap.
+    const [wx, wy] = toWorld(sx, sy), pl = G2.me.placed[d.i], p = pileGeom();
+    const near = Math.hypot(sx - p.cx, sy - p.cy) - p.s * 0.3, t = ease(clamp01(1 - near / (240 * screenUnit())));
+    const k = lerp(1, p.s / CARD / S.cam.z, t), rot = lerp(pl.rot || 0, p.rot, t);
+    const cx = wx + (d.off[0] + CARD / 2) * k, cy = wy + (d.off[1] + CARD / 2) * k;
+    // The deck reaches out to meet it: the lift grows as it nears, peaks halfway in, and eases back as it
+    // arrives over the deck (so letting go there just carries on settling).
+    d.close = clamp01(1 - Math.hypot(sx - p.cx, sy - p.cy) / (p.s * 0.3 + 240 * screenUnit()));
+    d.toCard = [sx - p.cx, sy - p.cy];
+    d.hold = t; d.k = k;
+    if ((t > 0) !== ((d.on || 0) >= 1) || (t === 0 && d.on > 0)) reachSoon(d); d.rot = rot; d.x = cx - (CARD * k) / 2; d.y = cy - (CARD * k) / 2;
+    placeCard(d.c, d.x, d.y, k, rot);
   }
   assemble();
   share();
@@ -656,6 +694,7 @@ ov.addEventListener("pointerup", (e) => {
   }
   if (d.kind === "new" && ART && d.intro0 > 0.5) showIntro(false); // far enough: the rest of the way by itself
   if (d.kind === "new") {
+    if (d.left && d.hold > 0) { backToDeck(d); save(); return; } // brought back: skipped, into the deck
     if (!d.moved || onPile(e.clientX, e.clientY)) { assemble(); return; } // back onto the pile
     // Lands at its board size with a slight turn, like a card put down by hand.
     let s = CARD, cx = d.x + CARD * d.k / 2, cy = d.y + CARD * d.k / 2;
@@ -672,8 +711,10 @@ ov.addEventListener("pointerup", (e) => {
     }
     if (G2.intro > 0) G2.lit.add(d.c); // put down during the landing: it was never under the black
     save();
+  } else if (d.kind === "move" && d.moved && (d.hold > 0 || onPile(e.clientX, e.clientY))) { // the deck reached for it: it goes in
+    backToDeck(d); save();
   } else if (d.kind === "move" && d.moved) {
-    const pl = G2.me.placed[d.i]; pl.x = Math.round(d.x); pl.y = Math.round(d.y);
+    const pl = G2.me.placed[d.i], k = d.k || 1; pl.x = Math.round(d.x + (CARD * (k - 1)) / 2); pl.y = Math.round(d.y + (CARD * (k - 1)) / 2);
     save();
   } else if (d.kind === "move") {
     // A click: a card under another comes forward; one on top straightens, or (straight) tilts again.
@@ -736,6 +777,76 @@ addEventListener("keydown", (e) => {
 // ---- the frame: animation and layout -------------------------------------------------------------
 
 let animating = false;
+// ---- a card back into the deck: dropped on the deck, it goes in somewhere around the middle (35–65% down);
+// the deck opens at that point as the card nears it; let go, the card slides into the gap and the deck settles back.
+const FLY_MS = 560;
+const flyT = () => (G2.fly ? Math.min(1, (performance.now() - G2.fly.at) / FLY_MS) : 1);
+/** How open the deck is (e, 0–1) and how many of its layers are above the gap, for n cards in it and L layers drawn. */
+const HOLD_FAN = 1; // how far the deck fans, at most, reaching for a card held near it
+const REACH = 0.55; // how far the layers above the gap travel toward the card, of the way to it
+/** The deck reaching for a held card: the moment the card is near, it springs out toward it, fanned
+ *  (d.on, 0–1); as the card comes in, the deck comes back in with it. */
+function reachOf(d) {
+  const far = 1 - (d.close || 0), on = d.on || 0;
+  return { e: HOLD_FAN * on * (0.3 + 0.7 * far), dx: d.toCard[0] * REACH * on, dy: d.toCard[1] * REACH * on };
+}
+const REACH_MS = 320;
+/** Moves d.on toward 1 while the card is near and 0 when it leaves, easing in and out over REACH_MS. */
+function reachSoon(d) {
+  if (d.reachLoop) return;
+  d.reachLoop = true;
+  const step = () => {
+    if (G2.drag !== d) { d.reachLoop = false; return; }
+    const to = d.hold > 0 ? 1 : 0, now = performance.now();
+    if (d.onTo !== to) { d.onTo = to; d.onFrom = d.on || 0; d.onAt = now; }
+    const t = Math.min(1, ((now - d.onAt) / REACH_MS) * (1 / Math.max(0.3, Math.abs(to - d.onFrom))));
+    d.on = lerp(d.onFrom, to, ease(t));
+    assemble();
+    if (t < 1) requestAnimationFrame(step); else d.reachLoop = false;
+  };
+  requestAnimationFrame(step);
+}
+function deckFan() {
+  const F = G2.fly, d = (G2.drag?.kind === "move" || G2.drag?.kind === "new") && (G2.drag.hold > 0 || G2.drag.on > 0) ? G2.drag : null;
+  if (F) {
+    // After release it opens no further: it settles back from the moment you let go, as the card slides in.
+    const t = flyT(), r = 1 - easeOut(t);
+    return { e: F.e0 * r, dx: F.v0[0] * r, dy: F.v0[1] * r, tilts: F.tilts, above: (n, L) => (n ? Math.round((F.k / n) * L) : 0) };
+  }
+  if (d) { const r = reachOf(d); return { ...r, tilts: d.tilts, above: (n, L) => (n ? Math.round((slotOf(d, n) / n) * L) : 0) }; }
+  return { e: 0, dx: 0, dy: 0, tilts: [], above: () => 0 };
+}
+/** The held card's place in a deck of n: 0 on top. */
+const slotOf = (d, n) => Math.min(n, Math.floor(n * d.slot));
+/** A turn for each layer of the deck as it opens, different every time: either way, 3–11°. */
+const fanTilts = () => Array.from({ length: 6 }, () => (Math.random() < 0.5 ? -1 : 1) * (3 + Math.random() * 8));
+/** The card's way into the deck: from where it was dropped (board units) to the deck's place, at the deck's size. */
+function flyPose() {
+  const F = G2.fly, p = pileGeom(), [cx, cy] = sw2w(p.cx, p.cy), m = easeOut(Math.min(1, flyT() / 0.7));
+  return { cx: lerp(F.from.cx, cx, m), cy: lerp(F.from.cy, cy, m), k: lerp(F.from.k, p.s / CARD / S.cam.z, m), rot: lerp(F.from.rot, p.rot, m) };
+}
+function flySoon() {
+  if (G2.flyLoop) return;
+  G2.flyLoop = true;
+  const step = () => {
+    let go = false;
+    if (G2.fly) { if (flyT() >= 1) G2.fly = null; else go = true; }
+    assemble();
+    if (go) requestAnimationFrame(step); else G2.flyLoop = false;
+  };
+  requestAnimationFrame(step);
+}
+/** Your card d.i, dropped on the deck: off the board (for everyone), into the deck around the middle. */
+function backToDeck(d) {
+  const pl = G2.me.placed[d.i] || {}, k0 = d.k || 1, from = { cx: d.x + (CARD * k0) / 2, cy: d.y + (CARD * k0) / 2, k: k0, rot: d.rot ?? pl.rot ?? 0 };
+  delete G2.me.placed[d.i]; G2.flipped.delete(d.i); G2.turns.delete(d.i);
+  const left = remaining().filter((x) => x !== d.i), n = left.length;
+  const k = slotOf(d, n);
+  left.splice(k, 0, d.i);
+  G2.me.order = [...left, ...G2.me.order.filter((x) => x in G2.me.placed)];
+  G2.fly = { i: d.i, c: cardInstance("fly", d.i), at: performance.now(), k, from, tilts: d.tilts, ...(() => { const r = reachOf(d); return { e0: r.e, v0: [r.dx, r.dy] }; })() };
+  flySoon();
+}
 // ---- landing on the board: the first card off the deck each visit starts the view far out over the room;
 // once the black is half gone, it flies in to where you'll start: your own cards if you have some here,
 // else the middle, or, if others are busy there, the nearest free spot by them.
@@ -1079,7 +1190,7 @@ function screenArt(objs) {
  *  black, and so is a card put down during this landing; every other card on the board fades with the
  *  black (none under the full black, so nothing shows through; full ink once it's gone). */
 function cardInk(c) {
-  if (c === G2.drag?.c || c === G2.pileCard || G2.lit.has(c)) return 1;
+  if (c === G2.drag?.c || c === G2.pileCard || c === G2.fly?.c || G2.lit.has(c)) return 1;
   const others = c.key?.startsWith("me:") ? 1 : OTHERS_INK; // someone else's card: fainter
   return Math.round((1 - ease(G2.intro)) * others * 40) / 40;
 }
