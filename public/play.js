@@ -847,6 +847,7 @@ ov.addEventListener("pointerup", (e) => {
 // pointerdown above, which has set what's being dragged.)
 // "drag to start" likewise: anything done other than picking the cover up, and it goes.
 const exploreOver = () => { metaDone("cover"); if (G2.metaShown.has("explore")) metaDone("explore"); titleGo(); };
+addEventListener("pointerdown", (e) => { if (e.target === ov) titleGo(); }, true); // the title fills on any press, the cover's too
 // The board's own listeners stop the event, so these listen first, on the window, and look once it's been
 // handled (not in a microtask: those run between an event's listeners).
 addEventListener("pointerdown", (e) => { if (e.target === ov) setTimeout(() => { if (!(G2.drag?.kind === "ins" && G2.drag.ic.j === AB.coverJ)) exploreOver(); }); }, true);
