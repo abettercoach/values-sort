@@ -329,6 +329,8 @@ function liftStep() {
 // "turn over for definition" stays by it until a card is first turned over.
 const TEASE_MS = 900, TEASE_WAIT = 250;
 function teaseK() {
+  // Put down from the landing: wait until the landing has gone (the black fading would hide it).
+  if (G2.tease && G2.intro > 0.02) G2.tease.at = Math.max(G2.tease.at, performance.now() + TEASE_WAIT);
   const t = G2.tease && (performance.now() - G2.tease.at) / TEASE_MS;
   if (!G2.tease || t < 0) return 0;
   if (t >= 1 || !(G2.tease.i in G2.me.placed)) { G2.tease = null; return 0; }
