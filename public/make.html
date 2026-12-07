@@ -184,7 +184,7 @@
 
   /* ---- the card editor: black around one card printed live on the deck's paper ---- */
   body.in-editor { overflow: hidden; }
-  #editor { position: fixed; inset: 0; z-index: 12; background: var(--black); color: var(--paper); display: grid; grid-template: 64px 1fr 112px / 64px 1fr 360px; }
+  #editor { position: fixed; inset: 0; z-index: 12; background: var(--black); color: var(--paper); display: grid; grid-template: 64px 1fr 112px / 64px 1fr 360px; gap: 0; } /* gap: the deck screen's .ins (its instruction cards) would otherwise space the instruction editor */
   #editor[hidden] { display: none; }
   #editor .bar { grid-column: 1 / -1; padding-right: 18px; }
   #e-name { font: italic 900 24px/1.1 "Fraunces", serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
