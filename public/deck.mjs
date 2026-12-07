@@ -16,7 +16,7 @@ export const SIZES = ["normal", "xsmall", "small", "large"];
 export const ALIGNS = ["left", "center", "right"];
 export const SPACES = ["normal", "none", "small", "large"];
 export const PLACES = ["top", "center", "bottom"];
-export const FONTS = ["text", "heading"]; // a block's font: the text's (Sato), or the heading's (Zorzal)
+export const FONTS = ["text", "heading", "display"]; // a block's font: the text's (Sato), the heading's (Zorzal), or the display face (TAN Meringue)
 
 /** Whether a link may go on an instruction card: an https:// address, or a page of this site ("/make").
  *  Nothing else: no javascript:, data:, mailto: or plain http. */

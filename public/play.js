@@ -2298,7 +2298,7 @@ async function startArt(deck) {
   }
   const link = document.createElement("link"); link.rel = "stylesheet"; link.href = "fonts-ofl/fonts.css"; document.head.append(link);
   await new Promise((r) => { link.onload = r; link.onerror = r; });
-  AB.fonts = await printFonts([...S.fonts, { family: "TAN Meringue", url: "fonts/TAN-Meringue.woff2" }]); // the press shapes these itself, glyph by glyph (TAN Meringue: the landing's title)
+  AB.fonts = await printFonts(S.fonts); // the press shapes these itself, glyph by glyph
   AB.deckFile = deck;
   AB.cards = AB.values.map((v) => riso.artwork.parse(cardArt(v.card)).artwork);
   // Every face the cards and screens name, loaded before any type is laid out.

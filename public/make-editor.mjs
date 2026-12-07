@@ -1088,7 +1088,9 @@ function syncTools() {
 }
 function markWords(k) {
   const r = atRange();
-  if (st.cur.blocks[st.insAt]?.font === "heading") return status("Zorzal lines print bold and italic already.");
+  const own = st.cur.blocks[st.insAt]?.font;
+  if (own === "heading") return status("Zorzal lines print bold and italic already.");
+  if (own === "display") return status("Meringue lines have no bold or italic.");
   if (!r || r[0] === r[1]) return status(`Select words in the block first, then make them ${k}.`);
   fromTools((c) => { const b = c.blocks[st.insAt]; b[k] = M.toggle(b[k] ?? [], r[0], r[1]); if (!b[k].length) delete b[k]; });
 }
@@ -1113,8 +1115,8 @@ function insTools() {
   const sizeRow = row("size", "size", ["normal", "xsmall", "small", "large"], ["M", "XS", "S", "L"]);
   sizeRow.append(...[2, 3, 1, 4].map((i) => sizeRow.children[i])); // XS S M L
   bar.append(sizeRow, row("align", "align", ["left", "center", "right"], ["left", "centre", "right"], ALIGN_ICONS));
-  const zorzal = !head && st.cur.blocks[st.insAt]?.font === "heading";
-  if (!head) bar.append(row("font", "font", ["text", "heading"], ["Sato", "Zorzal"]));
+  const own = !head && st.cur.blocks[st.insAt]?.font, zorzal = own === "heading";
+  if (!head) bar.append(row("font", "font", ["text", "heading", "display"], ["Sato", "Zorzal", "Meringue"]));
   if (!head) {
     const sp = row("space above", "space", ["normal", "none", "small", "large"], ["M", "–", "S", "L"]);
     sp.append(...[2, 3, 1, 4].map((i) => sp.children[i])); // – S M L
@@ -1123,7 +1125,7 @@ function insTools() {
     for (const [k, label, title, fn] of [["bold", "B", "bold (⌘B)", () => markWords("bold")], ["italic", "I", "italic (⌘I)", () => markWords("italic")], ["tip", "+ tip", "a tip on the selected words", addTip], ["link", "+ link", "a link on the selected words", addLink]]) {
       const b = el("button", "m-" + k, label);
       b.dataset.mark = k; b.title = title;
-      if (zorzal && (k === "bold" || k === "italic")) { b.disabled = true; b.title = "Zorzal lines print bold and italic already"; }
+      if ((zorzal || own === "display") && (k === "bold" || k === "italic")) { b.disabled = true; b.title = zorzal ? "Zorzal lines print bold and italic already" : "Meringue lines have no bold or italic"; }
       b.addEventListener("pointerdown", (e) => e.preventDefault()); // the selection stays
       b.onclick = fn;
       if (k === "tip") b.disabled = st.cur.tips.length >= LIMITS.tips;

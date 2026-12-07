@@ -42,7 +42,10 @@
   const GAP = { none: 0, small: 14, normal: 40, large: 72 }, FIRST = { none: 0, small: 10, normal: 20, large: 44 };
   const INSET = 28, TOP = 34, BOTTOM = CARD - 28, FONT = "Sato", HEAD_FONT = "Zorzal", BOLD = 500; // Sato has no upright bold: its Medium is the bold
   /** Every face the cards print with: loaded before they're laid out. */
-  const FACES = ['400 22px "Sato"', '500 22px "Sato"', 'italic 400 22px "Sato"', 'italic 500 22px "Sato"', 'italic 700 40px "Zorzal"'];
+  const FACES = ['400 22px "Sato"', '500 22px "Sato"', 'italic 400 22px "Sato"', 'italic 500 22px "Sato"', 'italic 700 40px "Zorzal"', '400 40px "TAN Meringue"'];
+  // Blocks in a face of their own print in it whole, without bold or italic words: the heading's (Zorzal bold
+  // italic) or the display face (TAN Meringue).
+  const OWN_FACE = { heading: { font: HEAD_FONT, weight: 700, italic: true }, display: { font: "TAN Meringue", weight: 400, italic: false } };
 
   // Quotes as they print: opening at the start of a line or after a space or an opening bracket, closing
   // elsewhere, whichever was typed (" or “ or ”; ' or ‘ or ’, so an apostrophe is ’). One letter for one.
@@ -67,8 +70,8 @@
     });
     return { text: quotes(text), raw: text, style: Uint8Array.from(out) };
   }
-  // A block in the heading's font prints as the heading does (Zorzal bold italic), without bold or italic words.
-  const face = (s, size, hf) => (hf ? `italic 700 ${size}px "${HEAD_FONT}", "${UI_FONT}", sans-serif` : `${s & 2 ? "italic " : ""}${s & 1 ? BOLD : 400} ${size}px "${FONT}", "${UI_FONT}", sans-serif`);
+  // A block in a face of its own (OWN_FACE) prints in it, without bold or italic words.
+  const face = (s, size, hf) => (hf ? `${hf.italic ? "italic " : ""}${hf.weight} ${size}px "${hf.font}", "${UI_FONT}", sans-serif` : `${s & 2 ? "italic " : ""}${s & 1 ? BOLD : 400} ${size}px "${FONT}", "${UI_FONT}", sans-serif`);
   /** The width of text[a, e), each stretch in its own style. */
   function measure(text, style, a, e, size, hf) {
     let w = 0;
@@ -121,7 +124,7 @@
     // heading too) get smaller, only as much as they need; at the smallest, the spaces close up the
     // rest of the way.
     const blocks = c.blocks.map((b) => {
-      const d = display(b), hf = b.font === "heading";
+      const d = display(b), hf = OWN_FACE[b.font] ?? null;
       return { b, hf, text: d.text, raw: d.raw, style: hf ? new Uint8Array(d.text.length) : d.style };
     });
     const AVAIL = BOTTOM - TOP;
@@ -162,7 +165,7 @@
           while (s < e && /\s/.test(text[s])) s++;
           if (s < e) {
             const x0 = lefts[li] + measure(text, style, l.start, s, size, hf), w = measure(text, style, s, e, size, hf);
-            const look = hf ? { font: HEAD_FONT, weight: 700, italic: true, leading: 1.1, inks: { 0: 1 } } : { font: FONT, weight: style[a] & 1 ? BOLD : 400, ...(style[a] & 2 && { italic: true }), leading: 1.3, inks: { 1: 1 } };
+            const look = hf ? { font: hf.font, weight: hf.weight, ...(hf.italic && { italic: true }), leading: 1.1, inks: { 0: 1 } } : { font: FONT, weight: style[a] & 1 ? BOLD : 400, ...(style[a] & 2 && { italic: true }), leading: 1.3, inks: { 1: 1 } };
             items.push({ type: "text", x: x0 - INSET, y: top - INSET, w: w + 2 * INSET + 4, h: pitch + 2 * INSET, text: text.slice(s, e), size, wrap: false, inset: INSET, ...look });
           }
           a = e;
