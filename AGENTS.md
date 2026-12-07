@@ -79,7 +79,7 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 | `public/p5.min.js` | p5.js 2.4.0, vendored unmodified (LGPL-2.1: `p5-LICENSE.txt`, `p5-NOTICE.md`); `p5-quiet.js` keeps it from fetching translations from its CDN |
 | `public/print-fonts.js` | The fonts the press shapes and prints glyph by glyph (`riso.artwork`'s `fonts`): cards.json's own and the Latin files in `fonts-ofl/` |
 | `public/cards.json` / `public/scenes.json` | Card designs, swatches, press settings / landing, pile, help, end card |
-| `public/fonts/` | Zorzal and Sato (commercial web licenses) |
+| `public/fonts/` | Zorzal and Sato, and TAN Meringue for the landing's title (commercial web licenses) |
 | `public/fonts-ofl/` | Free fonts the cards use, self-hosted (SIL OFL; licenses in each folder) |
 | `public/instruction-art.js` | Instruction cards as artwork (heading, blocks with their size, alignment, spacing and bold and italic words, underlined tips; made smaller when there is too much): one file for the board and the maker, so they print the same |
 | `public/riso-strands-artwork.js` | riso.strands' artwork package, vendored with the press |

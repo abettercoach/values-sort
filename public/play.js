@@ -1951,20 +1951,31 @@ function tipSpot(t, p, S, T) {
 /** The black, the instruction pile and the button, in screen pixels. */
 /** The tool's name, top left of the landing: paper showing through the black, in Zorzal. The first thing
  *  done there (a press, the wheel, a key), and the black closes it up from its edges in, once a visit. */
-const TITLE_MS = 2200;
+const TITLE_MS = 1800;
 function titleGo() { if (G2.titleAt == null && G2.intro > 0.5) { G2.titleAt = performance.now(); titleSoon(); } }
 function titleFill() { return G2.titleAt == null ? 0 : Math.min(1, (performance.now() - G2.titleAt) / TITLE_MS); }
 function titleSoon() { requestAnimationFrame(() => { assemble(); if (titleFill() < 1) titleSoon(); }); }
-function titleArt(fill) {
-  const u = screenUnit(), small = 16 * u, size = 44 * u;
+function titleArt(fill, a) {
+  const u = screenUnit(), D = S.press.drums.length, q = (v) => Math.round(v * 100) / 100;
   // The black closes in from every edge of the letters: the hole shrinks until there's none left. Each line
-  // by as much as its own strokes are thick, so both close together.
+  // by as much as its own strokes are thick, so all close together.
   const e = fill < 0.5 ? 2 * fill * fill : 1 - Math.pow(-2 * fill + 2, 2) / 2;
-  const line = (y, sz, text, font, weight, italic, close) => ({ type: "text", x: 30 * u, y, w: 12 * size, h: sz * 1.3, text, font, weight, italic, size: sz, inset: 0, wrap: false, swatch: "paper", knockout: true, overlap: e * sz * close });
-  return roundArt({ ...ARTWORK, items: [
-    line(22 * u, small, "made with", "Sato", 400, false, 0.06),
-    line(22 * u + small * 1.25, size, "pressing values", "Zorzal", 700, true, 0.1),
-  ] });
+  const text = (x, y, sz, words, font, weight, italic) => ({ type: "text", x: x * u, y: y * u, w: 40 * sz * u, h: sz * 1.3 * u, text: words, font, weight, italic, size: sz * u, inset: 0, wrap: false });
+  const paper = (o, close) => ({ ...o, swatch: "paper", knockout: true, overlap: q(e * o.size * close) });
+  // "abetter": hollow, a paper outline round black letters, over a hatched shadow down and to the right.
+  // Closing, the outline thins away and the hatching fills in.
+  const ab = text(79, 109.5, 30, "abetter", "TAN Meringue", 400, false), black = { [D]: q(a) };
+  const items = [
+    paper(text(31.5, 22.5, 16, "made with", "Sato", 400, false), 0.06),
+    paper(text(30.5, 35.5, 44, "pressing values", "Zorzal", 700, true), 0.1),
+    paper(text(31, 127, 15.5, "from", "Sato", 400, false), 0.06),
+    { ...ab, x: ab.x + 3 * u, y: ab.y + 3 * u, inks: black, pattern: { kind: "lines", angle: 45, spacing: q(2.6 * u), weight: 0.5, strands: q(e), gaps: 1 } },
+    { ...ab, inks: black },
+  ];
+  const w = 1.2 * u * (1 - e / 0.8); // gone a little before the end, with the letters
+  if (w > 0.15) items.push({ ...ab, swatch: "paper", knockout: true, outline: { width: q(w), swatch: "paper", only: true } });
+  items.push(paper(text(204, 110.5, 30, "way", "TAN Meringue", 400, false), 0.07));
+  return roundArt({ ...ARTWORK, items });
 }
 function placeLanding(order, used) {
   const a = ease(G2.intro);
@@ -1975,7 +1986,7 @@ function placeLanding(order, used) {
   // "zoom and pan": once nothing lies on the first instruction card, and no card is in hand
   if (G2.intro > 0.5 && !G2.drag && !G2.metaShown.has("explore") && explorePose()) metaShow("explore");
   const tf = titleFill();
-  if (a > 0.004 && tf < 1) { const t = titleArt(tf); put("title", t, { x: 0, y: 0 }, JSON.stringify(t)); }
+  if (a > 0.004 && tf < 1) { const t = titleArt(tf, a); put("title", t, { x: 0, y: 0 }, JSON.stringify(t)); }
   if (G2.ins && G2.intro > 0.02) {
     const s = insGeom().s;
     // The open tip (hidden while a card is being dragged; back on release, placed afresh for where
@@ -2287,7 +2298,7 @@ async function startArt(deck) {
   }
   const link = document.createElement("link"); link.rel = "stylesheet"; link.href = "fonts-ofl/fonts.css"; document.head.append(link);
   await new Promise((r) => { link.onload = r; link.onerror = r; });
-  AB.fonts = await printFonts(S.fonts); // the press shapes these itself, glyph by glyph
+  AB.fonts = await printFonts([...S.fonts, { family: "TAN Meringue", url: "fonts/TAN-Meringue.woff2" }]); // the press shapes these itself, glyph by glyph (TAN Meringue: the landing's title)
   AB.deckFile = deck;
   AB.cards = AB.values.map((v) => riso.artwork.parse(cardArt(v.card)).artwork);
   // Every face the cards and screens name, loaded before any type is laid out.
