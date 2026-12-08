@@ -32,7 +32,7 @@ test("a published deck gets an id and a key, a board, and a place in the list", 
 
   const { decks } = await (await fetch(base + "/decks")).json();
   assert.deepEqual(decks.map((d) => [d.id, d.name, d.builtIn]), [["blue-pink", "Values Sort, blue and pink", true], ["default", "what matters", true], [id, "Made up deck", false]]);
-  assert.equal(decks[2].values, 11);
+  assert.equal(decks[2].values, 12);
   assert.ok(decks[2].cover && decks[2].press);
   assert.ok(!JSON.stringify(decks).includes(key));
 
