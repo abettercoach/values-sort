@@ -452,7 +452,10 @@ function cornerGeom(i, k = 1) {
   if (!b) return null;
   const dip = flipDip(i), z = S.cam.z, cx = (b.cx - S.cam.x) * z, cy = (b.cy - S.cam.y) * z, h = (b.s * z * dip) / 2, t = ((b.rot || 0) * Math.PI) / 180;
   const ex = [Math.cos(t), Math.sin(t)], ey = [-Math.sin(t), Math.cos(t)];
-  const f = Math.min(36 * screenUnit(), (b.s * z) / 2 * 0.4) * dip * k; // about a fingertip, less on a small card; shrinks as the card turns
+  // About a fingertip past the corner's rounding (a rounder corner folds further, so the fold still
+  // shows), less on a small card, at most a third of its side; shrinks as the card turns.
+  const r = cardCorner(i) * (b.s * z) / CARD;
+  const f = Math.min(48 * screenUnit() + 0.8 * r, (b.s * z) / 3) * dip * k;
   return { c: [cx + (ex[0] + ey[0]) * h, cy + (ex[1] + ey[1]) * h], ex, ey, f, rot: b.rot || 0, cx, cy, s: 2 * h };
 }
 /** Whether a screen point is in card i's corner (a little more than the fold, to be easy to hit). */
