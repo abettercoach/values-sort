@@ -2853,6 +2853,24 @@ function freeInk() {
 /** The deck changed (edited together in the maker, server/edit.js): loaded again in place. Your sort,
  *  kept by value id, carries over: a value taken out leaves the board, a new one joins the deck.
  *  PROTOTYPE, with editing together. */
+/** Whether a change to the deck only changed what's on some of its cards (their designs, words, meanings,
+ *  locks): the same cards in the same order, the same press, cover and instruction cards, no new font. Then
+ *  the board draws those cards again, not the whole deck. */
+function cardsOnly(oldFile, oldValues, deck) {
+  if (!oldFile || !oldValues || oldValues.length !== AB.values.length || oldValues.some((v, i) => v.id !== AB.values[i].id)) return false;
+  const rest = (d) => JSON.stringify({ ...d, values: null });
+  if (rest(oldFile) !== rest(deck)) return false;
+  const had = fontsNamed(oldFile);
+  return [...fontsNamed(deck)].every((f) => had.has(f));
+}
+/** Forgets what was drawn of card i (front, back, faded, its corner lifted), so it's drawn again as it is now. */
+function forgetCard(i) {
+  const mine = (k) => String(k).startsWith(i + ":");
+  for (const [k, src] of AB.src) if (mine(src)) AB.src.delete(k);
+  for (const k of [...FADED.keys()]) if (mine(k)) FADED.delete(k);
+  for (const k of [...BACKS.keys()]) if (mine(k)) BACKS.delete(k);
+  CORNERED = { key: "", art: null };
+}
 async function reloadDeck() {
   if (TRY || !ART || !AB.ready) return;
   // Not while a card is in hand or a spread waits: once it's put down.
@@ -2861,9 +2879,24 @@ async function reloadDeck() {
   try {
     save();
     const ids = (i) => G2.deck[i]?.id, flipped = [...G2.flipped].map(ids);
+    // What you'd selected, by card id and by note's place among yours: it stays selected.
+    const sel = G2.sel && { cards: [...G2.sel.cards].map(ids), memos: [...G2.sel.memos].map((m) => myMemos().indexOf(m)) };
     const theirs = [...G2.others.values()].map((o) => [o, (o.cards || []).map(([i, ...r]) => [ids(i), ...r])]);
+    const oldValues = AB.values, oldFile = AB.deckFile;
     const deck = await loadDeckFile(); // AB.values: the new deck's
     if (!deck) return;
+    if (cardsOnly(oldFile, oldValues, deck)) { // only what's on some cards changed: those are drawn again, and nothing else
+      AB.deckFile = deck;
+      AB.values.forEach((v, i) => {
+        if (JSON.stringify(v) === JSON.stringify(oldValues[i])) return;
+        AB.cards[i] = riso.artwork.parse(cardArt(v.card)).artwork;
+        G2.deck[i].name = v.word;
+        forgetCard(i);
+      });
+      assemble(); invalidate();
+      return;
+    }
+    BACKS.clear();
     AB.deckFile = deck;
     AB.fonts = await printFonts(S.fonts, fontsNamed(deck)); // a font the edit brought in: the new press loads it
     AB.cards = AB.values.map((v) => riso.artwork.parse(cardArt(v.card)).artwork);
@@ -2874,7 +2907,12 @@ async function reloadDeck() {
     if (!adopt(st)) G2.me = fresh();
     G2.flipped = new Set(flipped.filter((id) => deckIndex().has(id)).map((id) => deckIndex().get(id)));
     for (const [o, cards] of theirs) o.cards = okCards(cards);
-    G2.sel = null; G2.turns.clear(); G2.flips.clear(); G2.hoverCard = G2.tapCard = null;
+    G2.sel = sel && {
+      cards: new Set(sel.cards.filter((id) => deckIndex().has(id)).map((id) => deckIndex().get(id)).filter((i) => i in G2.me.placed)),
+      memos: new Set(sel.memos.map((k) => myMemos()[k]).filter(Boolean)),
+    };
+    if (!selCount()) G2.sel = null;
+    G2.turns.clear(); G2.flips.clear(); G2.hoverCard = G2.tapCard = null;
     G2.inst.clear();
     AB.src.clear(); // every card's artwork set afresh
     S.press = deckPress(S.press, deck.press); S.press.view = "print";
@@ -2887,7 +2925,7 @@ async function reloadDeck() {
 
 function onRoom(m) {
   if (!m || typeof m !== "object") return;
-  if (m.t === "deck") { BACKS.clear(); reloadDeck(); return; }
+  if (m.t === "deck") { reloadDeck(); return; }
   if (m.t === "hello" && m.peers && typeof m.peers === "object") {
     G2.others.clear();
     for (const [id, p] of Object.entries(m.peers)) if (p) G2.others.set(id, { color: okColor(p.c), cards: okCards(p.cards), memos: okMemos(p.memos), drag: okDrag(p.drag), cur: okCur(p.cur) });
