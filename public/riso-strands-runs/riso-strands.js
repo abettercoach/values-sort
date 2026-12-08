@@ -684,8 +684,10 @@ ${runs ? "" : `  const drum${i} = p.uniformTexture(() => ${d}.framebuffer);
   const sp${i} = px + ([mr${i}.x * mq${i}.x - mr${i}.y * mq${i}.y, mr${i}.y * mq${i}.x + mr${i}.x * mq${i}.y] - [mr${i}.z, mr${i}.w]) * zoom;
   const in${i} = p.step(0.0, sp${i}.x) * p.step(sp${i}.x, size.x) * p.step(0.0, sp${i}.y) * p.step(sp${i}.y, size.y);
 ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i} + wob${i})` : `sp${i}`} / size;
-  const raw${i} = p.getTexture(drum${i}, uv${i}).r${runs ? ` * (1.0 - p.step(0.5, p.abs(p.floor(p.getTexture(mk0, uv${i}).b * 255.0 + 0.5) - row)))` : ""};
-${runs ? `  // Ink stays on its own paper: a drum read only where the shifted spot has this pixel's owner.
+  const raw${i} = p.getTexture(drum${i}, uv${i}).r${runs ? ` * (1.0 - p.mod(p.floor(rC.z / ${lit2(2 ** i)}), 2.0) * p.step(0.5, p.abs(p.floor(p.getTexture(mk0, uv${i}).b * 255.0 + 0.5) - row)))` : ""};
+${runs ? `  // A run's inks stay on its own paper: a drum it prints with is read only where the shifted spot
+  // is its own (not the card under it, which would bleed in at its edges). Drums it doesn't print
+  // with read as the press moves them: an overlay on one, such as a veil, isn't the card's.
 ` : ""}  // Invert flips the grayscale before screening, as in file prep, and only on the sheet.
   let v${i} = p.mix(raw${i}, 1.0 - raw${i}, inv${i}) * in${i} * vis${i};
 `;
@@ -1806,14 +1808,16 @@ ${runs ? (
     }
     /**
      * The overlap colors for another ink set on the same drums (a run in its own inks): `inks[i]`
-     * on drum i, the press's ink where it names none. Same densities, order and paper. Cached by set.
+     * on drum i, the press's ink where it names none, on its own paper or the press's. Same
+     * densities and order. Cached by set.
      * @param {(string | undefined)[]} inks
+     * @param {string | number[]} [paperName]
      * @returns {number[][]}
      */
-    overlapColorsFor(inks) {
+    overlapColorsFor(inks, paperName) {
       const names = this.drums.map((d, i) => inks[i] ?? d.inkName ?? d.ink);
       const density = this.drums.map((d) => d.density);
-      const paper = paperRGB(this.paper);
+      const paper = paperRGB(paperName ?? this.paper);
       const key = JSON.stringify([names, density, this.order, paper]);
       let P = this.setColors.get(key);
       if (!P) {
@@ -1897,7 +1901,7 @@ ${runs ? (
       for (const d of this.drums) d.updateUniforms(k, pd, jitter[d.index]);
       if (show === "print") {
         this.updateColors();
-        for (const set of this.runs?.sets ?? []) set.P = this.overlapColorsFor(set.inks);
+        for (const set of this.runs?.sets ?? []) set.P = this.overlapColorsFor(set.inks, set.paper);
         for (const set of this.runs?.sets ?? []) {
           if (!set.screenSpec) {
             delete set.screens;
@@ -2173,6 +2177,6 @@ ${runs ? (
   var DOT = "dot";
   var LINE = "line";
   var SOLID = "solid";
-  var VERSION = "0.3.0-runs.7";
+  var VERSION = "0.3.0-runs.9";
   return __toCommonJS(index_exports);
 })();

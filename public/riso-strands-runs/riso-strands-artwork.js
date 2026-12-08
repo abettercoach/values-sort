@@ -5631,7 +5631,7 @@ void main() {
     const levels = /* @__PURE__ */ new Map();
     const keys = /* @__PURE__ */ new WeakMap();
     const budget = (options.budgetMB ?? 256) * 1024 * 1024;
-    const stats = { tiles: 0, bytes: 0, made: 0, makeMs: 0, evicted: 0, standIns: 0, hidden: 0 };
+    const stats = { tiles: 0, bytes: 0, made: 0, makeMs: 0, evicted: 0, standIns: 0, hidden: 0, exact: 0 };
     let frameNo = 0;
     let fingerprint = "";
     const complete = /* @__PURE__ */ new WeakMap();
@@ -5726,6 +5726,88 @@ void main() {
         }
       return { L: L2, bx, tiles: out, toDrum, DW, DH };
     }
+    function exactLayout(pl, lay0) {
+      const { toDrum, bx, DW, DH } = lay0;
+      const cs0 = [toDrum(bx[0], bx[1]), toDrum(bx[2], bx[1]), toDrum(bx[2], bx[3]), toDrum(bx[0], bx[3])];
+      const x0 = Math.floor(Math.min(...cs0.map((c) => c[0])));
+      const y0 = Math.floor(Math.min(...cs0.map((c) => c[1])));
+      const W = Math.ceil(Math.max(...cs0.map((c) => c[0]))) - x0;
+      const H = Math.ceil(Math.max(...cs0.map((c) => c[1]))) - y0;
+      const o = toDrum(0, 0);
+      const e = toDrum(1, 0);
+      const r4 = (v) => Math.round(v * 1e4) / 1e4;
+      const L2 = `X${JSON.stringify([o[0] - x0, o[1] - y0, e[0] - o[0], e[1] - o[1]].map(r4))}`;
+      const out = [];
+      for (let j2 = 0; j2 * T < H; j2++)
+        for (let i = 0; i * T < W; i++) {
+          const tw = Math.min(T, W - i * T);
+          const th = Math.min(T, H - j2 * T);
+          const ax = x0 + i * T;
+          const ay = y0 + j2 * T;
+          if (ax + tw < 0 || ax > DW || ay + th < 0 || ay > DH) continue;
+          const cs2 = [
+            [ax, ay],
+            [ax + tw, ay],
+            [ax + tw, ay + th],
+            [ax, ay + th]
+          ];
+          out.push({ i, j: j2, tw, th, cs: cs2, e: (
+            /** @type {any} */
+            null
+          ) });
+        }
+      const scratchAt = (i0, j0) => {
+        const dd = press.drumDensity();
+        const units = INCHES2[
+          /** @type {keyof typeof INCHES} */
+          pl.artwork.units ?? "px"
+        ] / INCHES2.px;
+        const probe = {
+          artwork: pl.artwork,
+          x: 0,
+          y: 0,
+          scale: Math.hypot(e[0] - o[0], e[1] - o[1]) / dd / units,
+          rotate: pl.rotate ?? 0,
+          pinned: true,
+          frame: pl.frame
+        };
+        const po = placementFrame(
+          /** @type {any} */
+          probe,
+          press.units
+        ).out(0, 0);
+        return {
+          ...probe,
+          x: (o[0] - (x0 + i0 * T) + 1) / dd - po[0],
+          y: (o[1] - (y0 + j0 * T) + 1) / dd - po[1]
+        };
+      };
+      return { L: L2, bx, tiles: out, toDrum, DW, DH, scratchAt };
+    }
+    const masks = /* @__PURE__ */ new WeakMap();
+    function inkMaskOf(artwork2) {
+      const known = masks.get(artwork2);
+      if (known !== void 0) return known;
+      let m = 0;
+      const drumOf = (k) => /^\d+$/.test(k) ? Number(k) : press.drums.findIndex((d) => d.inkName === k);
+      const add = (inks2) => {
+        for (const [k, v] of Object.entries(inks2 ?? {})) {
+          const d = drumOf(k);
+          if (d >= 0 && (typeof v !== "number" || v > 0)) m |= 1 << d;
+        }
+      };
+      const walk = (items) => {
+        for (const it2 of items ?? []) {
+          add(it2.inks ?? artwork2.swatches?.[it2.swatch ?? ""]?.inks);
+          if (it2.border) add(artwork2.swatches?.[it2.border.swatch ?? ""]?.inks);
+          if (it2.items) walk(it2.items);
+        }
+      };
+      walk(artwork2.items);
+      masks.set(artwork2, m);
+      return m;
+    }
+    const still = /* @__PURE__ */ new WeakMap();
     function paperOf(pl) {
       if (!opaque(pl.artwork)) return null;
       const root = rootOf(pl.artwork);
@@ -5745,7 +5827,7 @@ void main() {
       }
       return true;
     };
-    function make(pl, key, L2, bx, missing) {
+    function make(pl, key, L2, bx, missing, scratchAt) {
       const dd = press.drumDensity();
       const DW = p2.width * dd;
       const DH = p2.height * dd;
@@ -5762,12 +5844,15 @@ void main() {
         const block = missing.filter(
           (t) => todo.has(`${t.i},${t.j}`) && t.i >= i0 && t.i < i0 + perX && t.j >= j0 && t.j < j0 + perY
         );
-        const s = L2 / dd / units;
-        const scratch = {
+        const Ln = (
+          /** @type {number} */
+          L2
+        );
+        const scratch = scratchAt ? scratchAt(i0, j0) : {
           artwork: pl.artwork,
-          x: (1 - (bx[0] * L2 + i0 * T)) / dd,
-          y: (1 - (bx[1] * L2 + j0 * T)) / dd,
-          scale: s,
+          x: (1 - (bx[0] * Ln + i0 * T)) / dd,
+          y: (1 - (bx[1] * Ln + j0 * T)) / dd,
+          scale: Ln / dd / units,
           rotate: 0,
           pinned: true,
           frame: pl.frame
@@ -5809,7 +5894,11 @@ void main() {
           todo.delete(`${t.i},${t.j}`);
         }
         p2.pop();
-        (levels.get(key) ?? levels.set(key, /* @__PURE__ */ new Set()).get(key))?.add(L2);
+        if (!scratchAt)
+          (levels.get(key) ?? levels.set(key, /* @__PURE__ */ new Set()).get(key))?.add(
+            /** @type {number} */
+            L2
+          );
         stats.makeMs += performance.now() - t0;
       }
     }
@@ -5854,12 +5943,59 @@ void main() {
             stats.hidden += before - lay2.tiles.length;
             return lay2;
           };
-          let lay = visible(layout(pl));
+          let lay = visible(
+            /** @type {any} */
+            layout(pl)
+          );
           const has = (ly, soft = true) => ly.tiles.every((t) => {
             const e = tiles.get(`${key}|${ly.L}|${t.i},${t.j}`);
             return e && (soft || !e.soft);
           });
-          if (!has(lay, false)) {
+          const v = press.view;
+          const sig = JSON.stringify([
+            pl.x,
+            pl.y,
+            pl.scale,
+            pl.rotate,
+            pl.pinned,
+            pl.pinned ? 0 : [v.x, v.y, v.zoom],
+            key
+          ]);
+          const st3 = still.get(pl);
+          const rest = st3 && st3.sig === sig ? st3.n + 1 : 0;
+          still.set(pl, { sig, n: rest });
+          let exact = false;
+          if (rest >= 2 && options.exact !== false) {
+            const ex = (
+              /** @type {any} */
+              visible(
+                /** @type {any} */
+                exactLayout(pl, lay)
+              )
+            );
+            if (!has(ex, false) && performance.now() - t0 <= budgetMs) {
+              const missing = ex.tiles.filter((t) => {
+                const e = tiles.get(`${key}|${ex.L}|${t.i},${t.j}`);
+                return !e || e.soft;
+              });
+              for (const t of missing) {
+                const old = tiles.get(`${key}|${ex.L}|${t.i},${t.j}`);
+                if (old) {
+                  old.a.remove();
+                  old.b.remove();
+                  stats.bytes -= old.tw * old.th * 8;
+                  tiles.delete(`${key}|${ex.L}|${t.i},${t.j}`);
+                }
+              }
+              make(pl, key, ex.L, ex.bx, missing, ex.scratchAt);
+              stats.exact++;
+            }
+            if (has(ex, false)) {
+              lay = ex;
+              exact = true;
+            } else pending = true;
+          } else if (options.exact !== false) pending = true;
+          if (!exact && !has(lay, false)) {
             const over = performance.now() - t0 > budgetMs;
             let stand = null;
             if (over || has(lay)) {
@@ -5948,20 +6084,29 @@ void main() {
           const reg = pl.run?.registration;
           const scr = pl.run?.screens;
           const ownScr = Array.isArray(scr) && scr.length > 0;
+          const paper = pl.run?.paper;
+          const ownPaper = paper !== void 0 && JSON.stringify(paper) !== JSON.stringify(press.paper);
           const ownInks = inks2.some((n, i) => n && n !== (press.drums[i]?.inkName ?? null));
           const ownReg = Array.isArray(reg) && reg.length > 0;
-          if (!pl.run?.ownSheet && !ownInks && !ownReg && !ownScr || rows.length >= ROWS * 12) return 0;
+          if (!pl.run?.ownSheet && !ownInks && !ownReg && !ownScr && !ownPaper || rows.length >= ROWS * 12)
+            return 0;
           let set = 0;
-          if (ownInks || ownReg || ownScr) {
+          if (ownInks || ownReg || ownScr || ownPaper) {
             const named = press.drums.map(
               (_d, i) => inks2[i] ?? void 0
             );
-            const key = JSON.stringify([named, ownReg ? reg : null, ownScr ? scr : null]);
+            const key = JSON.stringify([
+              named,
+              ownReg ? reg : null,
+              ownScr ? scr : null,
+              ownPaper ? paper : null
+            ]);
             if (!sets.has(key))
               sets.set(key, {
                 inks: named,
                 ...ownReg ? { registration: reg } : {},
                 ...ownScr ? { screenSpec: scr } : {},
+                ...ownPaper ? { paper } : {},
                 boxes: []
               });
             set = [...sets.keys()].indexOf(key) + 1;
@@ -5990,7 +6135,7 @@ void main() {
             pl.artwork.units ?? "px"
           ] / INCHES2.px;
           rows.push(o[0] * k, o[1] * k, len / (pd * perUnit), 1, dx / len, dy / len, 0, 1);
-          rows.push(set, pl.run?.ownSheet ? 1 : 0, 0, 1);
+          rows.push(set, pl.run?.ownSheet ? 1 : 0, inkMaskOf(pl.artwork), 1);
           return rows.length / 12;
         });
         if (rows.length && !table) {
