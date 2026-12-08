@@ -113,6 +113,10 @@
   #values { grid-column: 2; grid-row: 3; overflow-y: auto; padding: 22px 32px 60px; transition: padding 0.2s; }
   #values.with-panel { padding-right: 512px; }
   #values .caps { color: var(--ink); margin-bottom: 26px; }
+  #values .caps .deal-pick { all: unset; cursor: pointer; opacity: 0.55; }
+  #values .caps .deal-pick[aria-pressed="true"] { opacity: 1; text-decoration: underline; text-underline-offset: 3px; cursor: default; }
+  #values .caps .deal-pick:disabled { cursor: default; }
+  #values .caps .deal-pick:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
   #grid { position: relative; display: grid; grid-template-columns: repeat(auto-fill, var(--tile)); gap: 40px; padding-top: 10px; }
   /* A card is its still, clipped to the card (the bleed is cut off). */
   .vcard, .cover-tile { border-radius: 3px; }

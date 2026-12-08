@@ -115,6 +115,8 @@ export function parseDeck(json, env, options = {}) {
     line: str("line", src.line, LIMITS.name),
     language: typeof src.language === "string" && /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(src.language) ? src.language : (src.language === undefined ? "en" : fail("language", "not a language tag")),
     press: press(src.press),
+    // How the values are dealt: "random" (shuffled for each player; the default, and left out) or "order" (as listed).
+    ...(src.deal === undefined ? {} : src.deal === "random" || src.deal === "order" ? { deal: src.deal } : { deal: fail("deal", "not random or order") }),
     cover: artwork("cover", src.cover),
     instructions: [],
     values: [],

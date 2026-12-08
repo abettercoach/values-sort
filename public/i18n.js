@@ -38,6 +38,12 @@
       // a link's label, asked whether to leave; pressing someone else's card
       leaveFor: "leave for {where}? click again",
       notYours: "only its owner can move this card",
+      // beside the flip button by a selection (a keyboard, or a touch screen)
+      flipAll: "click or press space to flip all",
+      flipAllTouch: "click to flip all",
+      // on the deck's last card after a double-click spreads every card out
+      spreadKeep: "keep",
+      spreadBack: "put back",
     },
     es: {
       langName: "español",
@@ -62,6 +68,10 @@
       endResetSure: "¿empezar de nuevo? haz clic otra vez.",
       leaveFor: "¿ir a {where}? haz clic otra vez",
       notYours: "solo quien la puso puede mover esta tarjeta",
+      flipAll: "haz clic o pulsa espacio para voltearlas todas",
+      flipAllTouch: "haz clic para voltearlas todas",
+      spreadKeep: "mantener",
+      spreadBack: "devolver",
     },
   };
   const stored = (() => { try { return localStorage.getItem(KEY); } catch { return null; } })();

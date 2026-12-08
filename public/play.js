@@ -49,8 +49,8 @@ const G2 = {
   muted: null, // a tip just taken off the landing: it doesn't open again until the pointer leaves its phrase
   itip: null, // the open tip on the landing: { c, tip, lx, ly } (where on its card it was opened, card units)
   lit: new Set(), // card instances put down during the landing: at full ink while the black is still thinning
-  flipped: new Set(), // your cards turned over to their definition (only you see them so; not saved)
-  flip: null, // { i, at }: a card turning over
+  flipped: new Set(), // your cards turned over to their word and definition (only you see them so; not saved)
+  flips: new Map(), // card → when it started turning over (several at once: the selection turned together)
   lift: { i: null, v: 0, at: 0 }, // the corner shown, and how far it's lifted (0 to 1), easing to cornerCard()
   hoverCard: null, tapCard: null, // your card under the mouse; your card last tapped (touch): its corner lifts
   turns: new Map(), // value index -> { from, at }: cards easing into their turn after being put down
@@ -70,6 +70,15 @@ const ease = (t) => t * t * (3 - 2 * t);
 const easeOut = (t) => 1 - (1 - t) ** 3;
 const clamp01 = (t) => Math.max(0, Math.min(1, t));
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+/** The deck's cards in the order they're dealt: as listed, if the deck says so ("deal": "order"), else shuffled. */
+const inOrder = () => AB.deckFile?.deal === "order";
+const dealOrder = (a) => (inOrder() ? a.slice().sort((x, y) => x - y) : shuffle(a));
+/** A card going back into the deck: an in-order deck takes it back in its own place; otherwise around the middle. */
+function backInto(left, j, k) {
+  if (!inOrder()) { left.splice(k, 0, j); return k; }
+  const at = left.findIndex((x) => x > j), to = at < 0 ? left.length : at;
+  left.splice(to, 0, j); return to;
+}
 function rotPt(x, y, cx, cy, deg) {
   if (!deg) return [x, y];
   const a = deg * D2R, c = Math.cos(a), s = Math.sin(a), dx = x - cx, dy = y - cy;
@@ -182,7 +191,7 @@ function finish(on) {
 }
 function startOver() {
   G2.confirmReset = false; G2.finish = false;
-  G2.me.placed = {}; G2.me.memos = []; G2.edit = null; G2.me.order = shuffle(G2.deck.map((_, i) => i));
+  G2.me.placed = {}; G2.me.memos = []; G2.edit = null; G2.me.order = dealOrder(G2.deck.map((_, i) => i));
   save(); share(); showIntro(true);
   { const z = startZoom(); S.cam = { z, x: -W / 2 / z, y: -H / 2 / z }; } cameraMoved();
 }
@@ -219,16 +228,21 @@ function layoutHUD() {
     keep("endCut", { t: "rect", x: cx - s / 2, y: cy - s / 2, w: s, h: s, r: 8 * s / CARD, rot: e.rot, sw: "paper", trap: (-0.7 * startZoom()) / z, noClip: true }); // the ring as wide on screen at any zoom (as at the start)
     keep("endEdge", { t: "rect", x: cx - s / 2, y: cy - s / 2, w: s, h: s, r: 8 * s / CARD, rot: e.rot, st: 2.5 * s / CARD, sw: "a", noClip: true });
     const k = s / CARD;
-    // Lines in the card's own units (360 across), turned with it; two of them are links.
-    const lines = [[i18n.t("endAll"), 70], [i18n.t("endDone"), 150], [i18n.t("endFinish"), 188, "finish"], [G2.confirmReset ? i18n.t("endResetSure") : i18n.t("endOr") + i18n.t("endReset") + ".", 226, "reset"]];
+    // Lines in the card's own units (360 across), turned with it; two of them are links. A spread waiting to
+    // be kept shows its two choices here instead; kept, they fade out as the end card's lines fade in.
+    const sa = spreadWordsK(), inked = (a) => (r) => r.map((v) => Math.round(v * a * 1000) / 1000);
+    // (Each line keeps its own key: the spread's two never take over the end card's.)
+    const lines = sa >= 1 ? [] : [[i18n.t("endAll"), 70], [i18n.t("endDone"), 150], [i18n.t("endFinish"), 188, "finish"], [G2.confirmReset ? i18n.t("endResetSure") : i18n.t("endOr") + i18n.t("endReset") + ".", 226, "reset"]].map(([text, y, link = null], j) => [text, y, link, 1 - sa, "end" + j]);
+    if (sa > 0) lines.push([i18n.t("spreadKeep"), 150, "keep", sa, "spread0"], [i18n.t("spreadBack"), 188, "putBack", sa, "spread1"]);
     const st = textStyle({ font: e.font, size: e.size }), x0 = 36, links = [];
-    lines.forEach(([text, y, link], j) => {
-      keep("endLine" + j, placeObj({ t: "text", x: x0 - PAD, y: y - PAD, w: 330, h: 10, text, size: e.size, font: e.font, sw: "a", noClip: true }, k, cx - s / 2, cy - s / 2, e.rot, cx, cy));
+    lines.forEach(([text, y, link, a, id]) => {
+      const ink = inked(a);
+      keep(id + "Line", placeObj({ t: "text", x: x0 - PAD, y: y - PAD, w: 330, h: 10, text, size: e.size, font: e.font, sw: "a", ink: ink(recipe({ sw: "a" })), noClip: true }, k, cx - s / 2, cy - s / 2, e.rot, cx, cy));
       if (!link) return;
       const before = link === "reset" && !G2.confirmReset ? i18n.t("endOr") : "", from = layoutText(before, e.size, 999, st)[0]?.w || 0;
       const w = layoutText(text, e.size, 999, st)[0].w - from - (link === "reset" ? layoutText(".", e.size, 999, st)[0].w : 0);
-      keep("endLink" + j, placeObj({ t: "line", pts: [x0 + from, y + 32, x0 + from + w, y + 32], x: 0, y: 0, w: 1, h: 1, wt: 1.5, sw: "a", ink: [0, 0.6, 0, 0], noClip: true }, k, cx - s / 2, cy - s / 2, e.rot, cx, cy));
-      links.push({ link, x0: x0 + from - 6, x1: x0 + from + w + 6, y0: y - 6, y1: y + 38 });
+      keep(id + "Link", placeObj({ t: "line", pts: [x0 + from, y + 32, x0 + from + w, y + 32], x: 0, y: 0, w: 1, h: 1, wt: 1.5, sw: "a", ink: ink([0, 0.6, 0, 0]), noClip: true }, k, cx - s / 2, cy - s / 2, e.rot, cx, cy));
+      if (a > 0.5) links.push({ link, x0: x0 + from - 6, x1: x0 + from + w + 6, y0: y - 6, y1: y + 38 });
     });
     G2.endGeom = { cx, cy, s, rot: e.rot, links };
   }
@@ -259,7 +273,12 @@ function assemble() {
   for (const [i, pl] of mine) {
     if (G2.drag?.i === Number(i)) continue;
     const c = instance("me:" + i, Number(i));
-    if (G2.deal?.i === Number(i)) { // dealt from the deck: on its way out to its place
+    const gl = G2.glides.get(Number(i));
+    if (gl) { // gliding to its place: spread out, or put back
+      const t = easeOut(Math.min(1, Math.max(0, (performance.now() - gl.at) / GLIDE_MS))), k = lerp(gl.from[2], 1, t);
+      const x = lerp(gl.from[0], pl.x + CARD / 2, t), y = lerp(gl.from[1], pl.y + CARD / 2, t);
+      placeCard(c, x - (CARD * k) / 2, y - (CARD * k) / 2, k, lerp(gl.from[3], pl.rot || 0, t));
+    } else if (G2.deal?.i === Number(i)) { // dealt from the deck: on its way out to its place
       const D = G2.deal, t = easeOut(Math.min(1, (performance.now() - D.at) / DEAL_MS)), k = lerp(D.from[2], 1, t);
       const x = lerp(D.from[0], pl.x + CARD / 2, t), y = lerp(D.from[1], pl.y + CARD / 2, t);
       placeCard(c, x - (CARD * k) / 2, y - (CARD * k) / 2, k, turning(i, pl));
@@ -271,7 +290,10 @@ function assemble() {
   for (const [peer, o] of G2.others) (o.memos || []).forEach((sh, k) => { const c = memoInstance(peer + ":memo:" + k), [gx, gy] = o.group?.memos.has(k) ? o.group.d : [0, 0]; c.shape = sh; c.mine = false; placeMemo(c, sh[0] + MEMO / 2 + gx, sh[1] + MEMO / 2 + gy, MEMO, sh[2]); list.push(c.proxy); memoLive.add(c); });
   for (const m of myMemos().slice().sort((a, b) => (a.z || 0) - (b.z || 0))) {
     if (G2.drag?.m === m) continue;
-    const c = memoInstance("me:memo:" + m.id), [gx, gy] = groupShift(null, m); c.m = m; c.mine = true; placeMemo(c, m.x + MEMO / 2 + gx, m.y + MEMO / 2 + gy, MEMO, m.rot || 0); list.push(c.proxy); memoLive.add(c);
+    const c = memoInstance("me:memo:" + m.id); let [gx, gy] = groupShift(null, m); c.m = m; c.mine = true;
+    const mg = G2.memoGlides.get(m);
+    if (mg) { const t = easeOut(Math.min(1, (performance.now() - mg.at) / GLIDE_MS)); gx += (mg.from[0] - (m.x + MEMO / 2)) * (1 - t); gy += (mg.from[1] - (m.y + MEMO / 2)) * (1 - t); } // moving with a spread
+    placeMemo(c, m.x + MEMO / 2 + gx, m.y + MEMO / 2 + gy, MEMO, m.rot || 0); list.push(c.proxy); memoLive.add(c);
   }
   for (const [k, c] of G2.memoInst) if (!memoLive.has(c) && c !== G2.drag?.mc && k !== "fly:memo") G2.memoInst.delete(k);
   // Cards no longer shown leave the board.
@@ -286,6 +308,13 @@ function assemble() {
     placeCard(G2.pileCard, t.cx - s / 2, t.cy - s / 2, t.k, t.rot);
     const at = hud.findIndex((o) => o === G2.hudObjs.get("cut")) + 1;
     hud.splice(at, 0, ...G2.pileCard.all);
+  }
+  // Cards put back, flying into the deck one after another: over the pile, shrinking onto it.
+  for (const f of G2.flies) {
+    const p = pileGeom(), [px, py] = sw2w(p.cx, p.cy), m = easeOut(Math.min(1, Math.max(0, (performance.now() - f.at) / FLY_MS))), pk = p.s / CARD / S.cam.z;
+    const k = lerp(f.from[2], pk, m), x = lerp(f.from[0], px, m), y = lerp(f.from[1], py, m);
+    placeCard(f.c, x - (CARD * k) / 2, y - (CARD * k) / 2, k, lerp(f.from[3], p.rot, m));
+    hud.push(...f.c.all);
   }
   // A card on its way back into the deck: between the layers at its gap.
   const held = (G2.drag?.kind === "move" || G2.drag?.kind === "new") && G2.drag.hold > 0 ? G2.drag.c : null;
@@ -357,7 +386,7 @@ function cornerCard() {
   const d = G2.drag;
   if (!ART || G2.intro > 0.5 || (d && d.kind !== "pan" && (d.moved || d.kind !== "move"))) return null;
   const i = G2.hoverCard ?? G2.tapCard;
-  return i !== null && i in G2.me.placed && hasMeaning(i) && !myCardCovered(i) ? i : null; // only a card on top
+  return i !== null && i in G2.me.placed && !myCardCovered(i) ? i : null; // only a card on top
 }
 const LIFT_MS = 140;
 /** Eases the shown corner toward cornerCard(): down on the old card first, then up on the new one. True while moving. */
@@ -406,10 +435,10 @@ function inCorner(i, sx, sy) {
 }
 /** Whether a screen point is on the lifted corner: its card, or null. */
 function onCorner(sx, sy) { const i = cornerCard(); return i !== null && inCorner(i, sx, sy) ? i : null; }
-/** Your card (on top, with a definition) whose corner is under a screen point, or null: hovering there lifts it. */
+/** Your card (on top) whose corner is under a screen point, or null: hovering there lifts it. */
 function cornerZoneAt(sx, sy) {
   const [wx, wy] = toWorld(sx, sy), i = myCardAt(wx, wy);
-  return i !== null && hasMeaning(i) && !myCardCovered(i) && inCorner(i, sx, sy) ? i : null;
+  return i !== null && !myCardCovered(i) && inCorner(i, sx, sy) ? i : null;
 }
 /** The fold, screen artwork: the corner cut away to the board, the flap turned up over the card. */
 function cornerArt(i) {
@@ -423,7 +452,7 @@ function cornerArt(i) {
     { ...tri([A, B, D]), stroke: 2 * screenUnit(), inks: { 0: 1 } },
   ] };
 }
-/** A card's back: its word and definition. */
+/** A card's back: its word, and its definition if it has one. */
 const BACKS = new Map();
 function backArt(i) {
   let a = BACKS.get(i);
@@ -460,15 +489,59 @@ function cornered(i, back, f) {
 }
 /** How much a card is shrunk by its turning over, now (1 when it isn't turning). */
 function flipDip(i) {
-  if (G2.flip?.i !== i) return 1;
-  const t = (performance.now() - G2.flip.at) / FLIP_MS;
+  if (!G2.flips.has(i)) return 1;
+  const t = (performance.now() - G2.flips.get(i)) / FLIP_MS;
   return t >= 1 ? 1 : 1 - 0.14 * Math.sin(Math.PI * t);
 }
-function flipSoon() { requestAnimationFrame(() => { assemble(); if (G2.flip) flipSoon(); }); }
+function flipSoon() { requestAnimationFrame(() => { assemble(); if (G2.flips.size) flipSoon(); }); }
 /** Turns your card over (or back). */
 function flipCard(i) {
   if (G2.flipped.has(i)) G2.flipped.delete(i); else G2.flipped.add(i);
-  G2.flip = { i, at: performance.now() }; metaDone("turn"); flipSoon();
+  const going = G2.flips.size;
+  G2.flips.set(i, performance.now()); metaDone("turn");
+  if (!going) flipSoon();
+}
+/** The selected cards turned over together: all to their backs, or, if they all show their backs, all to their fronts. */
+function flipSelected() {
+  const cards = [...(G2.sel?.cards || [])].filter((i) => i in G2.me.placed);
+  if (!cards.length) return;
+  const toFront = cards.every((i) => G2.flipped.has(i));
+  for (const i of cards) if (G2.flipped.has(i) === toFront) flipCard(i);
+  metaDone("flip");
+}
+/** The flip button by the selection, on screen: just outside its top right corner. null when nothing of yours
+ *  is selected, or while anything is pressed or moving. */
+function flipGeom() {
+  if (!ART || G2.intro > 0.5 || G2.drag || !G2.sel) return null;
+  const z = S.cam.z, boxes = [];
+  for (const i of G2.sel.cards) { const b = i in G2.me.placed && G2.inst.get("me:" + i)?.box; if (b) boxes.push(b); }
+  if (!boxes.length) return null;
+  for (const m of G2.sel.memos) { const b = memoPose(m); if (b) boxes.push({ cx: b.cx / z + S.cam.x, cy: b.cy / z + S.cam.y, s: b.s / z, rot: b.rot }); }
+  let x1 = -Infinity, y0 = Infinity;
+  for (const b of boxes) for (const [dx, dy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { // their corners, turned
+    const [x, y] = rotPt(b.cx + (dx * b.s) / 2, b.cy + (dy * b.s) / 2, b.cx, b.cy, b.rot || 0);
+    x1 = Math.max(x1, x); y0 = Math.min(y0, y);
+  }
+  const u = screenUnit(), r = 20 * u, [sx, sy] = toScreen(x1, y0);
+  const cx = Math.min(W - r - 8 * u, sx + r * 0.4), cy = Math.max(r + 8 * u, sy - r * 0.4);
+  return { cx, cy, r, u };
+}
+const onFlip = (sx, sy) => { const g = flipGeom(); return !!g && Math.hypot(sx - g.cx, sy - g.cy) <= g.r + 4; };
+/** The flip button: a paper circle in an ink ring, two little cards (one showing its back), and an arrow turning round them. */
+function flipArt() {
+  const g = flipGeom();
+  if (!g) return null;
+  const { cx, cy, r, u } = g, q = (v) => Math.round(v * 100) / 100, cs = r * 0.78, items = [];
+  items.push({ type: "ellipse", x: q(cx - r), y: q(cy - r), w: q(2 * r), h: q(2 * r), swatch: "paper", knockout: true });
+  items.push({ type: "ellipse", x: q(cx - r), y: q(cy - r), w: q(2 * r), h: q(2 * r), stroke: q(1.6 * u), inks: { 0: 1 } });
+  // the back, behind and turned, hatched; the front over it, plain
+  for (const [dx, dy, rot, back] of [[0.16, -0.12, 10, true], [-0.12, 0.1, -6, false]]) {
+    const box = { x: q(cx + dx * r - cs / 2), y: q(cy + dy * r - cs / 2), w: q(cs), h: q(cs), rotate: rot, corner: q(2 * u) };
+    items.push({ type: "rect", ...box, swatch: "paper", knockout: true });
+    if (back) items.push({ type: "rect", ...box, inks: { 0: 1 }, pattern: { kind: "lines", angle: 45, spacing: q(2.4 * u), weight: 0.4, strands: 1, gaps: 0 } });
+    items.push({ type: "rect", ...box, stroke: q(1.4 * u), inks: { 0: 1 } });
+  }
+  return roundArt({ ...ARTWORK, items });
 }
 const TILT = () => Math.round((Math.random() * 8 - 4) * 10) / 10; // a card's small random turn, in degrees
 function onPile(sx, sy) {
@@ -598,11 +671,15 @@ ov.addEventListener("pointerdown", (e) => {
     }
   }
   const link = endLinkAt(sx, sy);
+  if (link === "keep") { keepSpread(); return; }
+  if (link === "putBack") { putBackSpread(); return; }
+  if (G2.spread?.waiting) keepSpread(); // any other press keeps the spread, and goes on as a press
   if (link === "finish") { finish(true); return; }
   if (link === "reset") { if (G2.confirmReset) startOver(); else { G2.confirmReset = true; assemble(); } return; }
   if (G2.confirmReset) { G2.confirmReset = false; assemble(); }
   if (G2.finish) { finish(false); return; }
   if (G2.top && onPile(sx, sy)) {
+    if (!(G2.preDeal && performance.now() - G2.preDeal.at < 900)) G2.preDeal = snapshot(); // a double-click's first press: how things were
     if (ART && G2.intro > 0.5 && !G2.landed) beginLanding(); // the first card off the deck this visit: the view starts far out
     const p = pileGeom(), c = cardInstance("drag", G2.top.i);
     G2.drag = { kind: "new", i: G2.top.i, c, fromPile: true, sx, sy, k0: p.s / CARD / S.cam.z, k0s: p.s / CARD, off: [p.cx - sx, p.cy - sy], moved: false, intro0: G2.intro, hold: 0, slot: 0.35 + Math.random() * 0.3, tilts: fanTilts() };
@@ -610,6 +687,7 @@ ov.addEventListener("pointerdown", (e) => {
     return;
   }
   if (G2.intro > 0.5) { if (e.pointerType === "touch") G2.drag = { kind: "lpan", sx, sy, lcam: { ...G2.lcam } }; return; } // the landing pans on its own camera
+  if (onFlip(sx, sy)) { flipSelected(); return; } // the flip button: the selection stays
   const corner = onCorner(sx, sy);
   if (corner !== null) { flipCard(corner); return; }
   const i = myCardAt(wx, wy);
@@ -738,7 +816,7 @@ ov.addEventListener("pointermove", (e) => {
       if (l) phrase = l;
     }
     const onIns = ART && G2.intro > 0.5 && !(G2.top && onPile(sx, sy)) && insAt(sx, sy) !== null;
-    ov.style.cursor = langAt(sx, sy) ? "pointer" : onNote ? "grab" : phrase ? "pointer" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
+    ov.style.cursor = langAt(sx, sy) || onFlip(sx, sy) ? "pointer" : onNote ? "grab" : phrase ? "pointer" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
   }
   sendMove();
 }, true);
@@ -788,19 +866,25 @@ ov.addEventListener("pointerup", (e) => {
   if (d.kind === "ins" && !d.moved && d.link) { followLink(d.link); return; }
   if (d.kind === "ins" && !d.moved && d.tip) { togglePin(G2.itip?.tip === d.tip.tip ? G2.itip : d.tip); return; }
   if (d.kind === "ins") { G2.tipAt = null; assemble(); return; } // the tip comes back, placed afresh
-  if (d.kind === "new" && ART && d.intro0 > 0.5 && !((d.progress || 0) >= 0.5 && !onPile(e.clientX, e.clientY))) {
+  if (d.kind === "new" && ART && d.intro0 > 0.5 && d.moved && !((d.progress || 0) >= 0.5 && !onPile(e.clientX, e.clientY))) {
     showIntro(true); assemble(); return; // not far enough: the card goes back, the black comes back
   }
-  if (d.kind === "new" && ART && d.intro0 > 0.5) showIntro(false); // far enough: the rest of the way by itself
+  if (d.kind === "new" && ART && d.intro0 > 0.5) showIntro(false); // far enough, or a click: the rest of the way by itself
   if (d.kind === "new") {
     if (d.left && d.hold > 0) { backToDeck(d); save(); return; } // brought back: skipped, into the deck
-    const click = !d.moved && !(ART && d.intro0 > 0.5); // a click on the deck, on the board: it deals the card
+    const click = !d.moved; // a click on the deck (on the landing too, which it leaves): it deals the card
     if (!click && (!d.moved || onPile(e.clientX, e.clientY))) { assemble(); return; } // back onto the pile
     // Lands at its board size with a slight turn, like a card put down by hand.
     let s = CARD, cx = d.x + CARD * d.k / 2, cy = d.y + CARD * d.k / 2;
     if (click) {
+      // Leaving the landing, the view flies in: the card's spot and its way there are in the view being landed in.
+      // (Measured as the board will be: that view, the deck standing up in its corner.)
+      const cam = S.cam, intro = G2.intro;
+      if (G2.land) S.cam = G2.land.to;
+      G2.intro = 0;
       const p = pileGeom(), [fx, fy] = toWorld(p.cx, p.cy);
-      [cx, cy] = dealSpot();
+      [cx, cy] = dealSpot(G2.land ? [W / 2, H / 2] : null); // leaving the landing: the middle of the view flown into
+      S.cam = cam; G2.intro = intro;
       d.rot = p.rot;
       G2.deal = { i: d.i, from: [fx, fy, p.s / CARD / S.cam.z], at: performance.now() }; dealSoon();
     } else if (G2.land) { // let go while the view flies in: where it was on screen, in the view being landed in
@@ -883,6 +967,7 @@ ov.addEventListener("dblclick", (e) => {
   if (PRESET !== "play") return;
   e.stopImmediatePropagation(); e.preventDefault();
   if (G2.intro > 0.5) return;
+  if (onDeckSpot(e.clientX, e.clientY)) { spreadAll(); return; } // the deck: every card out
   const [wx, wy] = toWorld(e.clientX, e.clientY), i = myCardAt(wx, wy);
   if (i === null) return;
   // Step 3: a card that wakes you up in the morning, marked in your ink.
@@ -893,8 +978,10 @@ addEventListener("keydown", (e) => {
   if (PRESET !== "play") return;
   e.stopImmediatePropagation();
   if (memoInput && e.target === memoInput) { if (e.key === "Escape") doneMemo(); else memoArrow(e); return; } // writing a note: the keys are the note's
+  if (e.key === "Escape" && G2.spread?.waiting) { putBackSpread(); return; }
   if (e.key === "Escape") { if (G2.sel) { G2.sel = null; assemble(); } else if (G2.finish) finish(false); else showIntro(false); }
   else if (e.key === "?") showIntro(true);
+  else if (e.key === " " && !e.repeat && G2.sel?.cards.size) { e.preventDefault(); flipSelected(); } // space: the selection turns over
   else if ((e.metaKey || e.ctrlKey) && ["=", "+", "-", "0"].includes(e.key)) {
     e.preventDefault();
     if (G2.introTo > 0.5) { if (ART && G2.lcam) { if (e.key === "0") { metaDone("explore"); G2.lcam = { ...G2.lcam, z: G2.lcam.z0 }; assemble(); } else landingZoomAt(W / 2, H / 2, e.key === "-" ? 0.8 : 1.25); } return; }
@@ -970,8 +1057,7 @@ function backToDeck(d) {
   const pl = G2.me.placed[d.i] || {}, k0 = d.k || 1, from = { cx: d.x + (CARD * k0) / 2, cy: d.y + (CARD * k0) / 2, k: k0, rot: d.rot ?? pl.rot ?? 0 };
   delete G2.me.placed[d.i]; G2.flipped.delete(d.i); G2.turns.delete(d.i);
   const left = remaining().filter((x) => x !== d.i), n = left.length;
-  const k = slotOf(d, n);
-  left.splice(k, 0, d.i);
+  const k = backInto(left, d.i, slotOf(d, n));
   G2.me.order = [...left, ...G2.me.order.filter((x) => x in G2.me.placed)];
   G2.fly = { i: d.i, c: cardInstance("fly", d.i), at: performance.now(), k, from, tilts: d.tilts, ...(() => { const r = reachOf(d); return { e0: r.e, v0: [r.dx, r.dy] }; })() };
   flySoon();
@@ -998,17 +1084,146 @@ function groupShift(i, m) {
 /** One of your cards straight back into the deck, somewhere around the middle (no animation). */
 function intoDeck(j) {
   delete G2.me.placed[j]; G2.flipped.delete(j); G2.turns.delete(j);
-  const left = remaining().filter((x) => x !== j), n = left.length, k = Math.min(n, Math.floor(n * (0.35 + Math.random() * 0.3)));
-  left.splice(k, 0, j);
+  const left = remaining().filter((x) => x !== j), n = left.length;
+  backInto(left, j, Math.min(n, Math.floor(n * (0.35 + Math.random() * 0.3))));
   G2.me.order = [...left, ...G2.me.order.filter((x) => x in G2.me.placed)];
+}
+// ---- a double-click on the deck: every card out, in an even spread. Cards already on the board take the
+// places nearest where they were; the rest come off the deck. Where there's no room for it among other
+// people's cards and notes (and your notes), it goes to the nearest place that has room, and the view goes
+// with it. Nothing is saved or shared until it's kept: "keep" or "put back" on the deck's last card, any
+// other press keeps it, Escape puts it back (the cards that were out back where they were, the rest into the deck).
+const GLIDE_MS = 620, SPREAD_STAGGER = 45, SPREAD_FADE_MS = 450;
+G2.glides = new Map(); // card → { from: [cx, cy, k, rot], at }: on its way to its place on the board
+G2.flies = []; // [{ i, c, from: [cx, cy, k, rot], at }]: put back, on its way into the deck
+G2.memoGlides = new Map(); // note → { from: [cx, cy], at }: moving with the cards in a spread (or put back)
+function glideSoon() {
+  if (G2.glideLoop) return;
+  G2.glideLoop = true;
+  const step = () => {
+    const now = performance.now();
+    for (const [i, g] of G2.glides) if (now - g.at >= GLIDE_MS) G2.glides.delete(i);
+    for (const [m, g] of G2.memoGlides) if (now - g.at >= GLIDE_MS) G2.memoGlides.delete(m);
+    G2.flies = G2.flies.filter((f) => now - f.at < FLY_MS);
+    const fade = G2.spread && !G2.spread.waiting && now - G2.spread.kept < SPREAD_FADE_MS;
+    if (G2.spread && !G2.spread.waiting && !fade) G2.spread = null;
+    const cam = G2.camGlide;
+    if (cam) { const t = Math.min(1, (now - cam.at) / GLIDE_MS), e = ease(t); S.cam = camAt([lerp(cam.from[0], cam.to[0], e), lerp(cam.from[1], cam.to[1], e)], cam.fromZ * Math.pow(cam.toZ / cam.fromZ, e)); cameraMoved(); if (t >= 1) G2.camGlide = null; }
+    assemble();
+    if (G2.glides.size || G2.memoGlides.size || G2.flies.length || fade || G2.camGlide) requestAnimationFrame(step); else G2.glideLoop = false;
+  };
+  requestAnimationFrame(step);
+}
+/** How much of "keep" and "put back" shows on the deck's last card: 1 while a spread waits, fading once kept. */
+function spreadWordsK() {
+  const sp = G2.spread;
+  if (!sp) return 0;
+  return sp.waiting ? 1 : 1 - ease(Math.min(1, (performance.now() - sp.kept) / SPREAD_FADE_MS));
+}
+/** The view gliding to a point (board units) at a zoom. */
+function glideCam(to, toZ) {
+  const z = S.cam.z;
+  G2.camGlide = { from: [S.cam.x + W / 2 / z, S.cam.y + H / 2 / z], fromZ: z, to, toZ, at: performance.now() };
+  glideSoon();
+}
+const snapshot = () => ({ placed: JSON.parse(JSON.stringify(G2.me.placed)), order: [...G2.me.order], memos: new Map(myMemos().map((m) => [m, [m.x, m.y]])), cam: { ...S.cam }, at: performance.now() });
+/** Whether a screen point is on the deck's place in the corner (with cards in it or not). */
+function onDeckSpot(sx, sy) { const p = pileGeom(), [lx, ly] = rotPt(sx, sy, p.cx, p.cy, -p.rot); return Math.abs(lx - p.cx) <= p.s / 2 && Math.abs(ly - p.cy) <= p.s / 2; }
+function spreadAll() {
+  const all = G2.me.order.slice(), n = all.length;
+  if (!n || G2.spread) return;
+  // As things were before the double-click's two clicks dealt their cards.
+  const before = G2.preDeal && performance.now() - G2.preDeal.at < 900 ? G2.preDeal : snapshot();
+  G2.preDeal = null;
+  const z = S.cam.z, now = performance.now();
+  // Yours already out, cards and notes, stay as you left them (together, if they have to move): [x, y, half-side].
+  const out = Object.entries(G2.me.placed).map(([i, p]) => [Number(i), p.x + CARD / 2, p.y + CARD / 2]);
+  const notes = myMemos().map((m) => [m, m.x + MEMO / 2, m.y + MEMO / 2]);
+  const kept = [...out.map(([, x, y]) => [x, y, CARD / 2]), ...notes.map(([, x, y]) => [x, y, MEMO / 2])];
+  const mid = kept.length ? [kept.reduce((a, q) => a + q[0], 0) / kept.length, kept.reduce((a, q) => a + q[1], 0) / kept.length] : [S.cam.x + W / 2 / z, S.cam.y + H / 2 / z];
+  // Other people's cards and notes: never covered.
+  const theirs = [];
+  for (const [, o] of G2.others) { for (const [, x, y] of o.cards || []) theirs.push([x + CARD / 2, y + CARD / 2, CARD / 2]); for (const sh of o.memos || []) theirs.push([sh[0] + MEMO / 2, sh[1] + MEMO / 2, MEMO / 2]); }
+  // How far the whole collection reaches from its middle: what's out already, and the new cards round it.
+  const reach = Math.max(0, ...kept.map(([x, y, h]) => Math.hypot(x - mid[0], y - mid[1]) + h)) + Math.sqrt(remaining().length) * CARD * 0.75 + CARD;
+  const clear = (c) => theirs.every(([x, y, h]) => Math.hypot(x - c[0], y - c[1]) > reach + h);
+  // No room among other people's things: everything moves together to the nearest place that has it.
+  let at = mid;
+  if (!clear(mid)) {
+    let best = null;
+    for (let r = 1; r <= 80 && !best; r++) for (let k = 0, m = 8 * r; k < m; k++) {
+      const t = (k / m) * 2 * Math.PI, c = [mid[0] + Math.cos(t) * r * CARD, mid[1] + Math.sin(t) * r * CARD];
+      if (clear(c)) { best = c; break; }
+    }
+    at = best || mid;
+  }
+  const dx = at[0] - mid[0], dy = at[1] - mid[1];
+  // The deck's cards, one at a time, each at the free spot nearest the middle: a loose round collection,
+  // like dominoes on a table, every card in its own place, slightly turned.
+  const taken = [...kept.map(([x, y, h]) => [x + dx, y + dy, h]), ...theirs], gap = CARD * 0.1, place = {};
+  const free = (x, y) => taken.every(([tx, ty, h]) => Math.abs(tx - x) > CARD / 2 + h + gap || Math.abs(ty - y) > CARD / 2 + h + gap);
+  const spot = () => {
+    const turn = Math.random() * 2 * Math.PI;
+    for (let r = 0; r <= 200; r++) {
+      const rad = r * CARD * 0.18, m = Math.max(1, Math.round((2 * Math.PI * rad) / (CARD * 0.25)));
+      for (let k = 0; k < m; k++) {
+        const t = turn + (k / m) * 2 * Math.PI, x = at[0] + Math.cos(t) * rad + (Math.random() - 0.5) * CARD * 0.08, y = at[1] + Math.sin(t) * rad + (Math.random() - 0.5) * CARD * 0.08;
+        if (free(x, y)) return [x, y];
+      }
+    }
+    return [at[0], at[1]];
+  };
+  const deck = remaining();
+  for (const i of deck) { const c = spot(); place[i] = c; taken.push([c[0], c[1], CARD / 2]); }
+  // Off they go: what was out glides over (if it moved), the deck's deal out one after another.
+  const p = pileGeom(), [px, py] = sw2w(p.cx, p.cy), pk = p.s / CARD / z;
+  let top = topZ();
+  if (dx || dy) {
+    for (const [i, x, y] of out) { const pl = G2.me.placed[i]; G2.glides.set(i, { from: [x, y, 1, pl.rot || 0], at: now }); pl.x = Math.round(pl.x + dx); pl.y = Math.round(pl.y + dy); }
+    for (const [m, x, y] of notes) { G2.memoGlides.set(m, { from: [x, y], at: now }); m.x = Math.round(m.x + dx); m.y = Math.round(m.y + dy); }
+  }
+  deck.forEach((i, j) => { const [cx, cy] = place[i]; G2.me.placed[i] = { x: Math.round(cx - CARD / 2), y: Math.round(cy - CARD / 2), rot: TILT(), z: top++ }; G2.glides.set(i, { from: [px, py, pk, p.rot], at: now + j * SPREAD_STAGGER }); });
+  G2.deal = null; G2.sel = null; G2.turns.clear();
+  G2.spread = { waiting: true, before };
+  metaDone("pile");
+  // The view takes in the whole collection.
+  const pts = [...Object.values(G2.me.placed).map((q) => [q.x + CARD / 2, q.y + CARD / 2, CARD / 2]), ...myMemos().map((m) => [m.x + MEMO / 2, m.y + MEMO / 2, MEMO / 2])];
+  const x0 = Math.min(...pts.map((q) => q[0] - q[2])), x1 = Math.max(...pts.map((q) => q[0] + q[2])), y0 = Math.min(...pts.map((q) => q[1] - q[2])), y1 = Math.max(...pts.map((q) => q[1] + q[2]));
+  glideCam([(x0 + x1) / 2, (y0 + y1) / 2], Math.max(0.02, Math.min(startZoom(), W / (x1 - x0 + 2 * CARD), H / (y1 - y0 + 2.5 * CARD))));
+  glideSoon();
+}
+/** The spread kept: saved, and shared with the room. */
+function keepSpread() {
+  if (!G2.spread?.waiting) return;
+  G2.spread.waiting = false; G2.spread.kept = performance.now();
+  save(); share(); glideSoon();
+}
+/** The spread undone: the cards that were out back where they were, the rest into the deck, the view back. */
+function putBackSpread() {
+  const sp = G2.spread;
+  if (!sp?.waiting) return;
+  const b = sp.before, now = performance.now(), z = S.cam.z;
+  let j = 0;
+  for (const [key, pl] of Object.entries(G2.me.placed)) {
+    const i = Number(key), was = b.placed[key];
+    if (was) { G2.glides.set(i, { from: [pl.x + CARD / 2, pl.y + CARD / 2, 1, pl.rot || 0], at: now }); G2.me.placed[key] = { ...was }; continue; }
+    G2.flies.push({ i, c: cardInstance("fly", i), from: [pl.x + CARD / 2, pl.y + CARD / 2, 1, pl.rot || 0], at: now + j++ * SPREAD_STAGGER });
+    delete G2.me.placed[key]; G2.flipped.delete(i);
+  }
+  for (const [m, [x, y]] of b.memos || []) if (m.x !== x || m.y !== y) { G2.memoGlides.set(m, { from: [m.x + MEMO / 2, m.y + MEMO / 2], at: now }); m.x = x; m.y = y; }
+  G2.me.order = b.order.slice();
+  G2.spread = null;
+  glideCam([b.cam.x + W / 2 / b.cam.z, b.cam.y + H / 2 / b.cam.z], b.cam.z);
+  save(); share();
 }
 // ---- a click on the deck: the card is dealt out to a free spot nearby, between the deck and the middle.
 const DEAL_MS = 520;
 function dealSoon() {
   requestAnimationFrame(() => { if (!G2.deal) return; if (performance.now() - G2.deal.at >= DEAL_MS) G2.deal = null; assemble(); if (G2.deal) dealSoon(); });
 }
-function dealSpot() {
-  const p = pileGeom(), z = S.cam.z, [tx, ty] = toWorld(lerp(p.cx, W / 2, 0.5), lerp(p.cy, H / 2, 0.5));
+/** A free spot for a dealt card, near a point on screen (default: between the deck and the middle). */
+function dealSpot(near) {
+  const p = pileGeom(), z = S.cam.z, [tx, ty] = toWorld(...(near || [lerp(p.cx, W / 2, 0.5), lerp(p.cy, H / 2, 0.5)]));
   const taken = Object.entries(G2.me.placed).map(([, q]) => [q.x + CARD / 2, q.y + CARD / 2]);
   for (const [, o] of G2.others) for (const [, x, y] of o.cards || []) taken.push([x + CARD / 2, y + CARD / 2]);
   const m = 0.6 * CARD * z, onScreen = (x, y) => { const sx = (x - S.cam.x) * z, sy = (y - S.cam.y) * z; return sx > m && sx < W - m && sy > m && sy < H - m; };
@@ -1537,6 +1752,7 @@ function boilWhenSettled() {
 // ---- state: yours saved, everyone's shared -------------------------------------------------------
 
 function save() {
+  if (G2.spread?.waiting) return; // a spread waiting to be kept isn't saved yet
   if (COMPARE) { parent.postMessage({ compare: "placed", placed: G2.me.placed }, location.origin); return; }
   G2.me.savedAt = Date.now();
   // Cards are saved by their value's id, not their place in the deck, so a sort survives the deck changing.
@@ -1553,7 +1769,7 @@ const r1 = (v) => Math.round(v * 10) / 10;
  * Kept tight (#10): the card list goes only when it changes; drag and cursor go at most 30 times a second.
  */
 function share() {
-  if (!G2.ws) return;
+  if (!G2.ws || G2.spread?.waiting) return; // nor shared
   // Bottom to top: others draw your cards in this order, so a card you bring forward is on top for them too.
   const cards = Object.entries(G2.me.placed).sort((a, b) => (a[1].z || 0) - (b[1].z || 0)).filter(([i]) => G2.drag?.i !== Number(i) || G2.drag.kind !== "move").map(([i, p]) => [G2.deck[i].id, r1(p.x), r1(p.y), r1(p.rot || 0), p.hl ? 1 : 0]);
   // Your notes: where they are and the length of each line, never the words.
@@ -1581,7 +1797,7 @@ function sendMove() {
   send({ t: "move", drag: d, group: groupMsg(), cur: G2.cursor ? [r1(G2.cursor[0]), r1(G2.cursor[1])] : null });
 }
 function fresh() {
-  const order = shuffle(G2.deck.map((_, i) => i));
+  const order = dealOrder(G2.deck.map((_, i) => i));
   return { color: PALETTE[Math.floor(Math.random() * PALETTE.length)][1], order, placed: {}, memos: [], savedAt: 0 };
 }
 function adopt(st) {
@@ -1595,7 +1811,7 @@ function adopt(st) {
     for (const [id, p] of Object.entries(st.placed || {})) if (at.has(id) && p && typeof p === "object") placed[at.get(id)] = { ...p };
     const added = G2.deck.map((_, i) => i).filter((i) => !seen.has(i));
     if (added.length) {
-      const pile = shuffle([...order.filter((i) => !(i in placed)), ...added]);
+      const pile = dealOrder([...order.filter((i) => !(i in placed)), ...added]);
       order = [...order.filter((i) => i in placed), ...pile];
     }
   } else {
@@ -1665,7 +1881,7 @@ function roundArt(a) {
  *  black, and so is a card put down during this landing; every other card on the board fades with the
  *  black (none under the full black, so nothing shows through; full ink once it's gone). */
 function cardInk(c) {
-  if (c === G2.drag?.c || c === G2.pileCard || c === G2.fly?.c || G2.lit.has(c)) return 1;
+  if (c === G2.drag?.c || c === G2.pileCard || c === G2.fly?.c || G2.lit.has(c) || G2.flies.some((f) => f.c === c)) return 1;
   const others = c.key?.startsWith("me:") ? 1 : OTHERS_INK; // someone else's card: fainter
   return Math.round((1 - ease(G2.intro)) * others * 40) / 40;
 }
@@ -1749,9 +1965,9 @@ function drawArt() {
     const f = cardInk(c), mine = c.key?.startsWith("me:");
     // Turning over: a dip in size, the faces swapping halfway.
     let back = mine && G2.flipped.has(c.i), dip = 1;
-    if (mine && G2.flip?.i === c.i) {
-      const t = (performance.now() - G2.flip.at) / FLIP_MS;
-      if (t >= 1) G2.flip = null;
+    if (mine && G2.flips.has(c.i)) {
+      const t = (performance.now() - G2.flips.get(c.i)) / FLIP_MS;
+      if (t >= 1) G2.flips.delete(c.i);
       else { dip = 1 - 0.14 * Math.sin(Math.PI * t); if (t < 0.5) back = !back; }
     }
     const cut = mine && liftShown() === c.i ? cornerGeom(c.i, liftK()) : null; // its corner lifted: cut away
@@ -2162,6 +2378,9 @@ function placeLanding(order, used) {
   // "Not yours": on someone else's card that was pressed, along its top, fading after a while.
   const nope = nopeArt();
   if (nope) put("nope", nope, { x: 0, y: 0 }, JSON.stringify(nope));
+  // The flip button by your selection.
+  const fl = flipArt();
+  if (fl) { put("flip", fl, { x: 0, y: 0 }, JSON.stringify(fl)); metaShow("flip"); }
   // Meta instructions: words beside the parts of the landing, saying what to do with them.
   if (G2.ins) for (const m of metaHints(a)) put("meta:" + m.key, m.art, m.at, m.src);
   // The notice in its corner (on the pile, it's drawn with the cards above).
@@ -2215,6 +2434,15 @@ const META = [
     const q = padGeom(), dy = H - 16 * q.u - (q.cy + q.s / 2), [cx, cy] = rotPt(q.cx, q.cy + dy, q.cx, q.cy, q.rot);
     return { cx, cy, s: q.s, rot: q.rot };
   }, gap: 0.01, size: () => META_BOARD * screenUnit(), after: true, board: true },
+  // The flip button by a selection: on its left, at its height, from the first selection until the button or space is first used.
+  // (A part's line runs past its edge when it's longer: right-aligned on the top edge of a square set so
+  // that edge's line sits level with the button and ends just left of it.)
+  { key: "flip", parts: [{ get text() { return i18n.t(matchMedia("(hover: none)").matches ? "flipAllTouch" : "flipAll"); }, edge: "top", align: "end" }], on: () => {
+    const f = flipGeom();
+    if (!f) return null;
+    const size = META_BOARD * screenUnit(), s = 4 * size, off = s / 2 + (size * 1.6) / 2;
+    return { cx: f.cx - f.r - 6 * f.u - s / 2, cy: f.cy + off, s, rot: 0 };
+  }, gap: 0, size: () => META_BOARD * screenUnit(), after: true, board: true },
   // The help button, on the board: over it, once the landing is first left, until it's first clicked.
   { key: "help", parts: [words("instructions", { edge: "arc", at: 15 })], big: true, on: () => { const h = helpGeom(); return { cx: h.cx, cy: h.cy, s: 2 * h.r, rot: 0 }; }, gap: 0.04, size: () => META_BOARD * screenUnit(), after: true, board: true },
 ];
@@ -2516,6 +2744,7 @@ async function startPlay() {
   const fontsIn = loadFonts(); // Zorzal and Sato: in before the instruction cards are measured (startArt)
   let st = null;
   try { st = JSON.parse(localStorage.getItem(STORE_KEY) || "null"); } catch {}
+  if (file) AB.deckFile = file; // known before the deal: the deck says whether it's shuffled
   if (!adopt(st)) G2.me = fresh();
   { const z = startZoom(); S.cam = { z, x: -W / 2 / z, y: -H / 2 / z }; }
   G2.intro = G2.introTo = 1;
