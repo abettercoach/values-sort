@@ -486,8 +486,9 @@ function cornerArt(i) {
     { type: "group", mask: [{ type: "triangle", x: 0, y: 0, w: f, h: f, points: [0, 0, f, 0, 0, f] }], items: [
       { type: "rect", ...edge, swatch: "paper", knockout: true },
       ...(bw ? [{ type: "rect", ...edge, stroke: bw, ...ink }] : []), // drawn as the frame's border is
+      // The fold, inside the flap so its ends stop at its edges: twice as wide, as the mask keeps its inner half.
+      ...(bw ? [{ type: "line", points: [f, 0, 0, f], weight: 2 * bw, ...ink }] : []),
     ] },
-    ...(bw ? [{ type: "line", points: [f, 0, 0, f], weight: bw, ...ink }] : []), // the fold
   ] }] };
 }
 /** A card's back: its word, and its definition if it has one; on an editors' board, "edit card" (faded
