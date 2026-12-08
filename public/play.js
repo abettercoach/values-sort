@@ -883,7 +883,7 @@ ov.addEventListener("pointerup", (e) => {
       if (G2.land) S.cam = G2.land.to;
       G2.intro = 0;
       const p = pileGeom(), [fx, fy] = toWorld(p.cx, p.cy);
-      [cx, cy] = dealSpot();
+      [cx, cy] = dealSpot(G2.land ? [W / 2, H / 2] : null); // leaving the landing: the middle of the view flown into
       S.cam = cam; G2.intro = intro;
       d.rot = p.rot;
       G2.deal = { i: d.i, from: [fx, fy, p.s / CARD / S.cam.z], at: performance.now() }; dealSoon();
@@ -1221,8 +1221,9 @@ const DEAL_MS = 520;
 function dealSoon() {
   requestAnimationFrame(() => { if (!G2.deal) return; if (performance.now() - G2.deal.at >= DEAL_MS) G2.deal = null; assemble(); if (G2.deal) dealSoon(); });
 }
-function dealSpot() {
-  const p = pileGeom(), z = S.cam.z, [tx, ty] = toWorld(lerp(p.cx, W / 2, 0.5), lerp(p.cy, H / 2, 0.5));
+/** A free spot for a dealt card, near a point on screen (default: between the deck and the middle). */
+function dealSpot(near) {
+  const p = pileGeom(), z = S.cam.z, [tx, ty] = toWorld(...(near || [lerp(p.cx, W / 2, 0.5), lerp(p.cy, H / 2, 0.5)]));
   const taken = Object.entries(G2.me.placed).map(([, q]) => [q.x + CARD / 2, q.y + CARD / 2]);
   for (const [, o] of G2.others) for (const [, x, y] of o.cards || []) taken.push([x + CARD / 2, y + CARD / 2]);
   const m = 0.6 * CARD * z, onScreen = (x, y) => { const sx = (x - S.cam.x) * z, sy = (y - S.cam.y) * z; return sx > m && sx < W - m && sy > m && sy < H - m; };
