@@ -11,7 +11,7 @@ import { parseDeck, LIMITS, linkOk } from "./deck.mjs?v=0.1";
 import { env, findMine, loadMine, updateMine, addMine, removeMine, plainCard, plainCover, isPlainCover } from "./make-store.mjs";
 import { setPress, printCard, enqueue, TILE } from "./make-print.mjs";
 import { openEditor, wireEditor, refreshStrip } from "./make-editor.mjs";
-import { reorderable, justDragged } from "./make-reorder.mjs";
+import { reorderable, justDragged, dragStarted, dragEnded, whenPutDown } from "./make-reorder.mjs";
 import { dropLines } from "./make-marks.mjs";
 import { connectLive, editLink, editorsBoard, assign } from "./make-live.mjs?v=0.1";
 
@@ -81,20 +81,23 @@ async function startLive() {
   if (ed.lid !== lid) return;
   ed.live = connectLive({
     id: m.publicId, key: m.key, editKey: m.editor ? null : m.editKey, base: m.base ?? null, color: m.color,
-    onRole: (role) => { if (ed.lid === lid && role !== ed.role) { ed.role = role; renderGrid(); renderBand(); } },
+    onRole: (role) => { if (ed.lid === lid && role !== ed.role) { ed.role = role; whenPutDown(() => { renderGrid(); renderBand(); }); } },
     onRefused: (deck, why) => {
       if (ed.lid !== lid) return;
-      assign(ed.deck, deck); updateMine(lid, (x) => { x.deck = ed.deck; });
-      renderTop(); renderBand(); renderGrid(); printAll();
+      takeDeck(deck); updateMine(lid, (x) => { x.deck = ed.deck; });
+      whenPutDown(() => { renderTop(); renderBand(); renderGrid(); printAll(); });
       ed.ui.notice("That change wasn't kept.", why.charAt(0).toUpperCase() + why.slice(1) + ".");
     },
     deck: () => ed.deck,
     onDeck: (merged) => {
       if (ed.lid !== lid) return;
-      assign(ed.deck, merged);
+      takeDeck(merged);
       updateMine(lid, (x) => { x.deck = ed.deck; });
-      if (!$("editor").hidden) refreshStrip(); // the rest redraws when the editor closes
-      else { renderTop(); renderBand(); renderGrid(); printAll(); $("values").style.background = paperCss(); if (!$("panel").hidden) renderPanel(); }
+      whenPutDown(() => { // not under a card in hand: once it's put down
+        if (ed.lid !== lid) return;
+        if (!$("editor").hidden) refreshStrip(); // the rest redraws when the editor closes
+        else { renderTop(); renderBand(); renderGrid(); printAll(); $("values").style.background = paperCss(); if (!$("panel").hidden) renderPanel(); }
+      });
     },
     onBase: (base) => updateMine(lid, (x) => { x.base = base; }),
     onPeers: (peers) => { ed.peers = peers; renderPeople(); },
@@ -151,6 +154,13 @@ function changed() {
   if (!ed.mine) { $("copybar").classList.add("changed"); return; }
   clearTimeout(saveTimer);
   saveTimer = setTimeout(save, 300);
+}
+/** Takes in the deck as it now is (someone else's change): the cards whose design changed are printed again,
+ *  and only those (a still is kept by its card, and the change comes into the same card). */
+function takeDeck(d) {
+  const was = new Map(ed.deck.values.map((v) => [v.id, JSON.stringify(v.card ?? null)]));
+  assign(ed.deck, d);
+  for (const v of ed.deck.values) if (v.card && was.has(v.id) && was.get(v.id) !== JSON.stringify(v.card)) ed.faces.delete(v.card);
 }
 function save() {
   clearTimeout(saveTimer);
@@ -440,6 +450,7 @@ function startDrag(t, id, ev) {
   if (canvas) float.append(canvas);
   document.body.append(float);
   t.classList.add("ghost");
+  dragStarted();
   const grid = $("grid"), bar = $("dropbar");
   let at = -1;
   const others = () => [...ed.tiles.values()].filter((x) => x !== t);
@@ -466,19 +477,24 @@ function startDrag(t, id, ev) {
   return {
     move,
     drop(ok) {
-      bar.hidden = true;
-      float.remove();
-      t.classList.remove("ghost");
-      if (canvas) t.prepend(canvas);
-      if (!ok || at < 0) return;
-      const vals = ed.deck.values;
-      const ids = others().map((o) => o.dataset.id);
-      ids.splice(at, 0, id);
-      const next = ids.map((x) => vals.find((v) => v.id === x));
-      if (next.every((v, i) => v === vals[i])) return;
-      ed.deck.values = next;
-      renderGrid();
-      changed();
+      try {
+        bar.hidden = true;
+        float.remove();
+        t.classList.remove("ghost");
+        if (canvas) t.prepend(canvas);
+        if (!ok || at < 0) return;
+        // Just before the card it was dropped before (at the end: after the last), in the deck as it is
+        // now: someone else's change may have come in while it was in hand.
+        const vals = ed.deck.values, me = vals.find((v) => v.id === id);
+        if (!me) return; // removed meanwhile
+        const before = others()[at]?.dataset.id, next = vals.filter((v) => v !== me);
+        const k = before ? next.findIndex((v) => v.id === before) : -1;
+        next.splice(k < 0 ? next.length : k, 0, me);
+        if (next.every((v, i) => v === vals[i])) return;
+        ed.deck.values = next;
+        renderGrid();
+        changed();
+      } finally { dragEnded(); }
     },
   };
 }
