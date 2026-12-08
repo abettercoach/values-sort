@@ -7,7 +7,7 @@
 
 import * as E from "./make-card-edit.mjs";
 import * as C from "./make-card-controls.mjs";
-import { newPress, applyPress, fontsOf, CARD, printFaces } from "./make-print.mjs";
+import { newPress, applyPress, fontsOf, CARD, printFaces, printLayer, setPress, enqueue } from "./make-print.mjs";
 import { LIMITS, linkOk, cardInks, cardScreens, cardPress } from "./deck.mjs?v=0.3";
 import { reorderable, justDragged } from "./make-reorder.mjs";
 import { renameOnCard, wordRuns } from "./make-word.mjs";
@@ -1154,7 +1154,69 @@ function order(where) { let paths; edit((c) => { paths = E.reorder(c, st.sel, wh
 function doGroup() { if (st.sel.length < 2) return; let p; edit((c) => { p = E.group(c, st.sel); }); if (p) select([p]); }
 function doUngroup() { if (st.sel.length !== 1) return; let ps; edit((c) => { ps = E.ungroup(c, st.sel[0]); }); select(ps); }
 
+// ---- a layer's thumbnail: the layer alone, printed on the maker's hidden press in the card's inks and
+// screens, fitted to a small square. Kept until the layer (or the press) changes; the missing ones print
+// one after another, and each goes into its row when it's done.
+const THUMB = 36, thumbs = new Map(); // key → canvas
+let thumbsWanted = new Map(); // key → { art, box }: to print
+const hash = (t) => { let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36) + t.length; };
+/** The card with only the layer at `path` in it (and the groups it's in), its own edge left off. */
+function layerAlone(card, path) {
+  const c = structuredClone(card), root = c.items[0];
+  delete root.border;
+  c.items = [root];
+  let node = root;
+  for (const i of path.slice(1)) { const child = node.items[i]; node.items = [child]; node = child; }
+  // Paper (a knockout) prints as nothing on its own: over a faint wash of the first ink, it shows.
+  const paperOnly = (o) => (o.type === "group" ? (o.items ?? []).every(paperOnly) : o.knockout === true || o.swatch === "paper");
+  if (paperOnly(node)) root.items.unshift({ type: "rect", x: -CARD, y: -CARD, w: 3 * CARD, h: 3 * CARD, inks: { 0: 0.35 } });
+  return c;
+}
+/** Where the layer at `path` prints on the card, in card units, or null. A group's: round its layers. */
+function layerBox(path) {
+  const o = E.at(st.cur, path);
+  if (o?.type === "group") {
+    const bs = (o.items ?? []).map((_, i) => layerBox([...path, i])).filter(Boolean);
+    if (!bs.length) return null;
+    const x = Math.min(...bs.map((b) => b.x)), y = Math.min(...bs.map((b) => b.y));
+    return { x, y, w: Math.max(...bs.map((b) => b.x + b.w)) - x, h: Math.max(...bs.map((b) => b.y + b.h)) - y };
+  }
+  let cs;
+  try { cs = st.art.bounds(st.placed, path)?.corners; } catch { return null; }
+  if (!cs) return null;
+  const k = 96 / 25.4 / st.fit, xs = cs.map((q) => (q[0] ?? q.x) * k), ys = cs.map((q) => (q[1] ?? q.y) * k); // the sheet's mm, the card at its corner
+  const x = Math.min(...xs), y = Math.min(...ys);
+  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+}
+function layerThumb(path) {
+  const t = el("span", "lthumb"), box = st.placed && layerBox(path);
+  if (!box) return t;
+  const art = layerAlone(st.cur, path), k = hash(JSON.stringify([art, pressNow(), Object.values(box).map(Math.round)]));
+  t.dataset.k = k;
+  if (thumbs.has(k)) t.append(thumbs.get(k));
+  else { thumbsWanted.set(k, { art, box }); printThumbs(); }
+  return t;
+}
+let thumbsPrinting = false;
+function printThumbs() {
+  if (thumbsPrinting) return;
+  thumbsPrinting = true;
+  enqueue(async () => {
+    try {
+      while (thumbsWanted.size) {
+        const [k, { art, box }] = thumbsWanted.entries().next().value;
+        thumbsWanted.delete(k);
+        if (thumbs.has(k)) continue;
+        setPress(pressNow());
+        if (thumbs.size > 300) thumbs.clear(); // stills of earlier edits
+        thumbs.set(k, await printLayer(art, box, THUMB));
+        $("e-panel").querySelector(`.lthumb[data-k="${k}"]`)?.replaceChildren(thumbs.get(k));
+      }
+    } finally { thumbsPrinting = false; }
+  });
+}
 function layersTab() {
+  thumbsWanted = new Map(); // only this list's: a list redrawn before they printed wants its own
   const list = el("div", "elayers");
   const selKeys = new Set(st.sel.map(key));
   for (const { path, o, depth } of E.layers(st.cur)) {
@@ -1167,7 +1229,7 @@ function layersTab() {
     const del = el("button", "del", "×");
     del.title = del.ariaLabel = "delete";
     del.onclick = (e) => { e.stopPropagation(); doDelete([path]); };
-    row.append(eye, name);
+    row.append(eye, layerThumb(path), name);
     const parent = E.at(st.cur, path.slice(0, -1));
     if (E.MASKABLE.has(o.type) && parent?.type === "group") {
       const m = el("button", "mask", "◐");

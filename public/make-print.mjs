@@ -130,6 +130,16 @@ export async function printCard(artwork, size = TILE) {
   return print([[riso.artwork.parse(artwork).artwork, { x: c, y: c, scale: size / CARD, rotate: 0 }]], [c - BLEED, c - BLEED, size + 2 * BLEED, size + 2 * BLEED]);
 }
 
+/** One layer of a card, alone (an artwork in card units) and fitted into a square `size` CSS px: `box`
+ *  is where it prints on the card (card units). Something small isn't blown up past 4 times a tile's
+ *  scale, so a thin line stays a line. Set the press first (setPress). */
+export async function printLayer(artwork, box, size) {
+  await fontsOf(artwork);
+  const c = (SQUARE - size) / 2, s = Math.min(size / Math.max(box.w, box.h, 1), (4 * TILE) / CARD);
+  const x = c + (size - box.w * s) / 2 - box.x * s, y = c + (size - box.h * s) / 2 - box.y * s;
+  return print([[riso.artwork.parse(artwork).artwork, { x, y, scale: s, rotate: 0 }]], [c, c, size, size]);
+}
+
 let queue = Promise.resolve();
 /** Runs print jobs one after another: one press, one thing at a time. */
 export const enqueue = (job) => (queue = queue.then(job).catch((e) => console.warn("print", e)));
