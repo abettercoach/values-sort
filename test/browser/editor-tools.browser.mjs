@@ -375,6 +375,43 @@ test("the frame is as tall as its lines both ways: a line typed and taken away",
   assert.deepEqual(page.errors, []);
 });
 
+test("draw a shape: it's on the card as you drag; shift: a square or a circle; option: from its middle", async () => {
+  const page = await newPage(app.browser);
+  await open(page);
+  const last = async () => (await itemsOf(page)).at(-1);
+  // A box: on the card, selected, mid-drag.
+  await page.click("[data-tool=rect]");
+  let a = await cardPoint(page, 30, 30), b = await cardPoint(page, 110, 70);
+  await page.mouse.move(a.x, a.y); await page.mouse.down();
+  for (let i = 1; i <= 6; i++) await page.mouse.move(a.x + ((b.x - a.x) * i) / 6, a.y + ((b.y - a.y) * i) / 6);
+  assert.equal((await page.$$("#e-over polygon.sel")).length, 1, "there, and selected, before letting go");
+  await page.keyboard.down("Shift"); await page.mouse.move(b.x, b.y + 1); // shift: a square
+  await page.mouse.up(); await page.keyboard.up("Shift");
+  await saved(page);
+  let o = await last();
+  assert.equal(o.type, "rect");
+  assert.ok(Math.abs(o.w - o.h) < 0.01 && Math.abs(o.w - 80) < 3 && Math.abs(o.x - 30) < 3, `a square (${o.w} x ${o.h})`);
+  // An oval, shift and option: a circle round where the drag began.
+  await page.click("[data-tool=ellipse]");
+  a = await cardPoint(page, 200, 120); b = await cardPoint(page, 230, 180);
+  await page.keyboard.down("Shift"); await page.keyboard.down("Alt");
+  await drag(page, a, b);
+  await page.keyboard.up("Alt"); await page.keyboard.up("Shift");
+  await saved(page);
+  o = await last();
+  assert.equal(o.type, "ellipse");
+  assert.ok(Math.abs(o.w - o.h) < 0.01 && Math.abs(o.w - 120) < 4, `a circle (${o.w} x ${o.h})`);
+  assert.ok(Math.abs(o.x + o.w / 2 - 200) < 2 && Math.abs(o.y + o.h / 2 - 120) < 2, "round where it began");
+  // A click with a tool: one its default size.
+  await page.click("[data-tool=rect]");
+  const c = await cardPoint(page, 40, 250);
+  await page.mouse.click(c.x, c.y);
+  await saved(page);
+  o = await last();
+  assert.deepEqual([o.type, o.w, o.h], ["rect", 120, 120]);
+  assert.deepEqual(page.errors, []);
+});
+
 test("type on the card: the word double-clicked, keys, a new line (the frame grows), one undo step", async () => {
   const page = await newPage(app.browser);
   await open(page);

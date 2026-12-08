@@ -448,7 +448,8 @@ function move(e) {
     return;
   }
   if (drag.kind === "pan") { setView(st.zoom, st.ox + p.x - drag.x, st.oy + p.y - drag.y); drag.x = p.x; drag.y = p.y; return; }
-  if (drag.kind === "draw" || drag.kind === "marquee") { drag.x = p.x; drag.y = p.y; drawBox = rectOf(drag); overlay(); return; }
+  if (drag.kind === "draw") { drawTo(drag, p, e.shiftKey, e.altKey); return; }
+  if (drag.kind === "marquee") { drag.x = p.x; drag.y = p.y; drawBox = rectOf(drag); overlay(); return; }
   if (drag.kind === "move") {
     if (!drag.moved && Math.hypot(p.x - drag.x0, p.y - drag.y0) < 3) return;
     drag.moved = true;
@@ -470,7 +471,7 @@ function up(e) {
   const d = drag;
   drag = null; guides = []; angleNote = null; drawBox = null;
   $("e-over").classList.remove("panning");
-  if (d?.kind === "draw") { create(d); return; }
+  if (d?.kind === "draw") { d.path ? drawn(d) : create(d); return; }
   if (d?.kind === "marquee") { finishMarquee(d); return; }
   if (d?.kind === "move" && d.dup && !d.moved) edit(() => selObjs().forEach((o) => E.moveBy(o, 10, 10)), true); // option-click: a copy, just beside
   // A click on a text that was already the one selected: typing in it, the caret at its end.
@@ -794,6 +795,34 @@ function rotateTo(d, p, steps) {
 
 function rectOf(d) { return { x: Math.min(d.x0, d.x), y: Math.min(d.y0, d.y), width: Math.abs(d.x - d.x0), height: Math.abs(d.y - d.y0) }; }
 /** Draws a new object where the pointer went: a click makes one of a usual size. */
+/** Drawing a new shape: it's on the card from the first move, following the pointer, as it will print.
+ *  Shift makes a box or oval a square or circle (a line: in steps of 45°); option draws it from its middle. */
+function drawTo(d, p, shift, alt) {
+  if (!d.path && Math.hypot(p.x - d.x0, p.y - d.y0) < 3) return; // not a drag yet: a click makes one its default size
+  const tool = st.tool, a = unit({ x: d.x0, y: d.y0 }), u = unit(p);
+  let dx = u.x - a.x, dy = u.y - a.y;
+  if (tool === "line") {
+    if (shift) { const t = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4), L = Math.hypot(dx, dy); dx = Math.cos(t) * L; dy = Math.sin(t) * L; }
+  } else if (shift) { const m = Math.max(Math.abs(dx), Math.abs(dy)); dx = Math.sign(dx || 1) * m; dy = Math.sign(dy || 1) * m; }
+  const from = alt && tool !== "line" ? { x: a.x - dx, y: a.y - dy } : a, to = { x: a.x + dx, y: a.y + dy };
+  const shape = tool === "line" ? { points: [from.x, from.y, to.x, to.y].map(r2) }
+    : { x: r2(Math.min(from.x, to.x)), y: r2(Math.min(from.y, to.y)), w: r2(Math.max(1, Math.abs(to.x - from.x))), h: r2(Math.max(1, Math.abs(to.y - from.y))) };
+  edit((c) => {
+    const o = d.path && E.at(c, d.path);
+    if (o) Object.assign(o, shape);
+    else d.path = E.add(c, { ...E.newObject(tool, 0, 0, 0, 0), ...shape });
+  }, true);
+  if (d.path && !inSel(d.path)) { st.scope = null; st.sel = [d.path]; }
+  overlay();
+}
+/** A shape drawn: the select tool again, the new shape selected; a text, typing in it. */
+function drawn(d) {
+  const tool = st.tool;
+  setTool("select");
+  settle();
+  select([d.path]);
+  if (tool === "text") startTyping(d.path);
+}
 function create(d) {
   const tool = st.tool, a = unit({ x: d.x0, y: d.y0 }), b = unit(d), o = E.newObject(tool, a.x, a.y, b.x, b.y);
   let path = null;
