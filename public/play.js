@@ -284,8 +284,8 @@ pinScreen = DOTS_ON_SCREEN;
 /** Where a card or note of `size` board units, centred at board (cx, cy) and drawn k times its size, is
  *  placed: on the sheet, at its board place (the press applies the view, so a pan moves nothing), or
  *  with ?dots=screen in screen pixels. */
-function boardAt(cx, cy, size, k, rotate) {
-  if (!DOTS_ON_SCREEN) return { x: (cx + ORIGIN - (size / 2) * k) / MM, y: (cy + ORIGIN - (size / 2) * k) / MM, scale: k, rotate, sheet: true }; // the press's units (mm), as its view
+function boardAt(cx, cy, size, k, rotate, onScreen = DOTS_ON_SCREEN) {
+  if (!onScreen) return { x: (cx + ORIGIN - (size / 2) * k) / MM, y: (cy + ORIGIN - (size / 2) * k) / MM, scale: k, rotate, sheet: true }; // the press's units (mm), as its view
   const z = S.cam.z;
   return { x: (cx - S.cam.x) * z - (size / 2) * k * z, y: (cy - S.cam.y) * z - (size / 2) * k * z, scale: k * z, rotate };
 }
@@ -2105,7 +2105,9 @@ function drawArt() {
     // tint, no new artwork); with beta.5 an artwork per step. Its back and a lifted corner don't fade.
     const tints = window.RISO_RUNS, sd = s * dip;
     const art = cut ? cornered(c.i, back, cut.f / sd) : back ? backArt(c.i) : f >= 1 || tints ? AB.cards[c.i] : fadedCard(c.i, f);
-    const at = boardAt(b.cx, b.cy, CARD, (b.s / CARD) * dip, b.rot || 0);
+    // The pile's top card sits on the screen with the pile (its board place follows the view): pinned,
+    // so its dots stay with it as the board pans under it.
+    const at = boardAt(b.cx, b.cy, CARD, (b.s / CARD) * dip, b.rot || 0, DOTS_ON_SCREEN || c === G2.pileCard);
     if (tints) at.run = { tint: cut || back ? 1 : f, ...(OWN_DOTS ? { ownSheet: true } : {}) }; // &own: printed on its own sheet, its dots its own
     order.push(placeArt(key, art, at, `${c.i}:${tints ? "t" : f}:${back ? "back:" + backKey(c.i) : "front"}:${cut ? Math.round(cut.f / sd) : ""}`));
     // Its flap, just over it (so the notice, the button and the deck stay over both).
