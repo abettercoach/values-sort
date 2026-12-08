@@ -647,7 +647,7 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
   var wobble = (i) => `  const wq${i} = sp${i} / tu * 0.15 + oWobble${i};
   const wob${i} = [${nz(`wq${i}`, "g")} - 0.5, ${nz(`wq${i} + [17.3, 5.1]`, "b")} - 0.5] * fxWobble * ${lit2(WOBBLE_AMP * 2)} * tu;
 `;
-  function drumSource(i, screen, fx, baked, pinned = false, cut = false) {
+  function drumSource(i, screen, fx, baked, pinned = false, cut = false, runs = false) {
     const d = `state.drums[${i}]`;
     const tu = fx.size > 0 || screen === "grain";
     const solid = fx.has("mottle");
@@ -698,6 +698,19 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       s += `  const rag${i} = (${n} - 0.5) * fxEdges;
 `;
     }
+    const own = runs && screen !== "solid" && screen !== "grain";
+    if (own) {
+      s += `  const cb${i} = p.uniformFloat(() => ${d}.cell);
+  const sq${i} = sp${i} - [rA.x, rA.y];
+  const spr${i} = p.mix(sp${i}, [rB.x * sq${i}.x + rB.y * sq${i}.y, rB.x * sq${i}.y - rB.y * sq${i}.x], own);
+  let co${i} = p.max(cb${i} * rA.z, 0.01);
+  co${i} = co${i} * p.mix(1.0, p.exp2(p.max(p.ceil(p.log2(runMin / co${i})), 0.0)), runCoarsen);
+  const cellr${i} = p.mix(cell${i}, co${i}, own);
+  const phr${i} = ph${i} * (1.0 - own);
+  const scrr${i} = p.mix(scr${i}, p.mix(1.0, p.smoothstep(runMin * 0.55, runMin * 1.1, co${i}), runFade), own);
+`;
+    }
+    const screenStart = s.length;
     const rot = (v) => `[p.cos(ang${i}) * ${v}.x - p.sin(ang${i}) * ${v}.y, p.sin(ang${i}) * ${v}.x + p.cos(ang${i}) * ${v}.y] / cell${i} + [ph${i}.x, ph${i}.y]`;
     if (screen === "dot") {
       s += `  const r${i} = ${rot(`sp${i}`)};
@@ -772,6 +785,11 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
     }
     if (screen !== "solid") s += `  a${i} = p.mix(v${i}, a${i}, scr${i});
 `;
+    if (own)
+      s = s.slice(0, screenStart) + s.slice(screenStart).replace(
+        new RegExp(`\\b(sp|cell|ph|scr)${i}\\b`, "g"),
+        (_, n) => `${n === "sp" ? "spr" : `${n}r`}${i}`
+      );
     if (cut) s += `  a${i} = p.mix(a${i}, a${i} * cutw${i}, isCut${i});
 `;
     if (fx.has("streaks")) {
@@ -856,7 +874,7 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
   // Pixel centers, local to the canvas.
   const px = p.floor(p.filterColor.texCoord * size) + 0.5;
 `;
-    if (pinned || config.cut)
+    if (pinned || config.cut || config.runs)
       for (let i = 0; i < drums; i++)
         s += `  const mk${i} = p.uniformTexture(() => state.drums[${i}].marks);
 `;
@@ -865,6 +883,19 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       for (let i = 0; i < drums; i++) s += `  pin = p.max(pin, p.getTexture(mk${i}, px / size).g);
 `;
       s += "  pin = p.step(0.5, pin);\n";
+    }
+    if (config.runs) {
+      s += `  const runs = p.uniformTexture(() => state.runs.table);
+  const runW = p.uniformFloat(() => state.runs.table.width);
+  const runMin = p.uniformFloat(() => state.runs.min);
+  const runFade = p.uniformFloat(() => state.runs.fade);
+  const runCoarsen = p.uniformFloat(() => state.runs.coarsen);
+  const row = p.floor(p.getTexture(mk0, px / size).b * 255.0 + 0.5);
+  const own = p.step(0.5, row);
+  const rowAt = p.max(row, 1.0) * 2.0 - 2.0;
+  const rA = p.getTexture(runs, [(rowAt + 0.5) / runW, 0.5]);
+  const rB = p.getTexture(runs, [(rowAt + 1.5) / runW, 0.5]);
+`;
     }
     s += view("sheetQ", "Vector2", "sheetQ") + view("sheetH", "Vector2", "sheetH") + view("zoom", "Float", "zoom");
     if (fx.size > 0 || screens.includes("grain")) s += view("tu", "Float", "tu");
@@ -897,7 +928,8 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       s += `  const fine = ${baked.get("fine")};
 `;
     }
-    for (let i = 0; i < drums; i++) s += drumSource(i, screens[i], fx, baked, pinned, !!config.cut);
+    for (let i = 0; i < drums; i++)
+      s += drumSource(i, screens[i], fx, baked, pinned, !!config.cut, !!config.runs);
     for (let i = 0; i < drums; i++) s += `  const b${i} = 1.0 - a${i};
 `;
     s += "  const e = [invN, invN, invN];\n  let acc = [0.0, 0.0, 0.0];\n";
@@ -943,8 +975,23 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
     for (const d of state.drums) {
       d.misregister = [-2 * Math.sin(d.rotation / 2) ** 2, Math.sin(d.rotation), d.offset[0], d.offset[1]];
     }
-    const sheet = anchor(state, config, size, state.view ?? { at: [0, 0], zoom: 1 }, state.sheet ?? size);
+    const view = state.view ?? { at: [0, 0], zoom: 1 };
+    if (state.runs) {
+      const mode = view.zoomedOut ?? "fade";
+      state.runs.min = MIN_CELL;
+      state.runs.fade = mode === "fade" ? 1 : 0;
+      state.runs.coarsen = mode === "coarsen" ? 1 : 0;
+    }
+    const sheet = anchor(state, config, size, view, state.sheet ?? size);
     state.at = sheet.at;
+    state.textureView = view;
+    if (view.texture === "canvas") {
+      const tv = { ...view, at: [-size[0] / 2 / view.zoom, -size[1] / 2 / view.zoom] };
+      const t = anchor(state, config, size, tv, state.sheet ?? size).at;
+      const { zoom: zoom2, sheetQ, sheetH, grain } = sheet.at;
+      state.at = { ...t, zoom: zoom2, sheetQ, sheetH, grain };
+      state.textureView = tv;
+    }
     state.drums.forEach((d, i) => {
       d.cellShown = sheet.cells[i];
       d.phase = sheet.phases[i];
@@ -1061,7 +1108,7 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       drawFilter(p, shader, target, state.drums[0].framebuffer);
     }
     function bake(size) {
-      const view = state.view ?? { at: [0, 0], zoom: 1 };
+      const view = state.textureView ?? state.view ?? { at: [0, 0], zoom: 1 };
       const z = view.zoom;
       const V = view.at;
       const tuS = state.tu ?? 1;
@@ -1308,6 +1355,7 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
     }
   );
   var ZOOMED_OUT = ["fade", "coarsen", "exact"];
+  var TEXTURE = ["sheet", "canvas"];
   var RENAMED = {
     dpi: "display.ppi",
     antialias: "display.antialias",
@@ -1403,6 +1451,7 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
           options.quality ?? "normal"
         ),
         zoomedOut: "fade",
+        texture: "sheet",
         ppi: options.dpi ?? 96,
         antialias: options.antialias ?? 4,
         show: "print",
@@ -1413,6 +1462,7 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       this.maxDensity = options.maxDensity;
       this.pinnedUsed = false;
       this.cutUsed = false;
+      this.runs = null;
       this.effects = options.effects === false ? Object.fromEntries(EFFECTS.map((e) => [e, false])) : { ...options.effects === true ? {} : options.effects };
       this.boil = {};
       this.seed = options.seed ?? Math.floor(Math.random() * 1e3);
@@ -1523,7 +1573,7 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
      */
     ensurePrinter(fx, boiling) {
       const effects = EFFECTS.filter((e) => fx[e] !== false);
-      const key = `${effects}|${boiling}|${this.pinnedUsed}|${this.cutUsed}`;
+      const key = `${effects}|${boiling}|${this.pinnedUsed}|${this.cutUsed}|${!!this.runs}`;
       if (this.printer && key === this.printerKey) return;
       if (effects.length > 0) this.state.noise = noiseTexture(this.p);
       this.printer?.remove();
@@ -1535,7 +1585,8 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
           effects,
           boiling,
           pinned: this.pinnedUsed,
-          cut: this.cutUsed
+          cut: this.cutUsed,
+          runs: !!this.runs
         },
         this.state
       );
@@ -1716,13 +1767,19 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       if (!ZOOMED_OUT.includes(zoomedOut)) {
         throw new Error(`riso: display.zoomedOut is "fade", "coarsen" or "exact", got "${zoomedOut}"`);
       }
+      const texture = this.display.texture ?? "sheet";
+      if (!TEXTURE.includes(texture)) {
+        throw new Error(`riso: display.texture is "sheet" or "canvas", got "${texture}"`);
+      }
       this.state.view = {
         at: [v.x * k, v.y * k],
         zoom: v.zoom,
         zoomedOut,
+        texture,
         pxPerMm: this.display.ppi / 25.4 * v.zoom
       };
       this.state.sheet = this.sheet && [this.sheet[0] * k, this.sheet[1] * k];
+      this.state.runs = this.runs ?? void 0;
       const show = this.display.show;
       const fx = this.effectStrengths();
       this.state.fx = Object.fromEntries(EFFECTS.map((e) => [e, show === "print" ? fx[e] || 0 : 0]));
@@ -1971,6 +2028,6 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
   var DOT = "dot";
   var LINE = "line";
   var SOLID = "solid";
-  var VERSION = "0.3.0-runs.2";
+  var VERSION = "0.3.0-runs.4";
   return __toCommonJS(index_exports);
 })();

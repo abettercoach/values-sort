@@ -276,6 +276,10 @@ G2.hudObjs = new Map();
 // ruling as you zoom out (trying again, Dec 2026). ?dots=screen keeps them still on the screen as the
 // cards slide under them (the earlier call).
 const DOTS_ON_SCREEN = new URLSearchParams(location.search).get("dots") === "screen";
+// With the side build, ?engine=runs&own: each card and note printed on its own sheet, so its dots travel,
+// turn and scale with it. A flag for now: with the landing's drum too, its shader needs more texture
+// units than a GPU may have (16), and the press stops printing.
+const OWN_DOTS = window.RISO_RUNS && new URLSearchParams(location.search).has("own");
 pinScreen = DOTS_ON_SCREEN;
 /** Where a card or note of `size` board units, centred at board (cx, cy) and drawn k times its size, is
  *  placed: on the sheet, at its board place (the press applies the view, so a pan moves nothing), or
@@ -1757,6 +1761,8 @@ function boilLevel(fromDeck) {
   applyCamera = function () {
     base();
     if (!DOTS_ON_SCREEN && press.display.zoomedOut !== "coarsen") press.display.zoomedOut = "coarsen"; // zoomed out: a coarser ruling
+    // The side build: the paper's and the ink's grain held still on the screen and sized by the zoom.
+    if (window.RISO_RUNS && press.display.texture !== "canvas") press.display.texture = "canvas";
     if (PRESET !== "play" || !S.press.boil || !BOIL[G2.boil]) return;
     press.boil = BOIL[G2.boil](press);
   };
@@ -2036,7 +2042,7 @@ function placeArt(key, artwork, at, srcKey) {
   if (pl && srcKey !== undefined && AB.src.get(key) !== srcKey) { pl.set(riso.artwork.parse(artwork).artwork); AB.src.set(key, srcKey); }
   // Moved only when it moved: the library skips unchanged moves, but this skips the call.
   const { sheet, ...to } = at; // sheet: placed on the sheet (its dots the board's), not pinned to the screen
-  const atKey = `${to.x},${to.y},${to.scale ?? 1},${to.rotate ?? 0},${to.run?.tint ?? ""}`;
+  const atKey = `${to.x},${to.y},${to.scale ?? 1},${to.rotate ?? 0},${to.run?.tint ?? ""},${to.run?.ownSheet ? 1 : ""}`;
   if (pl) { if (AB.at.get(key) !== atKey) { pl.move(to); AB.at.set(key, atKey); } return pl; }
   pl = AB.art.place(artwork, { ...to, pinned: !sheet });
   AB.placed.set(key, pl); AB.src.set(key, srcKey); AB.at.set(key, atKey);
@@ -2048,7 +2054,7 @@ function placeMemoArt(c) {
   const ink = c.key.startsWith("fly:") || G2.drag?.mc === c ? 1 : Math.round((1 - ease(G2.intro)) * (c.mine ? 1 : OTHERS_INK) * 40) / 40;
   const align = (c.mine ? c.m?.align : c.shape?.[5]) || 0;
   const src = c.mine ? `m:${ink}:${caret}:${align}:${c.m.text}` : `o:${ink}:${JSON.stringify(c.shape)}`;
-  return placeArt("memo:" + c.key, memoArt(c.mine, c.m?.text || "", c.shape, ink, caret, align), boardAt(b.cx, b.cy, MEMO, b.s / MEMO, b.rot || 0), src);
+  return placeArt("memo:" + c.key, memoArt(c.mine, c.m?.text || "", c.shape, ink, caret, align), { ...boardAt(b.cx, b.cy, MEMO, b.s / MEMO, b.rot || 0), ...(OWN_DOTS ? { run: { ownSheet: true } } : {}) }, src);
 }
 function drawArt() {
   if (!AB.ready) return;
@@ -2100,7 +2106,7 @@ function drawArt() {
     const tints = window.RISO_RUNS, sd = s * dip;
     const art = cut ? cornered(c.i, back, cut.f / sd) : back ? backArt(c.i) : f >= 1 || tints ? AB.cards[c.i] : fadedCard(c.i, f);
     const at = boardAt(b.cx, b.cy, CARD, (b.s / CARD) * dip, b.rot || 0);
-    if (tints) at.run = { tint: cut || back ? 1 : f };
+    if (tints) at.run = { tint: cut || back ? 1 : f, ...(OWN_DOTS ? { ownSheet: true } : {}) }; // &own: printed on its own sheet, its dots its own
     order.push(placeArt(key, art, at, `${c.i}:${tints ? "t" : f}:${back ? "back:" + backKey(c.i) : "front"}:${cut ? Math.round(cut.f / sd) : ""}`));
     // Its flap, just over it (so the notice, the button and the deck stay over both).
     const fold = cut && cornerArt(c.i);

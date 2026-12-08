@@ -5496,8 +5496,13 @@ void main() {
   vec4 d = uDrums > 3.5 ? texture(m3, uv) : vec4(0);
   vec4 e = uDrums > 4.5 ? texture(m4, uv) : vec4(0);
   float cut = max(max(max(a.r, b.r), max(c.r, d.r)), e.r);
-  float bits = step(0.004, a.r) + 2.0 * step(0.004, b.r) + 4.0 * step(0.004, c.r) + 8.0 * step(0.004, d.r) + 16.0 * step(0.004, e.r);
-  outColor = vec4(uDrums > 3.5 ? texture(d3, uv).r : 0.0, uDrums > 4.5 ? texture(d4, uv).r : 0.0, cut, bits / 255.0);
+  vec4 m[5] = vec4[5](a, b, c, d, e);
+  float state = 0.0, place = 1.0;
+  for (int k = 0; k < 5; k++) {
+    state += place * (step(0.004, m[k].a) + step(0.004, m[k].r) * step(0.004, m[k].a));
+    place *= 3.0;
+  }
+  outColor = vec4(uDrums > 3.5 ? texture(d3, uv).r : 0.0, uDrums > 4.5 ? texture(d4, uv).r : 0.0, cut, state / 255.0);
 }`;
   var COMP = `#version 300 es
 precision highp float;
@@ -5508,19 +5513,31 @@ layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outMarks;
 void main() {
   vec4 a = texture(tA, vUv), b = texture(tB, vUv);
-  float c = a.a;
+  // This drum's state here: the nearest texel's (filtering would mix them). Left alone, nothing
+  // under it is covered; covered, by the placement's coverage.
+  ivec2 sz = textureSize(tB, 0);
+  int state = int(texelFetch(tB, clamp(ivec2(vUv * vec2(sz)), ivec2(0), sz - 1), 0).a * 255.0 + 0.5);
+  int mineState = (state / int(pow(3.0, uSlot) + 0.5)) % 3;
+  float c = a.a * float(mineState > 0);
   if (c <= 0.0) discard;
   float v = uSlot < 0.5 ? a.r : uSlot < 1.5 ? a.g : uSlot < 2.5 ? a.b : uSlot < 3.5 ? b.r : b.g;
-  // Whether the cut is this drum's: the nearest texel's bits (filtering would mix them).
-  ivec2 sz = textureSize(tB, 0);
-  int bits = int(texelFetch(tB, clamp(ivec2(vUv * vec2(sz)), ivec2(0), sz - 1), 0).a * 255.0 + 0.5);
-  float mine = float((bits >> int(uSlot + 0.5)) & 1);
+  float mine = float(mineState == 2);
   vec4 marks = vec4(b.b * mine, uPinned * c, 0.0, c);
   // Tint: less ink, the coverage (paper) unchanged.
   v *= uRunTint;
   outColor = uPart < 0.5 ? vec4(v, v, v, c) : marks;
   outMarks = marks;
 }`;
+  var OWNER = `#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform sampler2D tA; uniform float uRow;
+out vec4 outColor;
+void main() {
+  if (texture(tA, vUv).a < 0.5) discard;
+  outColor = vec4(0.0, 0.0, uRow / 255.0, 0.0);
+}`;
+  var ROWS = 255;
   function hashOf(s) {
     let h = 2166136261;
     for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
@@ -5576,8 +5593,10 @@ void main() {
   function opaque(artwork2) {
     const root = rootOf(artwork2);
     if (!root) return false;
+    const inks2 = (it2) => it2.inks ?? artwork2.swatches?.[it2.swatch ?? ""]?.inks ?? {};
+    const paper = (it2) => it2.knockout || Object.values(inks2(it2)).every((v) => !(typeof v === "number" ? v > 0 : true));
     return (root.items ?? []).some(
-      (it2) => it2.type === "rect" && !it2.pattern && !it2.rotate && !(it2.mode === "add" || it2.mode === "invert") && (it2.x ?? 0) <= 0.5 && (it2.y ?? 0) <= 0.5 && (it2.x ?? 0) + it2.w >= root.w - 0.5 && (it2.y ?? 0) + it2.h >= root.h - 0.5 && !(it2.stroke > 0)
+      (it2) => it2.type === "rect" && paper(it2) && !it2.pattern && !it2.rotate && !(it2.mode === "add" || it2.mode === "invert") && (it2.x ?? 0) <= 0.5 && (it2.y ?? 0) <= 0.5 && (it2.x ?? 0) + it2.w >= root.w - 0.5 && (it2.y ?? 0) + it2.h >= root.h - 0.5 && !(it2.stroke > 0)
     );
   }
   function createBoard(art, options = {}) {
@@ -5591,6 +5610,8 @@ void main() {
     const copyA = sh(COPY_A);
     const copyB = sh(COPY_B);
     const comp = sh(COMP);
+    const ownerSh = sh(OWNER);
+    let table = null;
     const fb = (w, h) => {
       const f = p2.createFramebuffer({
         width: w,
@@ -5917,6 +5938,66 @@ void main() {
           }
           drum.touch();
         }
+        const pd = press.density();
+        const rows = [];
+        const rowOf = plan.map(({ pl, lay }) => {
+          if (!pl.run?.ownSheet || rows.length >= ROWS * 8) return 0;
+          const o = lay.toDrum(0, 0);
+          const e = lay.toDrum(1, 0);
+          const k = pd / dd;
+          const dx = (e[0] - o[0]) * k;
+          const dy = (e[1] - o[1]) * k;
+          const len = Math.hypot(dx, dy) || 1;
+          const perUnit = INCHES2[
+            /** @type {keyof typeof INCHES} */
+            pl.artwork.units ?? "px"
+          ] / INCHES2.px;
+          rows.push(o[0] * k, o[1] * k, len / (pd * perUnit), 1, dx / len, dy / len, 0, 1);
+          return rows.length / 8;
+        });
+        if (rows.length && !table) {
+          table = p2.createFramebuffer({
+            width: ROWS * 2,
+            height: 1,
+            density: 1,
+            format: p2.FLOAT,
+            textureFiltering: p2.NEAREST,
+            antialias: false,
+            depth: false
+          });
+          press.runs = { table };
+        }
+        if (table) {
+          const px = new Float32Array(ROWS * 2 * 4);
+          px.set(rows.slice(0, px.length));
+          table.pixels = px;
+          table.updatePixels();
+        }
+        if (rows.length) {
+          const m = press.drums[0].marks;
+          m.begin();
+          p2.push();
+          p2.noStroke();
+          p2.shader(ownerSh);
+          p2.blendMode(p2.REPLACE);
+          p2._renderer._applyBlendMode();
+          gl.disable(gl.BLEND);
+          gl.colorMask(false, false, true, false);
+          plan.forEach(({ pl, lay }, n) => {
+            if (!rowOf[n] && !opaque(pl.artwork)) return;
+            ownerSh.setUniform("uRow", rowOf[n]);
+            for (const t of lay.tiles) {
+              if (!t.e) continue;
+              ownerSh.setUniform("tA", t.e.a);
+              const [c0, c1, , c3] = t.cs;
+              quad(ownerSh, DW, DH, c0, [c1[0] - c0[0], c1[1] - c0[1]], [c3[0] - c0[0], c3[1] - c0[1]]);
+            }
+          });
+          gl.colorMask(true, true, true, true);
+          gl.enable(gl.BLEND);
+          p2.pop();
+          m.end();
+        }
         evict();
         board.pending = pending;
         stats.tiles = tiles.size;
@@ -5925,6 +6006,8 @@ void main() {
       clear,
       remove() {
         clear();
+        table?.remove();
+        if (press.runs?.table === table) press.runs = null;
       }
     };
     return board;
