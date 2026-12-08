@@ -150,6 +150,7 @@ function pressView() {
   const v = st.press.view, mm = 96 / 25.4;
   v.x = -st.ox / (mm * st.zoom); v.y = -st.oy / (mm * st.zoom); v.zoom = st.zoom;
   st.press.display.zoomedOut = "coarsen"; // zoomed out: a coarser ruling, as on the board
+  if (window.RISO_RUNS) st.press.display.texture = "canvas"; // the side build: grain held on the screen, as on the board
   st.paper?.move({ x: v.x, y: v.y, scale: 1 / st.zoom });
   if (st.placedFit !== st.fit) { st.placedFit = st.fit; st.placed?.move(cardOnSheet()); }
 }

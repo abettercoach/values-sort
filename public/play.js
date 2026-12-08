@@ -573,7 +573,7 @@ function watchEditors() {
 function editFromBoard(i, wx, wy) {
   const why = editLockedBy(i);
   if (why) { G2.nope = { c: G2.inst.get("me:" + i), at: performance.now(), w: [wx, wy], text: why }; nopeSoon(); return; }
-  window.open(`/make#edit/${DECK_ID}/${EDIT_KEY}/${encodeURIComponent(G2.deck[i].id)}`, "maker-" + DECK_ID);
+  window.open(`/make${window.RISO_RUNS ? "?engine=runs" : ""}#edit/${DECK_ID}/${EDIT_KEY}/${encodeURIComponent(G2.deck[i].id)}`, "maker-" + DECK_ID);
 }
 /** A card (front or back) with its bottom right corner cut away, f card units along each side, so what's
  *  under it shows: the card, its border and the paper margin round it (cardArt's bleed) all clipped to the

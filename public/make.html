@@ -455,8 +455,13 @@
 <div id="press" aria-hidden="true"></div>
 <script src="p5-quiet.js"></script>
 <script src="p5.min.js"></script>
-<script src="riso-strands.js"></script>
-<script src="riso-strands-artwork.js"></script>
+<script>
+  // ?engine=runs: riso.strands' side release (riso-strands-runs/), as on the board, so the card
+  // editor's paper and ink grain stay still on the screen as there. Prototype.
+  window.RISO_RUNS = new URLSearchParams(location.search).get("engine") === "runs";
+  const risoDir = window.RISO_RUNS ? "riso-strands-runs/" : "";
+  document.write(`<script src="${risoDir}riso-strands.js"><\/script><script src="${risoDir}riso-strands-artwork.js"><\/script>`);
+</script>
 <script src="i18n.js"></script>
 <script src="print-fonts.js"></script>
 <script src="instruction-art.js"></script>
