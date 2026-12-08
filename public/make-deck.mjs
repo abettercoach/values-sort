@@ -26,6 +26,7 @@ const ed = {
   tiles: new Map(), // value id → its tile
   faces: new WeakMap(), // card artwork → { sig, canvas }
   insFaces: new Map(), // an instruction card's key (insKey) → its still
+  coverFace: null, // the cover's still: { key (its design and the press), canvas }
   ui: null, // { notice, ask, home }
   live: null, // editing together (make-live.mjs), when this deck is shared for editing
   role: null, // edited together: "owner" (its creator, this browser) or "editor" (from an edit link)
@@ -190,6 +191,8 @@ function renderBand() {
   cover.dataset.face = "cover";
   cover.title = "the cover · double-click to edit";
   cover.addEventListener("dblclick", () => editCard("cover"));
+  // Its still as it was, at once: printed again only if the cover or the press changed (printAll).
+  if (ed.coverFace) { cover.append(ed.coverFace.canvas); cover.classList.add("printed"); }
   band.append(cover);
   const ins = el("div", "ins");
   ed.deck.instructions.forEach((c, i) => {
@@ -345,7 +348,9 @@ function printAll() {
       host.prepend(canvas);
       requestAnimationFrame(() => host.classList.add("printed"));
     };
-    put(document.querySelector("[data-face=cover]"), await printCard(coverArt, TILE));
+    const ck = sig + JSON.stringify(coverArt);
+    if (ed.coverFace?.key !== ck) ed.coverFace = { key: ck, canvas: await printCard(coverArt, TILE) };
+    if (g === ed.gen) put(document.querySelector("[data-face=cover]"), ed.coverFace.canvas);
     await insFonts();
     for (const [i, c] of deck.instructions.entries()) {
       if (g !== ed.gen) return;
