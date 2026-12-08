@@ -192,6 +192,7 @@ function edit(fn, live = false) {
   const before = JSON.stringify(st.cur);
   if (st.pending == null) st.pending = before;
   fn(st.cur);
+  fitChanged(st.cur.items, JSON.parse(before).items); // a text's frame is always as tall as its lines
   const why = problem();
   if (why) {
     st.cur = JSON.parse(before);
@@ -385,11 +386,12 @@ function handles() {
   if (!o) return [];
   if (o.type === "line" && o.points.length === 4) return [0, 1].map((i) => ({ id: "p" + i, x: X(o.points[i * 2]), y: Y(o.points[i * 2 + 1]) }));
   if (!["rect", "ellipse", "triangle", "text"].includes(o.type)) return [];
-  // A shape's corners, on its box; a text's on its frame, and the middle of each side too.
+  // A shape's corners, on its box; a text's on its frame, and the middle of its left and right sides (its
+  // height is its lines', so there's nothing to drag up or down).
   const cs = pressCorners(st.sel[0]);
   if (!cs) return [];
   const hs = cs.map((c, i) => ({ id: "c" + i, x: c[0], y: c[1] }));
-  if (o.type === "text") for (let i = 0; i < 4; i++) { const a = cs[i], b = cs[(i + 1) % 4]; hs.push({ id: "e" + i, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }); }
+  if (o.type === "text") for (const i of [1, 3]) { const a = cs[i], b = cs[(i + 1) % 4]; hs.push({ id: "e" + i, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }); }
   return hs;
 }
 /** The turning knob: above the middle of the selection's top edge (one object: its own, turned). */
@@ -461,7 +463,7 @@ function move(e) {
   if (drag.kind === "rotate") { rotateTo(drag, p, e.shiftKey); return; }
   if (drag.kind === "scale") { scaleTo(drag, p); return; }
   if (drag.kind === "side") { sideTo(drag, p); return; }
-  if (drag.kind === "scaleText") { scaleTextTo(drag, p); return; }
+  if (drag.kind === "scaleText") { scaleTextTo(drag, p, e.shiftKey); return; }
   if (drag.kind === "resize") resizeTo(drag, p, e.shiftKey);
 }
 function up(e) {
@@ -505,25 +507,37 @@ const TEXT = { size: 16, weight: 400, leading: 1.25, inset: 0 }; // the press's 
 function textLines(o) {
   const pitch = (o.size ?? TEXT.size) * (o.leading ?? TEXT.leading) * (o.stretch?.[1] ?? 1);
   let lines = null;
-  try { lines = st.art?.layoutText?.(o); } catch {}
-  return { lines: lines ?? String(o.text ?? "").split("\n"), pitch };
+  try { lines = st.art?.layoutText?.(o) ?? null; } catch {}
+  return { lines, pitch };
 }
-/** The height a text's frame needs for all its lines. */
-const neededHeight = (o) => { const { lines, pitch } = textLines(o); return Math.max(1, lines.length) * pitch + 2 * (o.inset ?? TEXT.inset); };
-/** Makes a text's frame tall enough for its lines, growing downward (its top edge stays where it is; lines
- *  set in the middle: both ways). Its lines print where they did. */
-function fitHeight(o) {
-  if (o?.type !== "text" || o.wrap === false) return;
+/** The height a text's frame needs for its lines, or null when the press can't measure it yet. */
+function neededHeight(o) {
+  const { lines, pitch } = textLines(o);
+  return lines ? Math.max(1, lines.length) * pitch + 2 * (o.inset ?? TEXT.inset) : null;
+}
+/** Makes a text's frame exactly as tall as its lines (Figma's "auto height"), taller or shorter. `keep`
+ *  is the edge that stays: "top", "bottom", or "middle"; by default its top, or its middle for lines set
+ *  in the middle. Either way its lines print where they did. */
+function fitHeight(o, keep) {
+  if (o?.type !== "text") return;
   const need = neededHeight(o);
-  if (!(need > (o.h ?? 0) + 0.01)) return;
-  const a = ((o.rotate ?? 0) * Math.PI) / 180, grow = o.verticalAlign === "middle" ? 0 : need - o.h;
-  // The centre moves half the growth along the frame's own down (lines set in the middle: it grows both ways,
-  // so they stay where they are).
-  const cx = o.x + o.w / 2 - (Math.sin(a) * grow) / 2, cy = o.y + o.h / 2 + (Math.cos(a) * grow) / 2;
+  if (need == null || Math.abs(need - (o.h ?? 0)) < 0.01) return;
+  keep ??= o.verticalAlign === "middle" ? "middle" : "top";
+  const grow = need - (o.h ?? 0), a = ((o.rotate ?? 0) * Math.PI) / 180;
+  // The middle moves half the change along the frame's own down (or up, keeping its bottom).
+  const m = keep === "top" ? grow / 2 : keep === "bottom" ? -grow / 2 : 0;
+  const cx = o.x + o.w / 2 - Math.sin(a) * m, cy = o.y + o.h / 2 + Math.cos(a) * m;
   o.h = r2(need); o.x = r2(cx - o.w / 2); o.y = r2(cy - o.h / 2);
 }
-/** After a change to texts (their words, type or frame): each frame fits its lines. */
-const fitTexts = (paths) => { for (const p of paths) fitHeight(E.at(st.cur, p)); };
+/** After any change to the card: each text that changed (or is new) fits its lines. Texts nobody touched
+ *  keep their frames as they are. */
+function fitChanged(items, before) {
+  items?.forEach((o, i) => {
+    const was = before?.[i];
+    if (o?.type === "text" && JSON.stringify(o) !== JSON.stringify(was)) fitHeight(o);
+    if (o?.items) fitChanged(o.items, was?.items);
+  });
+}
 
 let typing = null; // { path, area, box: { x, y, w, turn, sx, sy } }
 /** The ink a text prints in, as a colour on screen. */
@@ -606,7 +620,7 @@ function startTyping(path, caret = "all") {
   area.value = o.text; area.maxLength = C.TEXT_MAX; area.spellcheck = false;
   area.setAttribute("aria-label", "Text on the card");
   area.oninput = () => {
-    edit((c) => { const x = E.at(c, path); if (x) { x.text = area.value; fitHeight(x); } }, true);
+    edit((c) => { const x = E.at(c, path); if (x) x.text = area.value; }, true);
     placeField(); overlay();
   };
   area.onblur = () => stopTyping();
@@ -633,18 +647,19 @@ function stopTyping() {
   settle(); renderPanel(); overlay();
 }
 
-/** A handle pressed. A shape's corner: its box, from the opposite corner. A text's: its frame, a corner or
- *  one side (the lines wrap again, the type as it is); with option, a corner scales the type and the frame
- *  together, evenly. A line's end: that end. The handle keeps its distance from the pointer. */
+/** A handle pressed. A shape's corner: its box, from the opposite corner. A text's: its frame, from a corner
+ *  or a side (the lines wrap again, the type as it is); with option, a corner scales the type with the
+ *  frame. A line's end: that end. The handle keeps its distance from the pointer. */
 function startResize(h, p, alt = false) {
   const path = st.sel[0];
   if (h[0] === "p") return { kind: "resize", path, end: +h[1] };
   const o = E.at(st.cur, path), from = structuredClone(o);
   const cs = pressCorners(path).map((c) => unit({ x: c[0], y: c[1] })), at = unit(p);
   if (h[0] === "e") return { kind: "side", path, side: +h[1], from, at };
-  const g = cs[+h[1]], fixed = cs[(+h[1] + 2) % 4], off = { x: g.x - at.x, y: g.y - at.y };
-  if (o?.type === "text" && alt) return { kind: "scaleText", path, fixed, corner: g, off, from };
-  return { kind: "resize", path, fixed, off, from };
+  const i = (+h[1] + 2) % 4, g = cs[+h[1]], fixed = cs[i], off = { x: g.x - at.x, y: g.y - at.y };
+  const keep = i < 2 ? "top" : "bottom"; // a text's frame keeps the edge its fixed corner is on
+  if (o?.type === "text" && alt) return { kind: "scaleText", path, fixed, corner: g, off, from, keep };
+  return { kind: "resize", path, fixed, off, from, keep };
 }
 /** Dragging one side of a text's frame: that side follows the pointer, the opposite one stays. */
 function sideTo(d, p) {
@@ -658,21 +673,24 @@ function sideTo(d, p) {
     const o = E.at(st.cur, d.path);
     if (!o) return;
     Object.assign(o, { x: r2(ncx - w / 2), y: r2(ncy - h / 2), w: r2(w), h: r2(h) });
-    fitHeight(o);
   }, true);
 }
-/** Option-dragging a text's corner: the type and its frame scale together, evenly, from the opposite corner. */
-function scaleTextTo(d, p) {
+/** Option-dragging a text's corner: the type scales with the frame, from the opposite corner. The height sets
+ *  the type size and what the width adds beyond that stretches the letters across; with shift, evenly. */
+function scaleTextTo(d, p, even) {
   const u = unit(p), to = { x: u.x + d.off.x, y: u.y + d.off.y };
-  const v0 = { x: d.corner.x - d.fixed.x, y: d.corner.y - d.fixed.y }, L = Math.hypot(v0.x, v0.y) || 1;
-  const k = Math.max(0.05, ((to.x - d.fixed.x) * v0.x + (to.y - d.fixed.y) * v0.y) / (L * L)); // along the diagonal
   edit(() => {
     const o = E.at(st.cur, d.path);
     if (!o) return;
     Object.assign(o, structuredClone(d.from));
-    E.resize(o, d.fixed, { x: d.fixed.x + v0.x * k, y: d.fixed.y + v0.y * k });
+    if (even) { // along the diagonal, however the pointer goes
+      const v = { x: d.corner.x - d.fixed.x, y: d.corner.y - d.fixed.y }, L2 = v.x * v.x + v.y * v.y || 1;
+      const k = Math.max(0.05, ((to.x - d.fixed.x) * v.x + (to.y - d.fixed.y) * v.y) / L2);
+      E.resize(o, d.fixed, { x: d.fixed.x + v.x * k, y: d.fixed.y + v.y * k });
+    } else E.resize(o, d.fixed, to);
     E.fitText(o, d.from);
-    if (d.from.stretch) o.stretch = d.from.stretch.slice(); else delete o.stretch; // evenly: the letters keep their shape
+    if (even) { if (d.from.stretch) o.stretch = d.from.stretch.slice(); else delete o.stretch; } // the letters keep their shape
+    fitHeight(o, d.keep);
   }, true);
   angleNote = { x: p.x, y: p.y, text: `${E.at(st.cur, d.path)?.size ?? ""} pt` };
 }
@@ -735,7 +753,7 @@ function resizeTo(d, p, keepRatio) {
     if (!o) return;
     if (d.end != null) { o.points[d.end * 2] = u.x; o.points[d.end * 2 + 1] = u.y; return; }
     E.resize(o, d.fixed, u, keepRatio);
-    fitHeight(o);
+    if (d.keep) fitHeight(o, d.keep); // a text: as tall as its lines, its fixed corner where it was
   }, true);
 }
 function startScale(i) {
@@ -779,7 +797,7 @@ function rectOf(d) { return { x: Math.min(d.x0, d.x), y: Math.min(d.y0, d.y), wi
 function create(d) {
   const tool = st.tool, a = unit({ x: d.x0, y: d.y0 }), b = unit(d), o = E.newObject(tool, a.x, a.y, b.x, b.y);
   let path = null;
-  edit((c) => { path = E.add(c, o); fitHeight(E.at(c, path)); });
+  edit((c) => { path = E.add(c, o); });
   st.scope = null;
   setTool("select");
   if (!path) return;
@@ -852,7 +870,7 @@ function renderPanel() {
 const section = (title, ...kids) => { const s = el("section"); s.append(el("div", "caps", title), ...kids.flat().filter(Boolean)); return s; };
 const ctxNow = () => ({ card: st.cur, drums: st.hooks.deck.press.inks.length });
 /** Sets a control on the selection (each object it applies to), by path: never a stale object. */
-const setOn = (c, paths, v, live) => edit(() => { C.setControl(c, paths.map((p) => E.at(st.cur, p)).filter(Boolean), v, ctxNow()); fitTexts(paths); }, live);
+const setOn = (c, paths, v, live) => edit(() => C.setControl(c, paths.map((p) => E.at(st.cur, p)).filter(Boolean), v, ctxNow()), live);
 
 /** One control, for the objects at `paths`. */
 function control(c, paths) {
