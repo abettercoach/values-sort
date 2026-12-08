@@ -25,6 +25,10 @@ const DECK_ID = /^\/play\/([a-z0-9][a-z0-9-]{0,39})$/.exec(location.pathname)?.[
 // It's read from the maker's storage and played alone: never in the room, so nobody else sees it.
 const TRY = new URLSearchParams(location.search).get("try");
 // Your sort is kept per deck, in this browser (the default deck's under the key it always had).
+// A deck edited together, opened from its editors' board link (/play/<id>#edit/<key>): a card turned over
+// has "edit card", to its card in the maker. PROTOTYPE, with editing together (server/edit.js). The key
+// is in the address's fragment, so it never reaches the server in a request.
+const EDIT_KEY = !TRY && DECK_ID !== "default" ? /^#edit\/([A-Za-z0-9_-]{20,})$/.exec(location.hash)?.[1] ?? null : null;
 const STORE_KEY = TRY ? "values-sort-1:try:" + TRY : DECK_ID === "default" ? "values-sort-1" : "values-sort-1:" + DECK_ID;
 
 const G2 = {
@@ -452,29 +456,78 @@ function cornerArt(i) {
     { ...tri([A, B, D]), stroke: 2 * screenUnit(), inks: { 0: 1 } },
   ] };
 }
-/** A card's back: its word, and its definition if it has one. */
+/** A card's back: its word, and its definition if it has one; on an editors' board, "edit card" (faded
+ *  while someone else has the card open). */
 const BACKS = new Map();
+const backKey = (i) => `${i}:${EDIT_KEY ? (editLockedBy(i) ? "locked" : "edit") : ""}:${i18n.lang ?? ""}`;
 function backArt(i) {
-  let a = BACKS.get(i);
+  const k = backKey(i);
+  let a = BACKS.get(k);
   if (a) return a;
   a = riso.artwork.parse(cardArt(backSrc(i))).artwork; // with the paper margin round it, as the front has
-  BACKS.set(i, a);
+  BACKS.set(k, a);
   return a;
 }
+// "edit card" on a card's back, in card units: its box (also where a press opens the card in the maker).
+const EDIT_SPOT = { x: 28, y: CARD - 64, w: 150, h: 36 };
 function backSrc(i) {
-  const v = AB.values[i];
-  return { ...ARTWORK, swatches: { dark: { inks: { 0: 1 } } }, items: [{ type: "frame", w: CARD, h: CARD, corner: 8, border: { width: 2.5, swatch: "dark" }, items: [
+  const v = AB.values[i], items = [
     { type: "rect", x: 0, y: 0, w: CARD, h: CARD, swatch: "paper", knockout: true },
     { type: "text", x: 28, y: 34, w: CARD - 56, h: 60, text: v.word, font: "Zorzal", weight: 700, italic: true, size: 34, inset: 0, inks: { 0: 1 } },
-    { type: "text", x: 28, y: 96, w: CARD - 56, h: CARD - 130, text: v.meaning, font: "Sato", weight: 400, size: 20, inset: 0, inks: { 0: 1 } },
-  ] }] };
+    { type: "text", x: 28, y: 96, w: CARD - 56, h: CARD - (EDIT_KEY ? 170 : 130), text: v.meaning, font: "Sato", weight: 400, size: 20, inset: 0, inks: { 0: 1 } },
+  ];
+  if (EDIT_KEY) {
+    const a = editLockedBy(i) ? 0.3 : 1, s = EDIT_SPOT;
+    items.push({ type: "text", x: s.x, y: s.y + 4, w: s.w, h: 26, text: i18n.t("editCard"), font: "Sato", weight: 600, size: 19, inset: 0, wrap: false, inks: { 0: a } });
+    items.push({ type: "line", points: [s.x, s.y + 31, s.x + 0.62 * s.w, s.y + 31], weight: 1.6, inks: { 0: a } });
+  }
+  return { ...ARTWORK, swatches: { dark: { inks: { 0: 1 } } }, items: [{ type: "frame", w: CARD, h: CARD, corner: 8, border: { width: 2.5, swatch: "dark" }, items }] };
+}
+/** Your card turned over, with "edit card" under this point on screen: its index, or null. */
+function editSpotAt(sx, sy) {
+  if (!EDIT_KEY) return null;
+  const [wx, wy] = toWorld(sx, sy), i = myCardAt(wx, wy);
+  if (i === null || !G2.flipped.has(i) || G2.flips.has(i) || myCardCovered(i)) return null;
+  const b = G2.inst.get("me:" + i)?.box;
+  if (!b) return null;
+  const [px, py] = rotPt(wx, wy, b.cx, b.cy, -(b.rot || 0)), k = CARD / b.s;
+  const lx = (px - b.cx) * k + CARD / 2, ly = (py - b.cy) * k + CARD / 2, s = EDIT_SPOT;
+  return lx >= s.x - 6 && lx <= s.x + s.w && ly >= s.y - 4 && ly <= s.y + s.h + 4 ? i : null;
+}
+// Who else is editing the deck, and the card each has open (server/edit.js): this board only listens.
+const EDITORS = { peers: new Map(), mine: null };
+function editLockedBy(i) {
+  const id = G2.deck?.[i]?.id;
+  for (const p of EDITORS.peers.values()) if (id && p.at === id && p.c !== EDITORS.mine) return p.c;
+  return null;
+}
+function watchEditors() {
+  if (!EDIT_KEY) return;
+  // Your own maker's colour (this browser's), so a card you have open there isn't locked to you here.
+  try { EDITORS.mine = JSON.parse(localStorage.getItem("values-sort-maker-1"))?.decks?.find((d) => d?.publicId === DECK_ID)?.color ?? null; } catch {}
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/edit/${DECK_ID}`);
+  ws.onopen = () => ws.send(JSON.stringify({ t: "join", key: EDIT_KEY }));
+  ws.onmessage = (e) => {
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    if (m.t === "hello") { EDITORS.peers = new Map(Object.entries(m.peers || {})); }
+    else if (m.t === "here") EDITORS.peers.set(m.id, { c: m.c, at: m.at });
+    else if (m.t === "leave") EDITORS.peers.delete(m.id);
+    else return;
+    assemble();
+  };
+  ws.onclose = (e) => { EDITORS.peers.clear(); if (e.code !== 4003 && e.code !== 4004) setTimeout(watchEditors, 3000); };
+}
+/** "edit card" pressed: the card opens in the maker's editor (a tab of its own), or, if someone else has it open, you're told. */
+function editFromBoard(i, wx, wy) {
+  if (editLockedBy(i)) { G2.nope = { c: G2.inst.get("me:" + i), at: performance.now(), w: [wx, wy], text: "editLocked" }; nopeSoon(); return; }
+  window.open(`/make#edit/${DECK_ID}/${EDIT_KEY}/${encodeURIComponent(G2.deck[i].id)}`, "maker-" + DECK_ID);
 }
 /** A card (front or back) with its bottom right corner cut away, f card units along each side, so what's
  *  under it shows: the card, its border and the paper margin round it (cardArt's bleed) all clipped to the
  *  card less that triangle. */
 let CORNERED = { key: "", art: null };
 function cornered(i, back, f) {
-  const key = `${i}:${back}:${Math.round(f)}`;
+  const key = `${i}:${back && backKey(i)}:${Math.round(f)}`;
   if (CORNERED.key === key) return CORNERED.art;
   // The card's own frame (its border too) sits inside the masked group, so the mask cuts it as it prints.
   const raw = back ? backSrc(i) : AB.values[i].card, inner = raw.items[0];
@@ -688,6 +741,7 @@ ov.addEventListener("pointerdown", (e) => {
   }
   if (G2.intro > 0.5) { if (e.pointerType === "touch") G2.drag = { kind: "lpan", sx, sy, lcam: { ...G2.lcam } }; return; } // the landing pans on its own camera
   if (onFlip(sx, sy)) { flipSelected(); return; } // the flip button: the selection stays
+  { const ei = editSpotAt(sx, sy); if (ei !== null) { editFromBoard(ei, wx, wy); return; } } // "edit card", on a card turned over
   const corner = onCorner(sx, sy);
   if (corner !== null) { flipCard(corner); return; }
   const i = myCardAt(wx, wy);
@@ -816,7 +870,8 @@ ov.addEventListener("pointermove", (e) => {
       if (l) phrase = l;
     }
     const onIns = ART && G2.intro > 0.5 && !(G2.top && onPile(sx, sy)) && insAt(sx, sy) !== null;
-    ov.style.cursor = langAt(sx, sy) || onFlip(sx, sy) ? "pointer" : onNote ? "grab" : phrase ? "pointer" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
+    const es = editSpotAt(sx, sy);
+    ov.style.cursor = es !== null ? (editLockedBy(es) ? "not-allowed" : "pointer") : langAt(sx, sy) || onFlip(sx, sy) ? "pointer" : onNote ? "grab" : phrase ? "pointer" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
   }
   sendMove();
 }, true);
@@ -1972,7 +2027,7 @@ function drawArt() {
     }
     const cut = mine && liftShown() === c.i ? cornerGeom(c.i, liftK()) : null; // its corner lifted: cut away
     const sd = s * dip, art = cut ? cornered(c.i, back, cut.f / sd) : back ? backArt(c.i) : f >= 1 ? AB.cards[c.i] : fadedCard(c.i, f);
-    order.push(placeArt(key, art, { x: (b.cx - S.cam.x) * z - (CARD / 2) * sd, y: (b.cy - S.cam.y) * z - (CARD / 2) * sd, scale: sd, rotate: b.rot || 0 }, `${c.i}:${f}:${back ? "back" : "front"}:${cut ? Math.round(cut.f / sd) : ""}`));
+    order.push(placeArt(key, art, { x: (b.cx - S.cam.x) * z - (CARD / 2) * sd, y: (b.cy - S.cam.y) * z - (CARD / 2) * sd, scale: sd, rotate: b.rot || 0 }, `${c.i}:${f}:${back ? "back:" + backKey(c.i) : "front"}:${cut ? Math.round(cut.f / sd) : ""}`));
     // Its flap, just over it (so the notice, the button and the deck stay over both).
     const fold = cut && cornerArt(c.i);
     if (fold) { used.add("corner"); order.push(placeArt("corner", fold, { x: 0, y: 0 }, JSON.stringify(fold))); }
@@ -2539,11 +2594,12 @@ function nopeArt() {
   // Out from the edge, along it (as it reads), the turn to read along it, and the press's place along it.
   const E = { top: [[0, -1], [1, 0], 0, lx], bottom: [[0, 1], [1, 0], 0, lx], right: [[1, 0], [0, 1], 90, ly], left: [[-1, 0], [0, -1], -90, -ly] }[edge];
   const [[nx, ny], [ux, uy], turn, along] = E;
-  const size = 15 * screenUnit(), ht = size * 1.6, L = metaLetters(i18n.t("notYours"), size).at(-1)?.[1] || size * i18n.t("notYours").length * 0.5;
+  const said = i18n.t(n.text || "notYours");
+  const size = 15 * screenUnit(), ht = size * 1.6, L = metaLetters(said, size).at(-1)?.[1] || size * said.length * 0.5;
   const at = L >= s ? 0 : Math.max(-s / 2 + L / 2, Math.min(s / 2 - L / 2, along)); // centred on the press, kept on the edge
   const off = s / 2 + 0.04 * s + ht / 2, [x, y] = rotPt(cx + nx * off + ux * at, cy + ny * off + uy * at, cx, cy, rot);
   const ink = Math.round(Math.min(1, (NOPE_MS - age) / NOPE_FADE) * 1000) / 1000, w = L + 2 * size;
-  return { ...ARTWORK, items: [{ type: "text", x: x - w / 2, y: y - ht / 2, w, h: ht, rotate: rot + turn, text: i18n.t("notYours"), font: "Sato", weight: 400, italic: true, size, inset: 0, align: "center", wrap: false, inks: { 0: ink } }] };
+  return { ...ARTWORK, items: [{ type: "text", x: x - w / 2, y: y - ht / 2, w, h: ht, rotate: rot + turn, text: said, font: "Sato", weight: 400, italic: true, size, inset: 0, align: "center", wrap: false, inks: { 0: ink } }] };
 }
 /** A meta instruction's moment to show has come: it fades in. */
 function metaShow(key) { if (!G2.metaShown.has(key)) { G2.metaShown.add(key); animate(); } }
@@ -2746,6 +2802,7 @@ async function startPlay() {
   try { st = JSON.parse(localStorage.getItem(STORE_KEY) || "null"); } catch {}
   if (file) AB.deckFile = file; // known before the deal: the deck says whether it's shuffled
   if (!adopt(st)) G2.me = fresh();
+  watchEditors();
   { const z = startZoom(); S.cam = { z, x: -W / 2 / z, y: -H / 2 / z }; }
   G2.intro = G2.introTo = 1;
   if (COMPARE) startCompare();
@@ -2816,7 +2873,7 @@ async function reloadDeck() {
 
 function onRoom(m) {
   if (!m || typeof m !== "object") return;
-  if (m.t === "deck") { reloadDeck(); return; }
+  if (m.t === "deck") { BACKS.clear(); reloadDeck(); return; }
   if (m.t === "hello" && m.peers && typeof m.peers === "object") {
     G2.others.clear();
     for (const [id, p] of Object.entries(m.peers)) if (p) G2.others.set(id, { color: okColor(p.c), cards: okCards(p.cards), memos: okMemos(p.memos), drag: okDrag(p.drag), cur: okCur(p.cur) });

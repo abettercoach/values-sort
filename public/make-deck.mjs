@@ -13,7 +13,7 @@ import { setPress, printCard, enqueue, TILE } from "./make-print.mjs";
 import { openEditor, wireEditor, refreshStrip } from "./make-editor.mjs";
 import { reorderable, justDragged } from "./make-reorder.mjs";
 import { dropLines } from "./make-marks.mjs";
-import { connectLive, editLink, assign } from "./make-live.mjs?v=0.1";
+import { connectLive, editLink, editorsBoard, assign } from "./make-live.mjs?v=0.1";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -620,7 +620,7 @@ $("deck-play").onclick = () => {
   save();
   // Your deck plays alone, from this browser (play.js ?try=); a public one on its own board.
   // Edited together: everyone plays it on its own board.
-  if (ed.live && ed.publicId) return void window.open(`/play/${encodeURIComponent(ed.publicId)}`, "_blank");
+  if (ed.live && ed.publicId) { const m = findMine(ed.lid); return void window.open(editorsBoard(ed.publicId, m.key), "board-" + ed.publicId); }
   window.open(ed.mine ? `/play/default?try=${encodeURIComponent(ed.lid)}` : `/play/${encodeURIComponent(ed.publicId)}`, "_blank");
 };
 
@@ -710,7 +710,9 @@ async function publicPopup() {
       { link: url(m.publicId) },
       "Anyone with the edit link can change it with you, live. Changes reach its board as they're made.",
       { link: editLink(m.publicId, m.key) },
-      "Share the edit link only with people you want editing. Anyone who has it can change or take down the deck.",
+      "Its board for the people editing it: a card turned over there has “edit card”, to that card in the editor.",
+      { link: editorsBoard(m.publicId, m.key) },
+      "Share these two links only with people you want editing. Anyone who has one can change or take down the deck.",
     ], ["close", "take it down", "stop editing together"]);
     if (pick === 2) {
       updateMine(ed.lid, (x) => { delete x.together; delete x.base; });
@@ -747,6 +749,13 @@ async function takeDown(m) {
     ed.publicId = null;
     renderTop();
   } else ed.ui.notice("It's still public.", failure(r, null));
+}
+
+/** Opens a card of the open deck in the editor, once it's known whether someone else has it open
+ *  (an edit link with a card: "edit card" on the deck's board). */
+export async function openCard(id) {
+  await ed.live?.ready();
+  if (ed.deck && valueOf(id)) editCard(id);
 }
 
 /** Opens an edit link (#edit/<id>/<key>): the deck joins your decks in this browser, edited together.

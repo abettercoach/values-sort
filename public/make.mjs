@@ -6,7 +6,7 @@
 import { parseDeck, newDeck } from "./deck.mjs?v=0.1";
 import { env, loadMine, addMine, updateMine, plainCover } from "./make-store.mjs";
 import { startPrinter, printSquare, enqueue, COVER, BLEED } from "./make-print.mjs";
-import { openDeck, closeDeck, joinDeck } from "./make-deck.mjs";
+import { openDeck, closeDeck, joinDeck, openCard } from "./make-deck.mjs";
 
 const $ = (id) => document.getElementById(id);
 
@@ -160,24 +160,26 @@ async function builtInDeck(file) {
   if (lid) updateMine(lid, (m) => { m.builtIn = file; });
   return lid;
 }
+let cardNext = null; // a card to open once its deck is (an edit link from "edit card")
 async function route() {
   if (BUILT_IN[location.hash]) {
     const lid = await builtInDeck(BUILT_IN[location.hash]);
     if (lid) { location.replace("#deck/" + encodeURIComponent(lid)); return; }
     notice("Those cards didn't load.", "");
   }
-  const j = /^#edit\/([a-z0-9-]+)\/([A-Za-z0-9_-]{20,})$/.exec(location.hash);
+  const j = /^#edit\/([a-z0-9-]+)\/([A-Za-z0-9_-]{20,})(?:\/([A-Za-z0-9_-]{1,40}))?$/.exec(location.hash);
   if (j) {
-    // An edit link: the deck joins yours, edited together. The key leaves the address bar.
+    // An edit link: the deck joins yours, edited together. The key leaves the address bar. With a
+    // card ("edit card" on its board), that card opens in the editor.
     const lid = await joinDeck(j[1], j[2]);
-    if (lid) { location.replace("#deck/" + encodeURIComponent(lid)); return; }
+    if (lid) { cardNext = j[3] ?? null; location.replace("#deck/" + encodeURIComponent(lid)); return; }
     history.replaceState(null, "", location.pathname);
     notice("That deck isn't here.", "The server doesn't have it, and it isn't in this browser.");
   }
   const m = /^#(deck|public)\/(.+)$/.exec(location.hash);
   if (m) {
     const id = decodeURIComponent(m[2]);
-    if (await openDeck(m[1] === "deck" ? { mine: id } : { public: id }, ui)) return;
+    if (await openDeck(m[1] === "deck" ? { mine: id } : { public: id }, ui)) { if (cardNext) { openCard(cardNext); cardNext = null; } return; }
     notice("That deck isn't here.", m[1] === "deck" ? "It isn't one of the decks in this browser." : "The server doesn't have it.");
     history.replaceState(null, "", location.pathname);
   }

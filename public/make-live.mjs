@@ -20,6 +20,7 @@ export function connectLive(o) {
   const me = { c: o.color ?? COLORS[Math.floor(Math.random() * COLORS.length)], at: null };
   let ws = null, v = 0, base = o.base, ready = false, sending = null, dirty = false, closed = false, tries = 0;
   const peers = new Map(); // id → { c, at }
+  let isReady; const readyP = new Promise((r) => (isReady = r)); // the first hello: who has which card open is known
 
   const send = (m) => ws?.readyState === 1 && ws.send(JSON.stringify(m));
   const here = () => send({ t: "here", c: me.c, at: me.at });
@@ -47,7 +48,7 @@ export function connectLive(o) {
       if (m.t === "hello") {
         tries = 0; ready = true; v = m.v; sending = null;
         peers.clear(); for (const [id, p] of Object.entries(m.peers || {})) peers.set(id, p);
-        o.onPeers(peers); here();
+        o.onPeers(peers); here(); isReady();
         if (take(m.deck) || dirty) push();
       } else if (m.t === "ok") {
         v = m.v; base = sending; sending = null; o.onBase(base);
@@ -80,6 +81,8 @@ export function connectLive(o) {
   return {
     color: me.c,
     push,
+    /** Resolves once this browser knows who's editing (or after a few seconds without the server). */
+    ready: () => Promise.race([readyP, new Promise((r) => setTimeout(r, 4000))]),
     /** The card I have open in the card editor (or null). */
     at(t) { if (t !== me.at) { me.at = t; here(); } },
     /** Who else has this card open: their colour, or null. */
@@ -90,4 +93,6 @@ export function connectLive(o) {
 
 /** A deck's edit link: the key rides in the part of the address that never reaches the server. */
 export const editLink = (id, key) => `${location.origin}/make#edit/${id}/${key}`;
+/** Its board for the people editing it: a card turned over there has "edit card". */
+export const editorsBoard = (id, key) => `${location.origin}/play/${id}#edit/${key}`;
 export { assign };
