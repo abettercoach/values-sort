@@ -29,7 +29,7 @@
       // the notice card's last lines: who else is here (two lines, the corner shows only so much)
       visitors: { zero: "just you,\nfor now", one: "1 visitor\nis present", other: "{n} visitors\nare present" },
       // the end card
-      endAll: "That's all the cards.",
+      endAll: "That's all the cards.\nFinished?", // two lines: all that shows of the end card, tucked in its corner
       endDone: "When you're done,",
       endFinish: "continue to finish",
       endOr: "or ",
@@ -63,7 +63,7 @@
       customDeck: "un mazo personalizado hecho con",
       from: "de",
       visitors: { zero: "solo tú,\npor ahora", one: "1 visitante\npresente", other: "{n} visitantes\npresentes" },
-      endAll: "Esas son todas las tarjetas.",
+      endAll: "Esas son todas las tarjetas.\n¿Terminaste?",
       endDone: "Cuando termines,",
       endFinish: "continúa para terminar",
       endOr: "o ",

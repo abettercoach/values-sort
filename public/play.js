@@ -59,6 +59,7 @@ const G2 = {
   hoverCard: null, tapCard: null, // your card under the mouse; your card last tapped (touch): its corner lifts
   turns: new Map(), // value index -> { from, at }: cards easing into their turn after being put down
   deckUp: 0, deckUpTo: 0, // how far the deck has risen out of the corner on the landing (0 peeking, 1 up)
+  endUp: 1, endOver: false, // the end card, once the pile is empty: how far it's out of its corner (0 tucked), and whether the pointer is on it
   metaShown: new Set(), metaGone: new Set(), metaFade: new Map(), // meta instructions whose moment to show has come, or has passed, and how far each is faded (0 shown, 1 gone)
   note: { out: 0, outTo: 0, j: -1, c: null, glide: null }, // the notice card, top right (noticeDock): how far it's pulled out, its index in AB.ins, its place in the pile once taken
   intro: 1, introTo: 1, introOnce: true,
@@ -162,10 +163,14 @@ function pinned(src, u, ax, ay, rx = 0, ry = 0, rot = 0, pcx = 0, pcy = 0) {
 }
 
 const remaining = () => G2.me.order.filter((i) => !(i in G2.me.placed) && !(G2.drag?.fromPile && G2.drag.i === i) && G2.fly?.i !== i);
+/** The end card (the pile empty) sits tucked in its corner, its first two lines showing; it comes out
+ *  while the pointer is on it (a tap, on a touch screen), a spread waits on it, or a card goes back onto it. */
+const pileEmpty = () => !remaining().length;
+const endUpTo = () => (!ART || G2.endOver || G2.spread?.waiting || deckFan().e > 0.01 ? 1 : 0);
 function pileGeom() {
   const u = screenUnit(), s = 344 * u;
   // On the landing the deck peeks up from the corner; hovering it, or leaving the landing, brings it up.
-  const up = ART ? Math.max(G2.deckUp, 1 - G2.intro) : 1;
+  const up = !ART ? 1 : pileEmpty() ? G2.endUp : Math.max(G2.deckUp, 1 - G2.intro);
   return { u, cx: W - 180 * u, cy: H - 178 * u + (1 - up) * s * 0.62 - 0.04 * s * deckFan().e, s, rot: -12.2 };
 }
 /** Which link of the end card is under a screen point. */
@@ -207,7 +212,13 @@ function layoutHUD() {
   const u = screenUnit(), z = S.cam.z, a = ease(G2.intro), sc = G2.scene, out = [];
   const keep = (key, o) => { let t = G2.hudObjs.get(key); if (!t) { t = make(o); G2.hudObjs.set(key, t); } else refresh(t, o); out.push(t); return t; };
   // The pile, bottom right: the cards under the top one, a paper cut with a gap, then the top card.
-  const left = remaining(), p = pileGeom();
+  const left = remaining();
+  if (!left.length !== !!G2.wasEmpty) { // the pile just ran out (it tucks away from where it was), or has cards again
+    if (!left.length) { G2.endUp = ART ? Math.max(G2.deckUp, 1 - G2.intro) : 1; G2.endOver = false; }
+    G2.wasEmpty = !left.length;
+  }
+  if (!left.length && G2.endUp !== endUpTo()) animate();
+  const p = pileGeom();
   const pileSrc = sc.pile.slice(0, 4); // stipple, lines, wood, crosshatch, from the sketch
   const under = Math.min(4, Math.max(0, left.length - 1));
   const pc = [1088 + 172, 550 + 172]; // the sketch's pile centre
@@ -236,7 +247,7 @@ function layoutHUD() {
     // be kept shows its two choices here instead; kept, they fade out as the end card's lines fade in.
     const sa = spreadWordsK(), inked = (a) => (r) => r.map((v) => Math.round(v * a * 1000) / 1000);
     // (Each line keeps its own key: the spread's two never take over the end card's.)
-    const lines = sa >= 1 ? [] : [[i18n.t("endAll"), 70], [i18n.t("endDone"), 150], [i18n.t("endFinish"), 188, "finish"], [G2.confirmReset ? i18n.t("endResetSure") : i18n.t("endOr") + i18n.t("endReset") + ".", 226, "reset"]].map(([text, y, link = null], j) => [text, y, link, 1 - sa, "end" + j]);
+    const lines = sa >= 1 ? [] : [[i18n.t("endAll"), 36], [i18n.t("endDone"), 150], [i18n.t("endFinish"), 188, "finish"], [G2.confirmReset ? i18n.t("endResetSure") : i18n.t("endOr") + i18n.t("endReset") + ".", 226, "reset"]].map(([text, y, link = null], j) => [text, y, link, 1 - sa, "end" + j]);
     if (sa > 0) lines.push([i18n.t("spreadKeep"), 150, "keep", sa, "spread0"], [i18n.t("spreadBack"), 188, "putBack", sa, "spread1"]);
     const st = textStyle({ font: e.font, size: e.size }), x0 = 36, links = [];
     lines.forEach(([text, y, link, a, id]) => {
@@ -728,6 +739,12 @@ ov.addEventListener("pointerdown", (e) => {
       assemble(); return;
     }
   }
+  if (ART && pileEmpty() && !G2.spread?.waiting) {
+    const on = onPile(sx, sy);
+    if (e.pointerType !== "mouse" && on !== G2.endOver) { G2.endOver = on; animate(); if (on && G2.endUp < 0.5) return; } // a tap on it, tucked: it comes out
+    // On the landing (the cards all down: a reload, say), the end card is the way on to the board.
+    if (on && G2.intro > 0.5 && !endLinkAt(sx, sy)) { showIntro(false); return; }
+  }
   const link = endLinkAt(sx, sy);
   if (link === "keep") { keepSpread(); return; }
   if (link === "putBack") { putBackSpread(); return; }
@@ -859,6 +876,8 @@ ov.addEventListener("pointermove", (e) => {
     }
     // On the landing, hovering the deck brings it up out of the corner.
     if (ART && G2.intro > 0.5) { const up = onPile(sx, sy) ? 1 : 0; if (up !== G2.deckUpTo) { G2.deckUpTo = up; animate(); } }
+    // The end card, tucked away: the pointer on it brings it out.
+    if (ART && pileEmpty() && e.pointerType === "mouse") { const on = onPile(sx, sy); if (on !== G2.endOver) { G2.endOver = on; animate(); } }
     // Over the notice in its corner, it comes out a little.
     const onNote = ART && onNoticeDock(sx, sy);
     if ((onNote ? 1 : 0) !== G2.note.outTo) { G2.note.outTo = onNote ? 1 : 0; animate(); }
@@ -1632,6 +1651,8 @@ function animate() {
     G2.intro = Math.abs(d) < 0.01 ? G2.introTo : G2.intro + d * 0.14;
     const e = G2.deckUpTo - G2.deckUp;
     G2.deckUp = Math.abs(e) < 0.01 ? G2.deckUpTo : G2.deckUp + e * 0.2;
+    const eu = endUpTo() - G2.endUp;
+    G2.endUp = Math.abs(eu) < 0.01 ? endUpTo() : G2.endUp + eu * 0.2;
     let fading = false;
     for (const h of META) {
       const f = G2.metaFade.get(h.key) ?? (h.after ? 1 : 0), to = G2.metaGone.has(h.key) || (h.after && !G2.metaShown.has(h.key)) ? 1 : 0;
@@ -1645,7 +1666,7 @@ function animate() {
       if (g.t >= 1) N.glide = null;
     }
     assemble();
-    if (G2.intro !== G2.introTo || G2.deckUp !== G2.deckUpTo || N.out !== N.outTo || N.glide || fading) requestAnimationFrame(step); else animating = false;
+    if (G2.intro !== G2.introTo || G2.deckUp !== G2.deckUpTo || (pileEmpty() && G2.endUp !== endUpTo()) || N.out !== N.outTo || N.glide || fading) requestAnimationFrame(step); else animating = false;
   };
   requestAnimationFrame(step);
 }
