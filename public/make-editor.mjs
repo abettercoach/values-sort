@@ -134,7 +134,24 @@ function usePress(p) {
     if (st.cur) show();
   }
   applyPress(st.press, p);
+  // The deck's boil, as on the board (boil.js): a new pull several times a second while the editor's open.
+  st.press.boil = (window.RISO_BOIL[st.hooks.deck.press.texture?.boil] ?? window.RISO_BOIL.off)(st.press);
   pressView();
+  boilLoop();
+}
+let boiling = false;
+/** Prints a new pull at the boil's rate while the editor is open and the deck boils. */
+function boilLoop() {
+  if (boiling) return;
+  const rate = () => (editorOpen() && st.press?.boil?.rate) || 0;
+  if (!rate()) return;
+  boiling = true;
+  const tick = () => {
+    if (!rate()) { boiling = false; return; }
+    if (st.art && !st.art.stats.pending) st.press.print(); // a new pull (drawing still under way: paint() prints)
+    setTimeout(tick, 1000 / rate());
+  };
+  tick();
 }
 
 /** The whole card, in the middle of the stage. */

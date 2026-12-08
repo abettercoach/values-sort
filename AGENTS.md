@@ -84,6 +84,7 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 | `public/cards.json` / `public/scenes.json` | Card designs, swatches, press settings / landing, pile, help, end card |
 | `public/fonts/` | Zorzal, Sato and TAN Meringue (commercial web licenses) |
 | `public/fonts-ofl/` | Free fonts the cards use, self-hosted (SIL OFL; licenses in each folder) |
+| `public/boil.js` | The boil levels a deck sets (off, subtle, full): one table for the board and the maker's card editor |
 | `public/instruction-art.js` | Instruction cards as artwork (heading, blocks with their size, alignment, spacing and bold and italic words, underlined tips; made smaller when there is too much): one file for the board and the maker, so they print the same |
 | `public/riso-strands-artwork.js` | riso.strands' artwork package, vendored with the press |
 | `public/built-in-cards.json` | The instruction cards every deck ends with, as a deck file; edited in the maker at `/make#built-in`, then saved as a file here |

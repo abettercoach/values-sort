@@ -55,7 +55,7 @@ export function applyPress(press, p) {
   press.paper = p.paper; press.order = [0, 1, 2, 3]; press.seed = base.seed;
   press.view.x = 0; press.view.y = 0; press.view.zoom = 1;
   press.effects = { ...base.fx, edges: p.texture.edges, tooth: p.texture.tooth, mottle: base.fx.mottle > 0 ? base.fx.mottle : false };
-  press.boil = {}; // a still: nothing boils
+  press.boil = { rate: 0 }; // a still (an empty boil boils at the press's defaults); the card editor sets its own
   press.updateColors();
 }
 

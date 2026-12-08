@@ -1749,13 +1749,7 @@ function animate() {
 
 // The room's boil is on/off at full strength. The game has levels, set by cards.json's
 // press.boil ("off", "subtle", "full", or true = "full") and, for trying them, by ?boil= in the URL.
-const BOIL = {
-  off: null,
-  // A new pull 8 times a second: the passes barely wobble (a fifth of full), and the texture
-  // (pinholes, streaks, drift) moves at about a tenth.
-  subtle: (press) => ({ rate: 8, registration: press.registrationDefault * 0.2, pinholes: 0.12, streaks: 0.1, drift: 0.1, mottle: 0 }),
-  full: (press) => ({ rate: 12, registration: press.registrationDefault }),
-};
+const BOIL = { ...window.RISO_BOIL, off: null }; // the levels (boil.js); off: the room doesn't boil
 function boilLevel(fromDeck) {
   let q = null;
   try { q = new URLSearchParams(location.search).get("boil"); } catch {}
