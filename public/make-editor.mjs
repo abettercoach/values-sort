@@ -110,7 +110,7 @@ async function ensurePress() {
   if (!st.press || st.W !== W || st.H !== H || st.screens !== p.screens.join()) {
     st.art?.remove(); st.press?.remove();
     st.press = newPress(st.sk, p, W, H);
-    st.art = riso.artwork(st.press, { defaultFont: "Space Grotesk", fonts: printFaces });
+    st.art = riso.artwork(st.press, { atlasSize: 4096, defaultFont: "Space Grotesk", fonts: printFaces });
     st.screens = p.screens.join();
     const paper = riso.artwork.parse({ schema: "riso-artwork", version: 1, units: "px", items: [{ type: "rect", x: 0, y: 0, w: W, h: H, swatch: "paper", knockout: true }] }).artwork;
     st.paper = st.art.place(paper, { x: 0, y: 0, pinned: true });

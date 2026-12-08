@@ -64,7 +64,7 @@ export function setPress(p) {
   if (!printer.press || printer.screens !== p.screens.join()) {
     printer.art?.remove(); printer.press?.remove();
     printer.press = newPress(printer.sk, p, SQUARE);
-    printer.art = riso.artwork(printer.press, { defaultFont: "Space Grotesk", fonts: printFaces });
+    printer.art = riso.artwork(printer.press, { atlasSize: 4096, defaultFont: "Space Grotesk", fonts: printFaces });
     printer.screens = p.screens.join();
   }
   applyPress(printer.press, p);
