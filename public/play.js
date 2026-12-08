@@ -2013,7 +2013,7 @@ function drawArt() {
   if (!AB.ready) return;
   if (AB.art?.press !== press || AB.rebuild) { // a new press, or new fonts for it
     AB.rebuild = false;
-    AB.art?.remove(); AB.art = riso.artwork(press, { defaultFont: UI_FONT, fonts: AB.fonts ?? [], ...(window.RISO_RUNS ? { board: true } : {}) }); // ?engine=runs: the side build's board AB.placed.clear(); AB.src.clear(); AB.at.clear(); AB.order = [];
+    AB.art?.remove(); AB.art = riso.artwork(press, { defaultFont: UI_FONT, fonts: AB.fonts ?? [], ...(window.RISO_RUNS ? { board: true } : {}) }); /* ?engine=runs: the side build's board */ AB.placed.clear(); AB.src.clear(); AB.at.clear(); AB.order = [];
     // Rich blacks hold their other inks back from the darkest drum; the landing drum must never be it.
     // (Overrides the package's darkest(); worth a public option in riso.strands.)
     const deckDrums = S.press.drums.length;
