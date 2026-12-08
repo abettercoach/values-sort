@@ -1010,7 +1010,7 @@ ov.addEventListener("pointerup", (e) => {
       if (G2.land) S.cam = G2.land.to;
       G2.intro = 0;
       const p = pileGeom(), [fx, fy] = toWorld(p.cx, p.cy);
-      [cx, cy] = dealSpot(G2.land ? [W / 2, H / 2] : null); // leaving the landing: the middle of the view flown into
+      [cx, cy] = dealSpot(); // the middle of the view (leaving the landing: of the view flown into)
       S.cam = cam; G2.intro = intro;
       d.rot = p.rot;
       G2.deal = { i: d.i, from: [fx, fy, p.s / CARD / S.cam.z], at: performance.now() }; dealSoon();
@@ -1158,8 +1158,13 @@ function deckFan() {
   if (d) { const r = reachOf(d); return { ...r, tilts: d.tilts, above: (n, L) => (n ? Math.round((slotOf(d, n) / n) * L) : 0) }; }
   return { e: 0, dx: 0, dy: 0, tilts: [], above: () => 0 };
 }
-/** The held card's place in a deck of n: 0 on top. */
-const slotOf = (d, n) => Math.min(n, Math.floor(n * d.slot));
+/** The held card's place in a deck of n: 0 on top. Dealt in order, its own place (backInto), so the
+ *  deck opens where it will go: not at all if that's the top. */
+const slotOf = (d, n) => {
+  if (!inOrder()) return Math.min(n, Math.floor(n * d.slot));
+  const left = remaining().filter((x) => x !== d.i), at = left.findIndex((x) => x > d.i);
+  return at < 0 ? left.length : at;
+};
 /** A turn for each layer of the deck as it opens, different every time: either way, 3–11°. */
 const fanTilts = () => Array.from({ length: 6 }, () => (Math.random() < 0.5 ? -1 : 1) * (3 + Math.random() * 8));
 /** The card's way into the deck: from where it was dropped (board units) to the deck's place, at the deck's size. */
@@ -1348,23 +1353,12 @@ const DEAL_MS = 520;
 function dealSoon() {
   requestAnimationFrame(() => { if (!G2.deal) return; if (performance.now() - G2.deal.at >= DEAL_MS) G2.deal = null; assemble(); if (G2.deal) dealSoon(); });
 }
-/** A free spot for a dealt card, near a point on screen (default: between the deck and the middle). */
-function dealSpot(near) {
-  const p = pileGeom(), z = S.cam.z, [tx, ty] = toWorld(...(near || [lerp(p.cx, W / 2, 0.5), lerp(p.cy, H / 2, 0.5)]));
-  const taken = Object.entries(G2.me.placed).map(([, q]) => [q.x + CARD / 2, q.y + CARD / 2]);
-  for (const [, o] of G2.others) for (const [, x, y] of o.cards || []) taken.push([x + CARD / 2, y + CARD / 2]);
-  const m = 0.6 * CARD * z, onScreen = (x, y) => { const sx = (x - S.cam.x) * z, sy = (y - S.cam.y) * z; return sx > m && sx < W - m && sy > m && sy < H - m; };
-  // Clear of the cards on the board, and of the deck in the corner.
-  const clearOfDeck = (x, y) => Math.hypot((x - S.cam.x) * z - p.cx, (y - S.cam.y) * z - p.cy) > (p.s + CARD * z) * 0.55;
-  const free = (x, y) => clearOfDeck(x, y) && taken.every(([a, b]) => Math.hypot(a - x, b - y) > 1.05 * CARD);
-  for (let r = 0; r <= 8; r++) {
-    const n = Math.max(1, 8 * r);
-    for (let k = 0; k < n; k++) {
-      const a = (k / n) * 2 * Math.PI, x = tx + Math.cos(a) * r * 0.5 * CARD, y = ty + Math.sin(a) * r * 0.5 * CARD;
-      if (free(x, y) && (onScreen(x, y) || r > 6)) return [x, y];
-    }
-  }
-  return [tx, ty];
+/** Where a card dealt by a click on the deck lands (board units). */
+function dealSpot() {
+  // Where you can see it: the middle of the view, over other cards if they're there, a little off it
+  // each time (as a card put down by hand), so cards dealt one after another don't hide each other exactly.
+  const [x, y] = toWorld(W / 2, H / 2), j = () => (Math.random() - 0.5) * 0.16 * CARD;
+  return [x + j(), y + j()];
 }
 // ---- note cards: a note you write on and put on the board. Yours shows your words; everyone else sees
 // only lines where the words are (the room gets each line's length, never the text). Kept in your browser.
