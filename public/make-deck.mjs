@@ -179,7 +179,15 @@ function renderGrid() {
   add.disabled = ed.deck.values.length >= LIMITS.values;
   grid.replaceChildren(...tiles, add, $("dropbar"));
   const n = ed.deck.values.length, hid = ed.deck.values.filter((v) => v.hidden).length;
-  $("values-head").textContent = `values · drag to reorder · ${n - hid} in play${hid ? `, ${hid} hidden` : ""}`;
+  $("values-head").textContent = `values · drag to reorder · ${n - hid} in play${hid ? `, ${hid} hidden` : ""} · dealt `;
+  // How the values are dealt: at random (the default) or in the order shown here.
+  const deal = ed.deck.deal === "order" ? "order" : "random";
+  $("values-head").append(...[["random", "at random"], ["order", "in order"]].flatMap(([v, label], k) => {
+    const b = el("button", "deal-pick", label);
+    b.setAttribute("aria-pressed", String(v === deal)); b.disabled = !ed.mine && v !== deal;
+    b.onclick = () => { if (!ed.mine || v === deal) return; if (v === "order") ed.deck.deal = "order"; else delete ed.deck.deal; changed(); renderGrid(); };
+    return k ? [" · ", b] : [b];
+  }));
 }
 
 // A value without a card of its own (or with a plain one) prints as a plain card of its word.

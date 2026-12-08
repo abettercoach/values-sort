@@ -70,6 +70,15 @@ const ease = (t) => t * t * (3 - 2 * t);
 const easeOut = (t) => 1 - (1 - t) ** 3;
 const clamp01 = (t) => Math.max(0, Math.min(1, t));
 function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+/** The deck's cards in the order they're dealt: as listed, if the deck says so ("deal": "order"), else shuffled. */
+const inOrder = () => AB.deckFile?.deal === "order";
+const dealOrder = (a) => (inOrder() ? a.slice().sort((x, y) => x - y) : shuffle(a));
+/** A card going back into the deck: an in-order deck takes it back in its own place; otherwise around the middle. */
+function backInto(left, j, k) {
+  if (!inOrder()) { left.splice(k, 0, j); return k; }
+  const at = left.findIndex((x) => x > j), to = at < 0 ? left.length : at;
+  left.splice(to, 0, j); return to;
+}
 function rotPt(x, y, cx, cy, deg) {
   if (!deg) return [x, y];
   const a = deg * D2R, c = Math.cos(a), s = Math.sin(a), dx = x - cx, dy = y - cy;
@@ -182,7 +191,7 @@ function finish(on) {
 }
 function startOver() {
   G2.confirmReset = false; G2.finish = false;
-  G2.me.placed = {}; G2.me.memos = []; G2.edit = null; G2.me.order = shuffle(G2.deck.map((_, i) => i));
+  G2.me.placed = {}; G2.me.memos = []; G2.edit = null; G2.me.order = dealOrder(G2.deck.map((_, i) => i));
   save(); share(); showIntro(true);
   { const z = startZoom(); S.cam = { z, x: -W / 2 / z, y: -H / 2 / z }; } cameraMoved();
 }
@@ -1048,8 +1057,7 @@ function backToDeck(d) {
   const pl = G2.me.placed[d.i] || {}, k0 = d.k || 1, from = { cx: d.x + (CARD * k0) / 2, cy: d.y + (CARD * k0) / 2, k: k0, rot: d.rot ?? pl.rot ?? 0 };
   delete G2.me.placed[d.i]; G2.flipped.delete(d.i); G2.turns.delete(d.i);
   const left = remaining().filter((x) => x !== d.i), n = left.length;
-  const k = slotOf(d, n);
-  left.splice(k, 0, d.i);
+  const k = backInto(left, d.i, slotOf(d, n));
   G2.me.order = [...left, ...G2.me.order.filter((x) => x in G2.me.placed)];
   G2.fly = { i: d.i, c: cardInstance("fly", d.i), at: performance.now(), k, from, tilts: d.tilts, ...(() => { const r = reachOf(d); return { e0: r.e, v0: [r.dx, r.dy] }; })() };
   flySoon();
@@ -1076,8 +1084,8 @@ function groupShift(i, m) {
 /** One of your cards straight back into the deck, somewhere around the middle (no animation). */
 function intoDeck(j) {
   delete G2.me.placed[j]; G2.flipped.delete(j); G2.turns.delete(j);
-  const left = remaining().filter((x) => x !== j), n = left.length, k = Math.min(n, Math.floor(n * (0.35 + Math.random() * 0.3)));
-  left.splice(k, 0, j);
+  const left = remaining().filter((x) => x !== j), n = left.length;
+  backInto(left, j, Math.min(n, Math.floor(n * (0.35 + Math.random() * 0.3))));
   G2.me.order = [...left, ...G2.me.order.filter((x) => x in G2.me.placed)];
 }
 // ---- a double-click on the deck: every card out, in an even spread. Cards already on the board take the
@@ -1788,7 +1796,7 @@ function sendMove() {
   send({ t: "move", drag: d, group: groupMsg(), cur: G2.cursor ? [r1(G2.cursor[0]), r1(G2.cursor[1])] : null });
 }
 function fresh() {
-  const order = shuffle(G2.deck.map((_, i) => i));
+  const order = dealOrder(G2.deck.map((_, i) => i));
   return { color: PALETTE[Math.floor(Math.random() * PALETTE.length)][1], order, placed: {}, memos: [], savedAt: 0 };
 }
 function adopt(st) {
@@ -1802,7 +1810,7 @@ function adopt(st) {
     for (const [id, p] of Object.entries(st.placed || {})) if (at.has(id) && p && typeof p === "object") placed[at.get(id)] = { ...p };
     const added = G2.deck.map((_, i) => i).filter((i) => !seen.has(i));
     if (added.length) {
-      const pile = shuffle([...order.filter((i) => !(i in placed)), ...added]);
+      const pile = dealOrder([...order.filter((i) => !(i in placed)), ...added]);
       order = [...order.filter((i) => i in placed), ...pile];
     }
   } else {
@@ -2735,6 +2743,7 @@ async function startPlay() {
   const fontsIn = loadFonts(); // Zorzal and Sato: in before the instruction cards are measured (startArt)
   let st = null;
   try { st = JSON.parse(localStorage.getItem(STORE_KEY) || "null"); } catch {}
+  if (file) AB.deckFile = file; // known before the deal: the deck says whether it's shuffled
   if (!adopt(st)) G2.me = fresh();
   { const z = startZoom(); S.cam = { z, x: -W / 2 / z, y: -H / 2 / z }; }
   G2.intro = G2.introTo = 1;
