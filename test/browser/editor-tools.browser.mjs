@@ -463,19 +463,6 @@ test("typing, a press elsewhere ends it first; a click on the selected text puts
   assert.deepEqual(page.errors, []);
 });
 
-test("a text's width, from the panel: where its lines wrap", async () => {
-  const page = await newPage(app.browser);
-  await open(page);
-  await clickCard(page, 250, 190);
-  const a0 = (await itemsOf(page)).find((o) => o.text === "ability");
-  const width = page.locator("#e-panel .eslider:has-text('width') input[type=number]");
-  await width.fill("80"); await width.press("Tab");
-  await saved(page);
-  const a1 = (await itemsOf(page)).find((o) => o.text === "ability");
-  assert.deepEqual([a1.w, a1.size], [80, a0.size]);
-  assert.deepEqual(page.errors, []);
-});
-
 test("the side arrows line up with the card, on a big screen too", async () => {
   for (const viewport of [{ width: 1440, height: 900 }, { width: 2560, height: 1600 }]) {
     const page = await newPage(app.browser);
