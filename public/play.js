@@ -2734,8 +2734,15 @@ function metaHints(a) {
         continue;
       }
       const [nx, ny, turn] = META_EDGE[pt.edge];
-      const [x, y] = rotPt(g.cx + nx * off, g.cy + ny * off, g.cx, g.cy, g.rot);
-      const box = { x: x - g.s / 2, y: y - ht / 2, w: g.s, h: ht, rotate: g.rot + turn, text: pt.text, font: "Sato", weight: 400, italic: true, size, inset: 2, align: pt.align === "end" ? "right" : pt.align === "center" ? "center" : "left", wrap: false }; // turned, a line's left is where it starts reading
+      let [x, y] = rotPt(g.cx + nx * off, g.cy + ny * off, g.cx, g.cy, g.rot);
+      // A line longer than its edge runs past it, from its aligned end: the box widened to the line (the
+      // text is clipped to its box), its aligned end where it was.
+      const L = (metaLetters(pt.text, size).at(-1)?.[1] ?? pt.text.length * size * 0.5) + 4 + size, bw = Math.max(g.s, L);
+      if (bw > g.s && pt.align !== "center") {
+        const rd = ((g.rot + turn) * Math.PI) / 180, k = ((bw - g.s) / 2) * (pt.align === "end" ? -1 : 1);
+        x += Math.cos(rd) * k; y += Math.sin(rd) * k;
+      }
+      const box = { x: x - bw / 2, y: y - ht / 2, w: bw, h: ht, rotate: g.rot + turn, text: pt.text, font: "Sato", weight: 400, italic: true, size, inset: 2, align: pt.align === "end" ? "right" : pt.align === "center" ? "center" : "left", wrap: false }; // turned, a line's left is where it starts reading
       if (h.board) { items.push(...boardInk(box, seen, size)); continue; }
       // Paper showing through the black, in a black outline (so it reads where it crosses a card); fading,
       // the black closes in from the letters' edges, as on the title, and the outline thins away with it.
