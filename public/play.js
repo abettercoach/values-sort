@@ -469,17 +469,26 @@ function cornerZoneAt(sx, sy) {
   const [wx, wy] = toWorld(sx, sy), i = myCardAt(wx, wy);
   return i !== null && !myCardCovered(i) && inCorner(i, sx, sy) ? i : null;
 }
-/** The fold, screen artwork: the corner cut away to the board, the flap turned up over the card. */
+/** The fold, screen artwork: the flap turned up over the card, the card's corner folded back along the
+ *  cut (the corner itself is cut out of the card: cornered()). It's the card's back, so it has the card's
+ *  own edge: its corner's rounding and its border (width and ink), in the card's swatches. */
 function cornerArt(i) {
   const g = cornerGeom(i, liftK());
   if (!g) return null;
-  const { c, ex, ey, f } = g, P = (u, v) => [c[0] - ex[0] * u - ey[0] * v, c[1] - ex[1] * u - ey[1] * v];
-  const tri = (pts) => { const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]), x = Math.min(...xs), y = Math.min(...ys); return { type: "triangle", x, y, w: Math.max(1, Math.max(...xs) - x), h: Math.max(1, Math.max(...ys) - y), points: pts.flat().map((v) => Math.round(v * 10) / 10) }; };
-  const A = P(f, 0), B = P(0, f), C = P(0, 0), D = P(f * 0.92, f * 0.92);
-  return { ...ARTWORK, items: [ // (the corner itself is cut out of the card: cornered())
-    { ...tri([A, B, D]), swatch: "paper", knockout: true },
-    { ...tri([A, B, D]), stroke: 2 * screenUnit(), inks: { 0: 1 } },
-  ] };
+  const { c, ex, ey, f } = g, k = g.s / CARD, card = AB.values[i].card, root = card?.items?.[0] ?? {};
+  // Built square to the card in a frame over the corner (its own x along the card's), and turned with it:
+  // the frame's (0, 0) is the corner folded over, (f, 0) and (0, f) the cut's ends.
+  const mid = [c[0] - (ex[0] + ey[0]) * (f / 2), c[1] - (ex[1] + ey[1]) * (f / 2)];
+  const r = cornerOf(card) * k, bw = root.border?.width > 0 ? root.border.width * k : 0;
+  const edge = { x: 0, y: 0, w: 2 * f, h: 2 * f, corner: Math.min(r, f) }; // its far corners past the cut, so only (0, 0) rounds
+  const ink = root.border?.swatch !== undefined ? { swatch: root.border.swatch } : { inks: { 0: 1 } };
+  return { ...ARTWORK, ...(card?.swatches && { swatches: card.swatches }), items: [{ type: "frame", x: mid[0] - f / 2, y: mid[1] - f / 2, w: f, h: f, rotate: g.rot, clip: false, items: [
+    { type: "group", mask: [{ type: "triangle", x: 0, y: 0, w: f, h: f, points: [0, 0, f, 0, 0, f] }], items: [
+      { type: "rect", ...edge, swatch: "paper", knockout: true },
+      ...(bw ? [{ type: "rect", ...edge, stroke: bw, ...ink }] : []), // drawn as the frame's border is
+    ] },
+    ...(bw ? [{ type: "line", points: [f, 0, 0, f], weight: bw, ...ink }] : []), // the fold
+  ] }] };
 }
 /** A card's back: its word, and its definition if it has one; on an editors' board, "edit card" (faded
  *  while someone else has the card open). */
@@ -529,7 +538,9 @@ function backSrc(i) {
     items.push({ type: "text", x: s.x, y: s.y + 4, w: s.w, h: 26, text: i18n.t("editCard"), font: "Sato", weight: 600, size: 19, inset: 0, wrap: false, inks: { 0: a } });
     items.push({ type: "line", points: [s.x, s.y + 31, s.x + 0.62 * s.w, s.y + 31], weight: 1.6, inks: { 0: a } });
   }
-  return { ...ARTWORK, swatches: { dark: { inks: { 0: 1 } } }, items: [{ type: "frame", w: CARD, h: CARD, corner: 8, border: { width: 2.5, swatch: "dark" }, items }] };
+  // The card's own edge: its corner's rounding and its border (width and ink, in its swatches).
+  const root = v.card?.items?.[0] ?? {};
+  return { ...ARTWORK, ...(v.card?.swatches && { swatches: v.card.swatches }), items: [{ type: "frame", w: CARD, h: CARD, corner: cornerOf(v.card), ...(root.border && { border: root.border }), items }] };
 }
 /** Your card turned over, with "edit card" under this point on screen: its index, or null. */
 function editSpotAt(sx, sy) {
@@ -2114,7 +2125,7 @@ function drawArt() {
     order.push(placeArt(key, art, at, `${c.i}:${tints ? "t" : f}:${back ? "back:" + backKey(c.i) : "front"}:${cut ? Math.round(cut.f / sd) : ""}`));
     // Its flap, just over it (so the notice, the button and the deck stay over both).
     const fold = cut && cornerArt(c.i);
-    if (fold) { used.add("corner"); order.push(placeArt("corner", fold, { x: 0, y: 0 }, JSON.stringify(fold))); }
+    if (fold) { used.add("corner"); order.push(placeArt("corner", fold, { x: 0, y: 0, ...(tints && { run: { ...(inks && { inks }), ...(screens && { screens }) } }) }, JSON.stringify(fold))); }
   }
   flush();
   if (!landing) placeLanding(order, used);
