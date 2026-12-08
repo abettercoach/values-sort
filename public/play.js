@@ -49,8 +49,8 @@ const G2 = {
   muted: null, // a tip just taken off the landing: it doesn't open again until the pointer leaves its phrase
   itip: null, // the open tip on the landing: { c, tip, lx, ly } (where on its card it was opened, card units)
   lit: new Set(), // card instances put down during the landing: at full ink while the black is still thinning
-  flipped: new Set(), // your cards turned over to their definition (only you see them so; not saved)
-  flip: null, // { i, at }: a card turning over
+  flipped: new Set(), // your cards turned over to their word and definition (only you see them so; not saved)
+  flips: new Map(), // card → when it started turning over (several at once: the selection turned together)
   lift: { i: null, v: 0, at: 0 }, // the corner shown, and how far it's lifted (0 to 1), easing to cornerCard()
   hoverCard: null, tapCard: null, // your card under the mouse; your card last tapped (touch): its corner lifts
   turns: new Map(), // value index -> { from, at }: cards easing into their turn after being put down
@@ -357,7 +357,7 @@ function cornerCard() {
   const d = G2.drag;
   if (!ART || G2.intro > 0.5 || (d && d.kind !== "pan" && (d.moved || d.kind !== "move"))) return null;
   const i = G2.hoverCard ?? G2.tapCard;
-  return i !== null && i in G2.me.placed && hasMeaning(i) && !myCardCovered(i) ? i : null; // only a card on top
+  return i !== null && i in G2.me.placed && !myCardCovered(i) ? i : null; // only a card on top
 }
 const LIFT_MS = 140;
 /** Eases the shown corner toward cornerCard(): down on the old card first, then up on the new one. True while moving. */
@@ -406,10 +406,10 @@ function inCorner(i, sx, sy) {
 }
 /** Whether a screen point is on the lifted corner: its card, or null. */
 function onCorner(sx, sy) { const i = cornerCard(); return i !== null && inCorner(i, sx, sy) ? i : null; }
-/** Your card (on top, with a definition) whose corner is under a screen point, or null: hovering there lifts it. */
+/** Your card (on top) whose corner is under a screen point, or null: hovering there lifts it. */
 function cornerZoneAt(sx, sy) {
   const [wx, wy] = toWorld(sx, sy), i = myCardAt(wx, wy);
-  return i !== null && hasMeaning(i) && !myCardCovered(i) && inCorner(i, sx, sy) ? i : null;
+  return i !== null && !myCardCovered(i) && inCorner(i, sx, sy) ? i : null;
 }
 /** The fold, screen artwork: the corner cut away to the board, the flap turned up over the card. */
 function cornerArt(i) {
@@ -423,7 +423,7 @@ function cornerArt(i) {
     { ...tri([A, B, D]), stroke: 2 * screenUnit(), inks: { 0: 1 } },
   ] };
 }
-/** A card's back: its word and definition. */
+/** A card's back: its word, and its definition if it has one. */
 const BACKS = new Map();
 function backArt(i) {
   let a = BACKS.get(i);
@@ -460,15 +460,59 @@ function cornered(i, back, f) {
 }
 /** How much a card is shrunk by its turning over, now (1 when it isn't turning). */
 function flipDip(i) {
-  if (G2.flip?.i !== i) return 1;
-  const t = (performance.now() - G2.flip.at) / FLIP_MS;
+  if (!G2.flips.has(i)) return 1;
+  const t = (performance.now() - G2.flips.get(i)) / FLIP_MS;
   return t >= 1 ? 1 : 1 - 0.14 * Math.sin(Math.PI * t);
 }
-function flipSoon() { requestAnimationFrame(() => { assemble(); if (G2.flip) flipSoon(); }); }
+function flipSoon() { requestAnimationFrame(() => { assemble(); if (G2.flips.size) flipSoon(); }); }
 /** Turns your card over (or back). */
 function flipCard(i) {
   if (G2.flipped.has(i)) G2.flipped.delete(i); else G2.flipped.add(i);
-  G2.flip = { i, at: performance.now() }; metaDone("turn"); flipSoon();
+  const going = G2.flips.size;
+  G2.flips.set(i, performance.now()); metaDone("turn");
+  if (!going) flipSoon();
+}
+/** The selected cards turned over together: all to their backs, or, if they all show their backs, all to their fronts. */
+function flipSelected() {
+  const cards = [...(G2.sel?.cards || [])].filter((i) => i in G2.me.placed);
+  if (!cards.length) return;
+  const toFront = cards.every((i) => G2.flipped.has(i));
+  for (const i of cards) if (G2.flipped.has(i) === toFront) flipCard(i);
+  metaDone("flip");
+}
+/** The flip button by the selection, on screen: just outside its top right corner. null when nothing of yours
+ *  is selected, or while anything is pressed or moving. */
+function flipGeom() {
+  if (!ART || G2.intro > 0.5 || G2.drag || !G2.sel) return null;
+  const z = S.cam.z, boxes = [];
+  for (const i of G2.sel.cards) { const b = i in G2.me.placed && G2.inst.get("me:" + i)?.box; if (b) boxes.push(b); }
+  if (!boxes.length) return null;
+  for (const m of G2.sel.memos) { const b = memoPose(m); if (b) boxes.push({ cx: b.cx / z + S.cam.x, cy: b.cy / z + S.cam.y, s: b.s / z, rot: b.rot }); }
+  let x1 = -Infinity, y0 = Infinity;
+  for (const b of boxes) for (const [dx, dy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { // their corners, turned
+    const [x, y] = rotPt(b.cx + (dx * b.s) / 2, b.cy + (dy * b.s) / 2, b.cx, b.cy, b.rot || 0);
+    x1 = Math.max(x1, x); y0 = Math.min(y0, y);
+  }
+  const u = screenUnit(), r = 20 * u, [sx, sy] = toScreen(x1, y0);
+  const cx = Math.min(W - r - 8 * u, sx + r * 0.4), cy = Math.max(r + 8 * u, sy - r * 0.4);
+  return { cx, cy, r, u };
+}
+const onFlip = (sx, sy) => { const g = flipGeom(); return !!g && Math.hypot(sx - g.cx, sy - g.cy) <= g.r + 4; };
+/** The flip button: a paper circle in an ink ring, two little cards (one showing its back), and an arrow turning round them. */
+function flipArt() {
+  const g = flipGeom();
+  if (!g) return null;
+  const { cx, cy, r, u } = g, q = (v) => Math.round(v * 100) / 100, cs = r * 0.78, items = [];
+  items.push({ type: "ellipse", x: q(cx - r), y: q(cy - r), w: q(2 * r), h: q(2 * r), swatch: "paper", knockout: true });
+  items.push({ type: "ellipse", x: q(cx - r), y: q(cy - r), w: q(2 * r), h: q(2 * r), stroke: q(1.6 * u), inks: { 0: 1 } });
+  // the back, behind and turned, hatched; the front over it, plain
+  for (const [dx, dy, rot, back] of [[0.16, -0.12, 10, true], [-0.12, 0.1, -6, false]]) {
+    const box = { x: q(cx + dx * r - cs / 2), y: q(cy + dy * r - cs / 2), w: q(cs), h: q(cs), rotate: rot, corner: q(2 * u) };
+    items.push({ type: "rect", ...box, swatch: "paper", knockout: true });
+    if (back) items.push({ type: "rect", ...box, inks: { 0: 1 }, pattern: { kind: "lines", angle: 45, spacing: q(2.4 * u), weight: 0.4, strands: 1, gaps: 0 } });
+    items.push({ type: "rect", ...box, stroke: q(1.4 * u), inks: { 0: 1 } });
+  }
+  return roundArt({ ...ARTWORK, items });
 }
 const TILT = () => Math.round((Math.random() * 8 - 4) * 10) / 10; // a card's small random turn, in degrees
 function onPile(sx, sy) {
@@ -610,6 +654,7 @@ ov.addEventListener("pointerdown", (e) => {
     return;
   }
   if (G2.intro > 0.5) { if (e.pointerType === "touch") G2.drag = { kind: "lpan", sx, sy, lcam: { ...G2.lcam } }; return; } // the landing pans on its own camera
+  if (onFlip(sx, sy)) { flipSelected(); return; } // the flip button: the selection stays
   const corner = onCorner(sx, sy);
   if (corner !== null) { flipCard(corner); return; }
   const i = myCardAt(wx, wy);
@@ -738,7 +783,7 @@ ov.addEventListener("pointermove", (e) => {
       if (l) phrase = l;
     }
     const onIns = ART && G2.intro > 0.5 && !(G2.top && onPile(sx, sy)) && insAt(sx, sy) !== null;
-    ov.style.cursor = langAt(sx, sy) ? "pointer" : onNote ? "grab" : phrase ? "pointer" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
+    ov.style.cursor = langAt(sx, sy) || onFlip(sx, sy) ? "pointer" : onNote ? "grab" : phrase ? "pointer" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
   }
   sendMove();
 }, true);
@@ -895,6 +940,7 @@ addEventListener("keydown", (e) => {
   if (memoInput && e.target === memoInput) { if (e.key === "Escape") doneMemo(); else memoArrow(e); return; } // writing a note: the keys are the note's
   if (e.key === "Escape") { if (G2.sel) { G2.sel = null; assemble(); } else if (G2.finish) finish(false); else showIntro(false); }
   else if (e.key === "?") showIntro(true);
+  else if (e.key === " " && !e.repeat && G2.sel?.cards.size) { e.preventDefault(); flipSelected(); } // space: the selection turns over
   else if ((e.metaKey || e.ctrlKey) && ["=", "+", "-", "0"].includes(e.key)) {
     e.preventDefault();
     if (G2.introTo > 0.5) { if (ART && G2.lcam) { if (e.key === "0") { metaDone("explore"); G2.lcam = { ...G2.lcam, z: G2.lcam.z0 }; assemble(); } else landingZoomAt(W / 2, H / 2, e.key === "-" ? 0.8 : 1.25); } return; }
@@ -1749,9 +1795,9 @@ function drawArt() {
     const f = cardInk(c), mine = c.key?.startsWith("me:");
     // Turning over: a dip in size, the faces swapping halfway.
     let back = mine && G2.flipped.has(c.i), dip = 1;
-    if (mine && G2.flip?.i === c.i) {
-      const t = (performance.now() - G2.flip.at) / FLIP_MS;
-      if (t >= 1) G2.flip = null;
+    if (mine && G2.flips.has(c.i)) {
+      const t = (performance.now() - G2.flips.get(c.i)) / FLIP_MS;
+      if (t >= 1) G2.flips.delete(c.i);
       else { dip = 1 - 0.14 * Math.sin(Math.PI * t); if (t < 0.5) back = !back; }
     }
     const cut = mine && liftShown() === c.i ? cornerGeom(c.i, liftK()) : null; // its corner lifted: cut away
@@ -2162,6 +2208,9 @@ function placeLanding(order, used) {
   // "Not yours": on someone else's card that was pressed, along its top, fading after a while.
   const nope = nopeArt();
   if (nope) put("nope", nope, { x: 0, y: 0 }, JSON.stringify(nope));
+  // The flip button by your selection.
+  const fl = flipArt();
+  if (fl) { put("flip", fl, { x: 0, y: 0 }, JSON.stringify(fl)); metaShow("flip"); }
   // Meta instructions: words beside the parts of the landing, saying what to do with them.
   if (G2.ins) for (const m of metaHints(a)) put("meta:" + m.key, m.art, m.at, m.src);
   // The notice in its corner (on the pile, it's drawn with the cards above).
@@ -2215,6 +2264,15 @@ const META = [
     const q = padGeom(), dy = H - 16 * q.u - (q.cy + q.s / 2), [cx, cy] = rotPt(q.cx, q.cy + dy, q.cx, q.cy, q.rot);
     return { cx, cy, s: q.s, rot: q.rot };
   }, gap: 0.01, size: () => META_BOARD * screenUnit(), after: true, board: true },
+  // The flip button by a selection: on its left, at its height, from the first selection until the button or space is first used.
+  // (A part's line runs past its edge when it's longer: right-aligned on the top edge of a square set so
+  // that edge's line sits level with the button and ends just left of it.)
+  { key: "flip", parts: [{ get text() { return i18n.t(matchMedia("(hover: none)").matches ? "flipAllTouch" : "flipAll"); }, edge: "top", align: "end" }], on: () => {
+    const f = flipGeom();
+    if (!f) return null;
+    const size = META_BOARD * screenUnit(), s = 4 * size, off = s / 2 + (size * 1.6) / 2;
+    return { cx: f.cx - f.r - 6 * f.u - s / 2, cy: f.cy + off, s, rot: 0 };
+  }, gap: 0, size: () => META_BOARD * screenUnit(), after: true, board: true },
   // The help button, on the board: over it, once the landing is first left, until it's first clicked.
   { key: "help", parts: [words("instructions", { edge: "arc", at: 15 })], big: true, on: () => { const h = helpGeom(); return { cx: h.cx, cy: h.cy, s: 2 * h.r, rot: 0 }; }, gap: 0.04, size: () => META_BOARD * screenUnit(), after: true, board: true },
 ];
