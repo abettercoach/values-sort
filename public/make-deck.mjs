@@ -7,7 +7,7 @@
 // Cards are stills from the one hidden press (make-print.mjs), kept per card and press, so a drag or
 // a selection never reprints; a change to the press reprints them all.
 
-import { parseDeck, LIMITS, linkOk } from "./deck.mjs?v=0.1";
+import { parseDeck, LIMITS, linkOk, cardInks } from "./deck.mjs?v=0.2";
 import { env, findMine, loadMine, updateMine, addMine, removeMine, plainCard, plainCover, isPlainCover } from "./make-store.mjs";
 import { setPress, printCard, enqueue, TILE } from "./make-print.mjs";
 import { openEditor, wireEditor, refreshStrip } from "./make-editor.mjs";
@@ -253,7 +253,7 @@ function renderGrid() {
     t.dataset.id = v.id; t.tabIndex = 0;
     t.setAttribute("role", "button"); t.setAttribute("aria-label", v.word + (v.hidden ? " (hidden)" : ""));
     const face = ed.faces.get(cardOf(v));
-    if (face && face.sig === pressSig()) { t.append(face.canvas); t.classList.add("printed"); }
+    if (face && face.sig === faceSig(v)) { t.append(face.canvas); t.classList.add("printed"); }
     if (v.hidden || (v.locked && ed.live)) t.append(el("div", "hid", [v.hidden && "hidden", v.locked && ed.live && "locked"].filter(Boolean).join(" · ")));
     t.append(tileButtons(v));
     wireTile(t, v.id);
@@ -285,6 +285,8 @@ function cardOf(v) {
   return plainCards.get(v.word);
 }
 const pressSig = () => JSON.stringify(ed.deck.press);
+/** What a value's still was printed for: the deck's press and the card's own inks. */
+const faceSig = (v, sig = pressSig()) => sig + (v.inks ? JSON.stringify(v.inks) : "");
 /** An instruction card's still is kept by what it says, where it is, and the press. */
 const insKey = (c, i) => `${i}|${JSON.stringify(c)}|${pressSig()}`;
 /** The fonts an instruction card is measured in (its lines wrap by them), loaded first. */
@@ -377,10 +379,11 @@ function printAll() {
     }
     for (const v of deck.values) {
       if (g !== ed.gen) return;
-      const art = cardOf(v), had = ed.faces.get(art);
-      if (had?.sig === sig) continue;
+      const art = cardOf(v), had = ed.faces.get(art), vs = faceSig(v, sig);
+      if (had?.sig === vs) continue;
+      setPress(v.inks ? { ...press, inks: cardInks(deck, v) } : press); // the card's own inks, if any
       const canvas = await printCard(art, TILE);
-      ed.faces.set(art, { sig, canvas });
+      ed.faces.set(art, { sig: vs, canvas });
       if (g === ed.gen) put(ed.tiles.get(v.id), canvas);
     }
     if (g === ed.gen) refreshStrip();
@@ -600,7 +603,7 @@ const editorHooks = {
     if (t === "cover") return document.querySelector("[data-face=cover] canvas");
     if (insIndex(t) >= 0) return document.querySelector(`[data-face="${t}"] canvas`);
     const v = valueOf(t), f = v && ed.faces.get(cardOf(v));
-    return f?.sig === pressSig() ? f.canvas : ed.tiles.get(t)?.querySelector("canvas") ?? null;
+    return f && f.sig === faceSig(v) ? f.canvas : ed.tiles.get(t)?.querySelector("canvas") ?? null;
   },
   save: (t, card) => {
     if (t === "cover") ed.deck.cover = card;
@@ -624,7 +627,13 @@ const editorHooks = {
   /** A copy of card `t` (a value or an instruction card), just after it. Returns the copy's target. */
   duplicate: (t) => (insIndex(t) >= 0 ? duplicateInstruction(insIndex(t)) : t === "cover" ? null : duplicateValue(valueOf(t)) ?? null),
   /** A value's word, meaning and hidden switch (the editor's card tab, with nothing picked on the card). */
-  valueOf: (t) => { const v = valueOf(t); return v && { word: v.word, meaning: v.meaning, hidden: !!v.hidden }; },
+  valueOf: (t) => { const v = valueOf(t); return v && { word: v.word, meaning: v.meaning, hidden: !!v.hidden, ...(v.inks && { inks: [...v.inks] }) }; },
+  /** A value's own inks, drum by drum (null: the deck's); all null clears them. */
+  setInks: (t, inks) => {
+    const v = valueOf(t); if (!v || lockedForMe(v)) return;
+    if (inks.some((x) => x)) v.inks = inks.map((x) => x || null); else delete v.inks;
+    printAll(); changed();
+  },
   setHidden: (t, h) => { const v = valueOf(t); if (!v || lockedForMe(v)) return; v.hidden = h; renderGrid(); changed(); },
   setWord: (t, w) => { const v = valueOf(t); if (!v) return; v.word = w; ed.tiles.get(t)?.setAttribute("aria-label", w); changed(); },
   setMeaning: (t, m) => { const v = valueOf(t); if (!v) return; v.meaning = m.slice(0, LIMITS.text); changed(); },

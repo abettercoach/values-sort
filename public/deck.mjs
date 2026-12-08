@@ -194,6 +194,13 @@ export function parseDeck(json, env, options = {}) {
     }));
   });
 
+  function valueInks(path, v) {
+    if (v === undefined) return {};
+    if (!Array.isArray(v) || v.length !== DRUMS) return fail(path, `${DRUMS} entries expected (an ink name or null)`) ?? {};
+    const inks = v.map((x, i) => (x === null || env.inks.includes(x) ? x : fail(`${path}[${i}]`, `unknown: ${JSON.stringify(x)}`) ?? null));
+    return inks.some((x) => x !== null) ? { inks } : {};
+  }
+
   const vals = src.values ?? [];
   const ids = new Set();
   if (!Array.isArray(vals)) fail("values", "not a list");
@@ -207,6 +214,8 @@ export function parseDeck(json, env, options = {}) {
     deck.values.push({
       id, word: str(`${P}.word`, v.word, LIMITS.name, true), meaning: str(`${P}.meaning`, v.meaning, LIMITS.text),
       hidden: v.hidden === true, card: artwork(`${P}.card`, v.card),
+      // Its own inks, drum by drum (null: the deck's); left out when it has none.
+      ...valueInks(`${P}.inks`, v.inks),
       // Locked by the deck's creator: the people editing it with them can't change, hide or remove it.
       ...(v.locked === true ? { locked: true } : {}),
     });
@@ -215,6 +224,9 @@ export function parseDeck(json, env, options = {}) {
   if (!options.untrusted) for (const k of Object.keys(src)) if (!(k in deck)) deck[k] = src[k]; // keep what this version doesn't know
   return errors.length ? { deck: null, errors } : { deck, errors: [] };
 }
+
+/** The inks a value's card prints in: its own where it names one, the deck's elsewhere. */
+export const cardInks = (deck, value) => deck.press.inks.map((ink, i) => value?.inks?.[i] ?? ink);
 
 /** The values a player is dealt: the ones not hidden, in deck order. */
 export const dealt = (deck) => deck.values.filter((v) => !v.hidden);

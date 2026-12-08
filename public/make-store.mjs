@@ -2,7 +2,7 @@
 // one. Each entry: { lid, deck, publicId?, key? }, newest first. `key` is the one way to change or
 // take down a deck you published; it's never in a saved deck file.
 
-import { parseDeck } from "./deck.mjs?v=0.1";
+import { parseDeck } from "./deck.mjs?v=0.2";
 import { ARTWORK, CARD } from "./make-print.mjs";
 
 const STORE = "values-sort-maker-1";

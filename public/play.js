@@ -1957,7 +1957,7 @@ function adopt(st) {
 // placement is pinned, so the print's screen and texture stay still on the screen.
 const ART = new URLSearchParams(location.search).get("art") !== "0"; // prototype: artwork by default; ?art=0 for the room's renderer
 if (ART) landingDrum = true; // the landing's black gets its own drum (see buildPress)
-const DECK_MODULE_VERSION = "0.1"; // bump when public/deck.mjs changes
+const DECK_MODULE_VERSION = "0.2"; // bump when public/deck.mjs changes
 const AB = { art: null, cards: null, values: null, ready: false, owner: new WeakMap(), placed: new Map(), src: new Map(), at: new Map(), order: [] };
 const ARTWORK = { schema: "riso-artwork", version: 1, units: "px" };
 
@@ -2041,7 +2041,7 @@ function placeArt(key, artwork, at, srcKey) {
   if (pl && srcKey !== undefined && AB.src.get(key) !== srcKey) { pl.set(riso.artwork.parse(artwork).artwork); AB.src.set(key, srcKey); }
   // Moved only when it moved: the library skips unchanged moves, but this skips the call.
   const { sheet, ...to } = at; // sheet: placed on the sheet (its dots the board's), not pinned to the screen
-  const atKey = `${to.x},${to.y},${to.scale ?? 1},${to.rotate ?? 0},${to.run?.tint ?? ""},${to.run?.ownSheet ? 1 : ""}`;
+  const atKey = `${to.x},${to.y},${to.scale ?? 1},${to.rotate ?? 0},${to.run?.tint ?? ""},${to.run?.ownSheet ? 1 : ""},${to.run?.inks ?? ""}`;
   if (pl) { if (AB.at.get(key) !== atKey) { pl.move(to); AB.at.set(key, atKey); } return pl; }
   pl = AB.art.place(artwork, { ...to, pinned: !sheet });
   AB.placed.set(key, pl); AB.src.set(key, srcKey); AB.at.set(key, atKey);
@@ -2107,7 +2107,10 @@ function drawArt() {
     // The pile's top card sits on the screen with the pile (its board place follows the view): pinned,
     // so its dots stay with it as the board pans under it.
     const at = boardAt(b.cx, b.cy, CARD, (b.s / CARD) * dip, b.rot || 0, DOTS_ON_SCREEN || c === G2.pileCard);
-    if (tints) at.run = { tint: cut || back ? 1 : f, ...(OWN_DOTS ? { ownSheet: true } : {}) }; // &own: printed on its own sheet, its dots its own
+    // The side build: printed on its own sheet (its dots its own), and in its own inks if it has them
+    // (the landing's drum stays the press's).
+    const inks = AB.values[c.i]?.inks;
+    if (tints) at.run = { tint: cut || back ? 1 : f, ...(OWN_DOTS ? { ownSheet: true } : {}), ...(inks ? { inks } : {}) };
     order.push(placeArt(key, art, at, `${c.i}:${tints ? "t" : f}:${back ? "back:" + backKey(c.i) : "front"}:${cut ? Math.round(cut.f / sd) : ""}`));
     // Its flap, just over it (so the notice, the button and the deck stay over both).
     const fold = cut && cornerArt(c.i);
@@ -2784,7 +2787,7 @@ async function loadDeckFile() {
   let deck, errors;
   try {
     // Versioned, so a browser that cached an older (or wrongly typed) copy fetches it afresh.
-    const { parseDeck, dealt } = await import("./deck.mjs?v=" + DECK_MODULE_VERSION);
+    const { parseDeck, dealt, cardInks } = await import("./deck.mjs?v=" + DECK_MODULE_VERSION);
     const env = { artwork: riso.artwork, inks: Object.keys(riso.inks), papers: Object.keys(riso.papers) };
     if (TRY) {
       let mine = null;
@@ -2796,7 +2799,8 @@ async function loadDeckFile() {
       if (!r.ok) throw new Error(r.status === 404 ? "there's no deck here" : "the server answered " + r.status);
       ({ deck, errors } = parseDeck(await r.text(), env, { untrusted: DECK_ID !== "default" }));
     }
-    if (deck) AB.values = dealt(deck);
+    // A value with its own inks: all of them, its own over the deck's (deck.mjs cardInks).
+    if (deck) AB.values = dealt(deck).map((v) => (v.inks ? { ...v, inks: cardInks(deck, v) } : v));
   } catch (e) { errors = [{ path: "", message: String(e.message || e) }]; }
   if (deck) return deck;
   console.warn("deck", errors);
@@ -2995,7 +2999,9 @@ async function reloadDeck() {
     const same = (a, b, k) => JSON.stringify(a?.[k]) === JSON.stringify(b?.[k]);
     const now = AB.values.map((v) => {
       const i = was.get(v.id) ?? -1, o = oldValues[i];
-      return { i, front: !o || !same(o, v, "card"), back: !o || !same(o, v, "word") || !same(o, v, "meaning") };
+      // New inks print both faces again (a placement keeps the inks it was given).
+      const inks = !same(o, v, "inks");
+      return { i, front: !o || inks || !same(o, v, "card"), back: !o || inks || !same(o, v, "word") || !same(o, v, "meaning") };
     });
     const moved = now.length !== oldValues.length || now.some((n, j) => n.i !== j);
     const rest = (d) => JSON.stringify({ ...d, values: null, press: null }); // the cover, instruction cards, name…

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
-import { parseDeck, newDeck, dealt, LIMITS } from "../public/deck.mjs";
+import { parseDeck, newDeck, dealt, cardInks, LIMITS } from "../public/deck.mjs";
 
 const pub = new URL("../public/", import.meta.url);
 const read = (f) => readFileSync(new URL(f, pub), "utf8");
@@ -61,6 +61,23 @@ test("value ids are required, well formed and unique", () => {
   d.values[2].id = "has space";
   delete d.values[3].id;
   assert.deepEqual(paths(parseDeck(d, env)), ["values[1].id", "values[2].id", "values[3].id"]);
+});
+
+test("a value's own inks: drum by drum over the deck's, names checked, left out when none", () => {
+  const d = def();
+  d.press.inks = ["black", "black", "black", "black"];
+  d.values[0].inks = [null, "blue", null, null];
+  d.values[1].inks = [null, null, null, null];
+  const r = parseDeck(d, env);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.deck.values[0].inks, [null, "blue", null, null]);
+  assert.ok(!("inks" in r.deck.values[1]));
+  assert.deepEqual(cardInks(r.deck, r.deck.values[0]), ["black", "blue", "black", "black"]);
+  assert.deepEqual(cardInks(r.deck, r.deck.values[1]), ["black", "black", "black", "black"]);
+  const e = def();
+  e.values[0].inks = [null, "glitter", null, null];
+  e.values[1].inks = ["blue"];
+  assert.deepEqual(paths(parseDeck(e, env)), ["values[0].inks[1]", "values[1].inks"]);
 });
 
 test("a value needs a word; hidden values are kept but not dealt", () => {

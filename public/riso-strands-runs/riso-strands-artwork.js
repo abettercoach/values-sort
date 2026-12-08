@@ -5944,19 +5944,19 @@ void main() {
         const rows = [];
         const sets = /* @__PURE__ */ new Map();
         const rowOf = plan.map(({ pl, lay }) => {
-          const inks2 = pl.run?.inks;
-          const ownInks = Array.isArray(inks2) && inks2.some((n, i) => n && n !== (press.drums[i]?.inkName ?? null));
-          if (!pl.run?.ownSheet && !ownInks || rows.length >= ROWS * 12) return 0;
+          const inks2 = pl.run?.inks ?? [];
+          const reg = pl.run?.registration;
+          const ownInks = inks2.some((n, i) => n && n !== (press.drums[i]?.inkName ?? null));
+          const ownReg = Array.isArray(reg) && reg.length > 0;
+          if (!pl.run?.ownSheet && !ownInks && !ownReg || rows.length >= ROWS * 12) return 0;
           let set = 0;
-          if (ownInks) {
-            const key = JSON.stringify(
-              press.drums.map((_d, i) => inks2[i] ?? null)
+          if (ownInks || ownReg) {
+            const named = press.drums.map(
+              (_d, i) => inks2[i] ?? void 0
             );
+            const key = JSON.stringify([named, ownReg ? reg : null]);
             if (!sets.has(key))
-              sets.set(key, {
-                inks: press.drums.map((_d, i) => inks2[i] ?? void 0),
-                boxes: []
-              });
+              sets.set(key, { inks: named, ...ownReg ? { registration: reg } : {}, boxes: [] });
             set = [...sets.keys()].indexOf(key) + 1;
             const xs = lay.tiles.flatMap(
               (t) => t.cs.map((c) => c[0] / dd)

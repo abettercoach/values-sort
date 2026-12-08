@@ -680,12 +680,13 @@ ${runs ? "" : `  const drum${i} = p.uniformTexture(() => ${d}.framebuffer);
       s += anchored(pinned, `cell${i}`, "Float", `${d}.cellShown`, `${d}.cellPin`);
       s += anchored(pinned, `ph${i}`, "Vector4", `${d}.phase`, `${d}.phasePin`);
     }
-    s += `  const mq${i} = p.clamp(sheetQ + px / zoom, sheetH * -1.0, sheetH);
+    s += `  const mq${i} = ${runs ? `p.mix(p.clamp(sheetQ + px / zoom, sheetH * -1.0, sheetH), (px - [rA.x, rA.y]) / zoom, runReg * owned)` : "p.clamp(sheetQ + px / zoom, sheetH * -1.0, sheetH)"};
   const sp${i} = px + ([mr${i}.x * mq${i}.x - mr${i}.y * mq${i}.y, mr${i}.y * mq${i}.x + mr${i}.x * mq${i}.y] - [mr${i}.z, mr${i}.w]) * zoom;
   const in${i} = p.step(0.0, sp${i}.x) * p.step(sp${i}.x, size.x) * p.step(0.0, sp${i}.y) * p.step(sp${i}.y, size.y);
 ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i} + wob${i})` : `sp${i}`} / size;
-  const raw${i} = p.getTexture(drum${i}, uv${i}).r;
-  // Invert flips the grayscale before screening, as in file prep, and only on the sheet.
+  const raw${i} = p.getTexture(drum${i}, uv${i}).r${runs ? ` * (1.0 - p.step(0.5, p.abs(p.floor(p.getTexture(mk0, uv${i}).b * 255.0 + 0.5) - row)))` : ""};
+${runs ? `  // Ink stays on its own paper: a drum read only where the shifted spot has this pixel's owner.
+` : ""}  // Invert flips the grayscale before screening, as in file prep, and only on the sheet.
   let v${i} = p.mix(raw${i}, 1.0 - raw${i}, inv${i}) * in${i} * vis${i};
 `;
     if (cut)
@@ -909,6 +910,7 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
     if (config.runs) {
       s += `  const runs = p.uniformTexture(() => state.runs.table);
   const runSet = p.uniformFloat(() => state.runSet ?? 0);
+  const runReg = p.uniformFloat(() => state.runReg ?? 0);
   const runW = p.uniformFloat(() => state.runs.table.width);
   const runMin = p.uniformFloat(() => state.runs.min);
   const runFade = p.uniformFloat(() => state.runs.fade);
@@ -1136,14 +1138,23 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       const sets = config.runs && target ? state.runs?.sets ?? [] : [];
       if (sets.length) {
         const P = state.P;
+        const mis = state.drums.map((d) => d.misregister);
         sets.forEach((set, k) => {
           if (!set.P || !set.boxes.length) return;
           state.P = set.P;
           state.runSet = k + 1;
+          state.runReg = set.misregister ? 1 : 0;
+          state.drums.forEach((d, i) => {
+            d.misregister = set.misregister?.[i] ?? mis[i];
+          });
           drawFilter(p, shader, target, state.drums[0].framebuffer, set.boxes);
         });
         state.P = P;
         state.runSet = 0;
+        state.runReg = 0;
+        state.drums.forEach((d, i) => {
+          d.misregister = mis[i];
+        });
       }
     }
     function bake(size) {
@@ -1855,6 +1866,18 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       if (show === "print") {
         this.updateColors();
         for (const set of this.runs?.sets ?? []) set.P = this.overlapColorsFor(set.inks);
+        for (const set of this.runs?.sets ?? []) {
+          if (!set.registration) {
+            delete set.misregister;
+            continue;
+          }
+          set.misregister = this.drums.map((d, i) => {
+            const r = set.registration?.[i] ?? {};
+            const off = r.offset ?? d.offset;
+            const rot = (r.rotation ?? d.rotation) * Math.PI / 180;
+            return [-2 * Math.sin(rot / 2) ** 2, Math.sin(rot), off[0] * k, off[1] * k];
+          });
+        }
       } else {
         this.masterView(this.drum(
           /** @type {number | string} */
@@ -2096,6 +2119,6 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
   var DOT = "dot";
   var LINE = "line";
   var SOLID = "solid";
-  var VERSION = "0.3.0-runs.5";
+  var VERSION = "0.3.0-runs.6";
   return __toCommonJS(index_exports);
 })();
