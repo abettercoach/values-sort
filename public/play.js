@@ -2729,6 +2729,14 @@ function deckPress(base, p) {
     fx: { ...base.fx, edges: p.texture.edges, tooth: p.texture.tooth }, slop: p.texture.registration, boil: p.texture.boil,
   };
 }
+/** The fonts a deck names anywhere (its values, cover and instruction cards): of the card font library, the
+ *  board loads only these. */
+function fontsNamed(deck) {
+  const out = new Set();
+  const walk = (o) => { if (Array.isArray(o)) o.forEach(walk); else if (o && typeof o === "object") { if (typeof o.font === "string") out.add(o.font); Object.values(o).forEach(walk); } };
+  walk(deck);
+  return out;
+}
 /** Loads the fonts the deck names, then takes over drawing. */
 async function startArt(deck) {
   if (!deck) {
@@ -2738,7 +2746,7 @@ async function startArt(deck) {
   }
   const link = document.createElement("link"); link.rel = "stylesheet"; link.href = "fonts-ofl/fonts.css"; document.head.append(link);
   await new Promise((r) => { link.onload = r; link.onerror = r; });
-  AB.fonts = await printFonts(S.fonts); // the press shapes these itself, glyph by glyph
+  AB.fonts = await printFonts(S.fonts, fontsNamed(deck)); // the press shapes these itself, glyph by glyph
   AB.deckFile = deck;
   AB.cards = AB.values.map((v) => riso.artwork.parse(cardArt(v.card)).artwork);
   // Every face the cards and screens name, loaded before any type is laid out.
@@ -2857,6 +2865,7 @@ async function reloadDeck() {
     const deck = await loadDeckFile(); // AB.values: the new deck's
     if (!deck) return;
     AB.deckFile = deck;
+    AB.fonts = await printFonts(S.fonts, fontsNamed(deck)); // a font the edit brought in: the new press loads it
     AB.cards = AB.values.map((v) => riso.artwork.parse(cardArt(v.card)).artwork);
     G2.deck = AB.values.map((v) => ({ id: v.id, name: v.word, objects: [] }));
     G2.byId = null;

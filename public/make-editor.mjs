@@ -928,6 +928,7 @@ function control(c, paths) {
     if (c.tip) row.title = c.tip;
     return row;
   }
+  if (c.groups) return fontPicker(c, paths, v);
   if (c.kind === "choice" && c.options.length > 4) {
     const row = el("label", "eselect"), sel = el("select");
     for (const [x, text] of c.options) sel.append(new Option(text, x, false, String(x) === String(v)));
@@ -1535,6 +1536,59 @@ function deckChange(fn) {
   for (const t of [...st.history.keys()]) if (t.startsWith("ins:")) st.history.delete(t); // their places changed
   if (to) go(to);
   renderStrip();
+}
+
+// ---- the font menu ---------------------------------------------------------------------------------
+
+/** The font menu: a button in the font it names, opening a list of every font, by kind, each in its own
+ *  face. Arrow keys move through it, Enter picks, Escape closes, typing a letter jumps to the fonts
+ *  starting with it. */
+function fontPicker(c, paths, v) {
+  const row = el("div", "eselect efont"), btn = el("button", "efont-btn", v);
+  btn.type = "button"; btn.style.fontFamily = `"${v}"`;
+  btn.setAttribute("aria-haspopup", "listbox"); btn.setAttribute("aria-expanded", "false");
+  row.append(el("span", null, c.label), btn);
+  let list = null;
+  const opts = () => [...list.querySelectorAll("[role=option]")];
+  const shut = (refocus) => {
+    if (!list) return;
+    list.remove(); list = null; btn.setAttribute("aria-expanded", "false");
+    removeEventListener("pointerdown", outside, true);
+    if (refocus) btn.focus();
+  };
+  const outside = (e) => { if (!row.contains(e.target)) shut(false); };
+  const pick = (f) => { shut(false); if (f !== v) setOn(c, paths, f); };
+  btn.onclick = () => {
+    if (list) return shut(true);
+    list = el("div", "efont-list");
+    list.setAttribute("role", "listbox"); list.setAttribute("aria-label", c.label);
+    for (const [kind, fonts] of c.groups) {
+      list.append(el("div", "caps", kind));
+      for (const f of fonts) {
+        const o = el("button", "efont-opt" + (f === v ? " on" : ""), f);
+        o.type = "button"; o.style.fontFamily = `"${f}"`;
+        o.setAttribute("role", "option"); o.setAttribute("aria-selected", String(f === v));
+        o.onclick = () => pick(f);
+        list.append(o);
+      }
+    }
+    list.onkeydown = (e) => {
+      e.stopPropagation(); // the menu's keys aren't the editor's shortcuts
+      const all = opts(), i = all.indexOf(document.activeElement);
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); all[Math.max(0, Math.min(all.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))]?.focus(); }
+      else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); shut(true); }
+      else if (/^[a-z]$/i.test(e.key)) {
+        const from = all.slice(i + 1).concat(all.slice(0, i + 1));
+        from.find((o) => o.textContent.toLowerCase().startsWith(e.key.toLowerCase()))?.focus();
+      }
+    };
+    row.append(list);
+    btn.setAttribute("aria-expanded", "true");
+    addEventListener("pointerdown", outside, true);
+    const on = list.querySelector(".on") ?? opts()[0];
+    on.scrollIntoView({ block: "center" }); on.focus();
+  };
+  return row;
 }
 
 // ---- tooltips: the editor's own, quicker than the browser's ------------------------------------

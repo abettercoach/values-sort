@@ -9,7 +9,16 @@
 //   applies(o, ctx), get(o, ctx), set(o, v, ctx) }
 // ctx: { card (the whole artwork, for its swatches), drums (how many inks the press has) }
 
-export const FONTS = ["Fraunces", "Instrument Serif", "DM Serif Display", "Zorzal", "Inter", "Space Grotesk", "Bricolage Grotesque", "Syne", "Sato", "Archivo Black", "Rubik Mono One", "IBM Plex Mono"];
+// The fonts a card's text can be in, by kind: the site's own (Zorzal, Sato), the free ones it uses, and the
+// card font library (fonts-ofl/library.css).
+export const FONT_GROUPS = [
+  ["serif", ["Fraunces", "Instrument Serif", "DM Serif Display", "Zorzal", "Playfair Display", "Libre Baskerville", "Lora", "EB Garamond", "Cormorant Garamond", "Crimson Pro", "Bodoni Moda", "Young Serif", "Gloock", "Abril Fatface"]],
+  ["sans", ["Inter", "Space Grotesk", "Bricolage Grotesque", "Syne", "Sato", "Fredoka", "Unbounded"]],
+  ["handwritten", ["Caveat", "Patrick Hand", "Kalam", "Gochi Hand", "Indie Flower", "Shadows Into Light", "Reenie Beanie", "Dancing Script", "Sacramento"]],
+  ["display", ["Archivo Black", "Anton", "Bebas Neue", "Big Shoulders Display", "Rubik Mono One", "Righteous", "Shrikhand", "Bungee", "Monoton"]],
+  ["mono", ["IBM Plex Mono", "Space Mono"]],
+];
+export const FONTS = FONT_GROUPS.flatMap(([, fs]) => fs);
 export const WEIGHTS = [300, 400, 500, 600, 700, 800, 900];
 export const PATTERNS = ["lines", "crosshatch", "contour", "stipple", "woodgrain", "weave", "topographic", "fingerprint", "brick", "rings", "rays", "ripple", "spiral", "waves"];
 export const TEXT_MAX = 2000; // the press's limit for one text
@@ -79,7 +88,7 @@ function stretch(i) {
 export const CONTROLS = [
   // text
   { id: "text", section: "text", label: "text", kind: "text", applies: isText, get: (o) => o.text, set: (o, v) => { o.text = String(v ?? "").slice(0, TEXT_MAX); } },
-  choice("font", "text", "font", FONTS.map((f) => [f, f]), isText, (o) => o.font ?? "Space Grotesk", (o, v) => { o.font = v; }),
+  { ...choice("font", "text", "font", FONTS.map((f) => [f, f]), isText, (o) => o.font ?? "Space Grotesk", (o, v) => { o.font = v; }), groups: FONT_GROUPS },
   choice("weight", "text", "weight", WEIGHTS.map((w) => [w, String(w)]), isText, (o) => o.weight ?? 400, (o, v) => setOr(o, "weight", v, 400)),
   toggle("italic", "text", "italic", isText, (o) => !!o.italic, (o, v) => setOr(o, "italic", v || null)),
   toggle("caps", "text", "capitals", isText, (o) => !!o.caps, (o, v) => setOr(o, "caps", v || null)),

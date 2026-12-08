@@ -45,7 +45,8 @@ test("every text setting saves, and a box drawn after them shows on the card", a
   for (const label of ["in the middle", "at the top", "in the middle", "align center", "align right"]) await page.click(`#e-panel .echips.icons button[aria-label="${label}"]`);
   await page.check("#e-panel .etoggle:has-text('italic') input");
   await page.check("#e-panel .etoggle:has-text('capitals') input");
-  await page.selectOption("#e-panel .eselect:has-text('font') select", "Zorzal");
+  await page.click("#e-panel .efont-btn");
+  await page.click("#e-panel .efont-opt:text-is('Zorzal')");
   const outline = page.locator("#e-panel .eslider:has-text('outline only') input[type=number]");
   await outline.fill("3"); await outline.press("Tab");
   const size = page.locator("#e-panel .eslider:has-text('size') input[type=number]");
@@ -101,6 +102,42 @@ test("duplicate the card open from the strip: a copy just after it, opened, its 
   assert.equal(ins.length, m + 1);
   assert.deepEqual(ins[1], ins[0]);
   assert.equal(await page.getAttribute("#e-cards .ecard.on", "data-t"), "ins:1");
+  assert.deepEqual(page.errors, []);
+});
+
+test("the font menu: every font by kind, each in its own face; keys move and pick; the library prints", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  await editValue(page, ADAPTABILITY);
+  const p = await cardPoint(page, 250, 190);
+  await page.mouse.click(p.x, p.y);
+  await page.click("#e-panel .efont-btn");
+  const kinds = await page.$$eval(".efont-list .caps", (n) => n.map((x) => x.textContent));
+  assert.deepEqual(kinds, ["serif", "sans", "handwritten", "display", "mono"]);
+  const faces = await page.$$eval(".efont-opt", (n) => n.map((x) => [x.textContent, getComputedStyle(x).fontFamily]));
+  assert.ok(faces.length >= 40, `${faces.length} fonts`);
+  for (const [name, family] of faces) assert.equal(family.replace(/"/g, ""), name, `${name} shows in its own face`);
+  // The one in use is marked and has the focus; down, and Enter picks the next.
+  const now = await page.$eval(".efont-opt.on", (x) => [x.textContent, document.activeElement === x]);
+  assert.deepEqual(now, [ability(await savedDeck(page)).font ?? "Space Grotesk", true]);
+  await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter");
+  await saved(page);
+  const next = faces[faces.findIndex(([n]) => n === now[0]) + 1][0];
+  assert.equal(ability(await savedDeck(page)).font, next);
+  assert.equal((await page.$$(".efont-list")).length, 0, "closed");
+  // Escape closes it, and doesn't leave the card.
+  await page.click("#e-panel .efont-btn");
+  await page.keyboard.press("Escape");
+  assert.equal((await page.$$(".efont-list")).length, 0);
+  assert.equal(await page.isVisible("#editor"), true);
+  // A handwritten one from the library, by its first letter: picked, and loaded to print.
+  await page.click("#e-panel .efont-btn");
+  await page.keyboard.press("c"); // Cormorant Garamond, Crimson Pro, then Caveat…
+  while ((await page.evaluate(() => document.activeElement.textContent)) !== "Caveat") await page.keyboard.press("c");
+  await page.keyboard.press("Enter");
+  await saved(page);
+  assert.equal(ability(await savedDeck(page)).font, "Caveat");
+  assert.equal(await page.evaluate(() => document.fonts.load('700 20px "Caveat"').then((f) => f.length > 0)), true);
   assert.deepEqual(page.errors, []);
 });
 
