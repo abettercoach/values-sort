@@ -54,3 +54,20 @@ test("assign keeps the objects that didn't change", () => {
   assert.equal(b.word, "two");
   assert.ok(same(t, deck([v("b", "two"), v("a", "1"), v("c", "3")], { deal: "order" })));
 });
+
+import { editorRefusal } from "../public/deck-merge.mjs";
+
+test("editors: may add, move, hide and change unlocked cards", () => {
+  const prev = deck([v("a", "1"), v("b", "2", { locked: true })], { instructions: [{}] });
+  assert.equal(editorRefusal(prev, deck([v("b", "2", { locked: true }), v("a", "one", { hidden: true }), v("c", "3")], { instructions: [{}, {}] })), null);
+});
+
+test("editors: may not remove a card, change a locked one, or lock or unlock", () => {
+  const prev = deck([v("a", "1"), v("b", "2", { locked: true })], { instructions: [{}] });
+  assert.match(editorRefusal(prev, deck([v("b", "2", { locked: true })], { instructions: [{}] })), /remove/);
+  assert.match(editorRefusal(prev, deck([v("a", "1"), v("b", "2", { locked: true })], { instructions: [] })), /remove/);
+  assert.match(editorRefusal(prev, deck([v("a", "1"), v("b", "2", { locked: true, hidden: true })], { instructions: [{}] })), /locked/);
+  assert.match(editorRefusal(prev, deck([v("a", "1"), v("b", "2")], { instructions: [{}] })), /locked/);
+  assert.match(editorRefusal(prev, deck([v("a", "1", { locked: true }), v("b", "2", { locked: true })], { instructions: [{}] })), /lock/);
+  assert.match(editorRefusal(prev, deck([v("a", "1"), v("b", "2", { locked: true }), v("n", "new", { locked: true })], { instructions: [{}] })), /lock/);
+});

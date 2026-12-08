@@ -70,3 +70,22 @@ export function assign(target, src) {
   }
   return target;
 }
+
+/**
+ * What the people editing with a deck's creator may not do (server/edit.js turns such a change down):
+ * remove a card (a value or an instruction card), change a locked value in any way (hiding it
+ * included), or lock or unlock one. They may add, duplicate, move, hide and change the rest.
+ * Returns why `next` isn't allowed after `prev`, or null.
+ */
+export function editorRefusal(prev, next) {
+  const now = new Map((next.values || []).map((v) => [v.id, v]));
+  for (const v of prev.values || []) {
+    const n = now.get(v.id);
+    if (!n) return "only the deck's creator can remove cards";
+    if (v.locked ? !same(v, n) : n.locked) return v.locked ? "the deck's creator locked this card" : "only the deck's creator can lock cards";
+  }
+  const had = new Set((prev.values || []).map((v) => v.id));
+  for (const n of next.values || []) if (!had.has(n.id) && n.locked) return "only the deck's creator can lock cards";
+  if ((next.instructions || []).length < (prev.instructions || []).length) return "only the deck's creator can remove cards";
+  return null;
+}

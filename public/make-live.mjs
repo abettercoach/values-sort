@@ -12,7 +12,8 @@ import { merge3, same, assign } from "./deck-merge.mjs?v=0.1";
 const COLORS = ["#e4572e", "#2e86ab", "#3bb273", "#7768ae", "#f2a541", "#e15fa0", "#4d9de0", "#9c6644"];
 
 /**
- * @param {{ id: string, key: string, base: object|null, deck: () => object, color?: string,
+ * @param {{ id: string, key: string, editKey?: string|null, base: object|null, deck: () => object, color?: string,
+ *   onRole: (role: "owner"|"editor") => void, onRefused: (deck: object, why: string) => void,
  *   onDeck: (merged: object) => void, onBase: (base: object) => void, onPeers: (peers: Map) => void,
  *   onGone: () => void, onError: (msg: string) => void }} o
  */
@@ -46,7 +47,7 @@ export function connectLive(o) {
     ws.onmessage = (e) => {
       let m; try { m = JSON.parse(e.data); } catch { return; }
       if (m.t === "hello") {
-        tries = 0; ready = true; v = m.v; sending = null;
+        tries = 0; ready = true; v = m.v; sending = null; o.onRole(m.role);
         peers.clear(); for (const [id, p] of Object.entries(m.peers || {})) peers.set(id, p);
         o.onPeers(peers); here(); isReady();
         if (take(m.deck) || dirty) push();
@@ -58,6 +59,9 @@ export function connectLive(o) {
       } else if (m.t === "deck") {
         v = m.v;
         if (take(m.deck) && !sending) push();
+      } else if (m.t === "refused") {
+        // The creator's rules don't allow it (deck-merge.mjs editorRefusal): the deck as it is, instead.
+        v = m.v; sending = null; base = m.deck; o.onBase(base); o.onRefused(m.deck, m.message);
       } else if (m.t === "error") {
         sending = null; o.onError(m.errors?.[0]?.message ?? "The server didn't take that change.");
       } else if (m.t === "here") { peers.set(m.id, { c: m.c, at: m.at }); o.onPeers(peers); }
@@ -68,9 +72,10 @@ export function connectLive(o) {
       if (closed) return;
       if (e.code === 4003) return o.onError("This browser's key for the deck doesn't match.");
       // The server may have lost the deck (a restart): put it back from here, then join again.
+      // Only its creator's browser can: it holds the deck's key (and the edit key, so the edit links keep working).
       const has = await fetch(`decks/${encodeURIComponent(o.id)}.json`, { method: "HEAD" }).then((r) => r.status, () => 0);
-      if (has === 404) {
-        const r = await fetch(`decks/${encodeURIComponent(o.id)}`, { method: "PUT", headers: { Authorization: `Bearer ${o.key}`, "Content-Type": "application/json" }, body: JSON.stringify(base ?? o.deck()) }).catch(() => null);
+      if (has === 404 && o.editKey) {
+        const r = await fetch(`decks/${encodeURIComponent(o.id)}`, { method: "PUT", headers: { Authorization: `Bearer ${o.key}`, "X-Edit-Key": o.editKey, "Content-Type": "application/json" }, body: JSON.stringify(base ?? o.deck()) }).catch(() => null);
         if (r?.status === 404) { closed = true; return o.onGone(); }
       }
       setTimeout(open, Math.min(10_000, 500 * 2 ** tries++));

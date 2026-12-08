@@ -28,6 +28,7 @@ const ed = {
   insFaces: new Map(), // an instruction card's key (insKey) → its still
   ui: null, // { notice, ask, home }
   live: null, // editing together (make-live.mjs), when this deck is shared for editing
+  role: null, // edited together: "owner" (its creator, this browser) or "editor" (from an edit link)
   peers: new Map(), // the others editing it: id → { c, at }
 };
 
@@ -67,13 +68,25 @@ export async function openDeck(route, ui) {
 
 // ---- editing together (make-live.mjs) ----------------------------------------------------------
 
-function startLive() {
-  ed.live?.close(); ed.live = null; ed.peers = new Map();
-  const m = ed.mine && findMine(ed.lid);
+async function startLive() {
+  ed.live?.close(); ed.live = null; ed.peers = new Map(); ed.role = null;
+  let m = ed.mine && findMine(ed.lid);
   if (!m?.together || !m.publicId || !m.key) return;
   const lid = ed.lid;
+  ed.role = m.editor ? "editor" : "owner";
+  // The creator's deck needs its edit key (made when editing together began; decks from before, now).
+  if (!m.editor && !m.editKey && !(await newEditKey(m))) return;
+  m = findMine(lid);
+  if (ed.lid !== lid) return;
   ed.live = connectLive({
-    id: m.publicId, key: m.key, base: m.base ?? null, color: m.color,
+    id: m.publicId, key: m.key, editKey: m.editor ? null : m.editKey, base: m.base ?? null, color: m.color,
+    onRole: (role) => { if (ed.lid === lid && role !== ed.role) { ed.role = role; renderGrid(); renderBand(); } },
+    onRefused: (deck, why) => {
+      if (ed.lid !== lid) return;
+      assign(ed.deck, deck); updateMine(lid, (x) => { x.deck = ed.deck; });
+      renderTop(); renderBand(); renderGrid(); printAll();
+      ed.ui.notice("That change wasn't kept.", why.charAt(0).toUpperCase() + why.slice(1) + ".");
+    },
     deck: () => ed.deck,
     onDeck: (merged) => {
       if (ed.lid !== lid) return;
@@ -88,8 +101,21 @@ function startLive() {
     onError: (msg) => ed.ui.notice("A change didn't reach the others.", msg),
   });
   if (!m.color) updateMine(lid, (x) => { x.color = ed.live.color; });
-  renderPeople();
+  renderGrid(); renderBand(); renderPeople(); // with what edited together brings: locks, and for editors, no removing
 }
+/** A new edit key for one of your public decks (the old edit links stop working); false if the server said no. */
+async function newEditKey(m) {
+  const r = await fetch(`decks/${encodeURIComponent(m.publicId)}/editors`, { method: "POST", headers: { Authorization: `Bearer ${m.key}` } }).catch(() => null);
+  const body = await r?.json().catch(() => null);
+  if (!r?.ok || !body?.editKey) { ed.ui.notice("Editing together didn't start.", failure(r, body)); return false; }
+  updateMine(m.lid, (x) => { x.editKey = body.editKey; });
+  return true;
+}
+const isEditor = () => ed.role === "editor";
+/** A value the deck's creator locked, and you're editing with them: it stays as it is. */
+const lockedForMe = (v) => isEditor() && !!v?.locked;
+const LOCKED = "The deck's creator locked this card.";
+
 /** Who else is here: a dot each by the deck's name, and a ring round the card each has open. */
 function renderPeople() {
   const box = $("deck-people");
@@ -184,7 +210,7 @@ function renderBand() {
     };
     const face = ed.insFaces.get(insKey(c, i));
     if (face) { t.append(face); t.classList.add("printed"); }
-    t.append(del);
+    if (!isEditor()) t.append(del);
     ins.append(t);
   });
   if (ed.deck.instructions.length < LIMITS.instructions) {
@@ -210,12 +236,12 @@ function renderGrid() {
   const grid = $("grid");
   ed.tiles.clear();
   const tiles = ed.deck.values.map((v) => {
-    const t = el("div", "vcard" + (v.hidden ? " hidden" : ""));
+    const t = el("div", "vcard" + (v.hidden ? " hidden" : "") + (v.locked && ed.live ? " locked" : ""));
     t.dataset.id = v.id; t.tabIndex = 0;
     t.setAttribute("role", "button"); t.setAttribute("aria-label", v.word + (v.hidden ? " (hidden)" : ""));
     const face = ed.faces.get(cardOf(v));
     if (face && face.sig === pressSig()) { t.append(face.canvas); t.classList.add("printed"); }
-    if (v.hidden) t.append(el("div", "hid", "hidden"));
+    if (v.hidden || (v.locked && ed.live)) t.append(el("div", "hid", [v.hidden && "hidden", v.locked && ed.live && "locked"].filter(Boolean).join(" · ")));
     t.append(tileButtons(v));
     wireTile(t, v.id);
     ed.tiles.set(v.id, t);
@@ -300,6 +326,7 @@ function moveInstruction(i, d) {
   return "ins:" + j;
 }
 function removeInstruction(i) {
+  if (isEditor()) return ed.ui.notice("Only the deck's creator can remove cards.");
   ed.deck.instructions.splice(i, 1);
   changed(); renderBand(); printAll();
   return ed.deck.instructions.length ? "ins:" + Math.min(i, ed.deck.instructions.length - 1) : "cover";
@@ -349,6 +376,8 @@ function printAll() {
 
 // A value tile's buttons (on hover): edit its card, hide it in play (or show it), duplicate it, remove it.
 const TILE_ICONS = {
+  lock: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4.5" y="9" width="11" height="8" rx="1.5"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9"/></svg>',
+  unlock: '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4.5" y="9" width="11" height="8" rx="1.5"/><path d="M7 9V6.5a3 3 0 0 1 5.8-1"/></svg>',
   edit: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16l1-4 8-8 3 3-8 8z M11.5 5.5l3 3"/></svg>',
   hide: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 10s3-5 7.5-5 7.5 5 7.5 5-3 5-7.5 5-7.5-5-7.5-5z"/><circle cx="10" cy="10" r="2.2"/></svg>',
   show: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 10s3-5 7.5-5 7.5 5 7.5 5-3 5-7.5 5-7.5-5-7.5-5z"/><circle cx="10" cy="10" r="2.2"/><path d="M4 16L16 4"/></svg>',
@@ -365,12 +394,15 @@ function tileButtons(v) {
     x.onclick = (e) => { e.stopPropagation(); fn(); };
     return x;
   };
-  row.append(
-    b("edit", "edit card", () => editCard(v.id)),
-    v.hidden ? b("show", "show in play", () => toggleHidden(v)) : b("hide", "hide in play", () => toggleHidden(v)),
+  // Edited together: the creator locks and unlocks cards; the others can't remove any, nor change a locked one.
+  const editor = isEditor(), locked = lockedForMe(v);
+  row.append(...[
+    !locked && b("edit", "edit card", () => editCard(v.id)),
+    !locked && (v.hidden ? b("show", "show in play", () => toggleHidden(v)) : b("hide", "hide in play", () => toggleHidden(v))),
     b("duplicate", "duplicate", () => duplicateValue(v)),
-    b("remove", "remove from deck", () => removeValue(v)),
-  );
+    ed.live && ed.role === "owner" && (v.locked ? b("unlock", "unlock: the others can edit it", () => toggleLocked(v)) : b("lock", "lock: only you can edit it", () => toggleLocked(v))),
+    !editor && b("remove", "remove from deck", () => removeValue(v)),
+  ].filter(Boolean));
   return row;
 }
 function wireTile(t, id) {
@@ -448,12 +480,20 @@ function startDrag(t, id, ev) {
 
 /** Removes a value (and its card) from the deck, after asking. */
 async function removeValue(v) {
+  if (v && isEditor()) return ed.ui.notice("Only the deck's creator can remove cards.");
   if (!v || !(await ed.ui.ask(`Remove “${v.word}” from this deck?`, "Its card goes with it.", ["keep it", "remove"]))) return;
   ed.deck.values = ed.deck.values.filter((x) => x !== v);
   renderGrid(); changed();
 }
+/** Locks a value (the deck's creator, edited together): the others can't change, hide or remove it. */
+function toggleLocked(v) {
+  if (ed.role !== "owner") return;
+  if (v.locked) delete v.locked; else v.locked = true;
+  renderGrid(); changed(); hold(v.id);
+}
 /** Hides a value in play, or shows it again. */
 function toggleHidden(v) {
+  if (lockedForMe(v)) return ed.ui.notice(LOCKED);
   v.hidden = !v.hidden;
   renderGrid(); changed(); hold(v.id);
 }
@@ -491,6 +531,7 @@ function duplicateValue(v) {
   if (!v) return;
   if (ed.deck.values.length >= LIMITS.values) return ed.ui.notice("This deck is full.", `A deck holds up to ${LIMITS.values} values.`);
   const copy = { ...structuredClone(v), id: newId(), hidden: false };
+  delete copy.locked; // a copy is a new card: open to edit
   ed.deck.values.splice(ed.deck.values.indexOf(v) + 1, 0, copy);
   renderGrid(); changed(); printAll(); hold(v.id);
 }
@@ -516,6 +557,7 @@ const editorHooks = {
   flush: () => save(),
   /** Someone else has this card open: it stays closed to you (true), and you're told. */
   locked: (t) => {
+    if (lockedForMe(valueOf(t))) { ed.ui.notice(LOCKED, "Only they can change it."); return true; }
     if (!ed.live?.lockedBy(t)) return false;
     ed.ui.notice("Someone else is editing this card.", "It opens for you when they close it.");
     return true;
@@ -538,7 +580,7 @@ const editorHooks = {
   addValue: () => addValue(),
   /** A value's word, meaning and hidden switch (the editor's card tab, with nothing picked on the card). */
   valueOf: (t) => { const v = valueOf(t); return v && { word: v.word, meaning: v.meaning, hidden: !!v.hidden }; },
-  setHidden: (t, h) => { const v = valueOf(t); if (!v) return; v.hidden = h; renderGrid(); changed(); },
+  setHidden: (t, h) => { const v = valueOf(t); if (!v || lockedForMe(v)) return; v.hidden = h; renderGrid(); changed(); },
   setWord: (t, w) => { const v = valueOf(t); if (!v) return; v.word = w; ed.tiles.get(t)?.setAttribute("aria-label", w); changed(); },
   setMeaning: (t, m) => { const v = valueOf(t); if (!v) return; v.meaning = m.slice(0, LIMITS.text); changed(); },
   close: (t) => {
@@ -607,9 +649,9 @@ $("m-save").onclick = () => {
 $("m-delete").onclick = async () => {
   $("deck-menu").hidden = true;
   const m = findMine(ed.lid);
-  const detail = m?.publicId ? "It's public too: deleting it also takes it down." : "It's only in this browser, so it can't be brought back.";
+  const detail = m?.editor ? "It goes from this browser. The deck stays public, and its creator keeps it." : m?.publicId ? "It's public too: deleting it also takes it down." : "It's only in this browser, so it can't be brought back.";
   if (!(await ed.ui.ask(`Delete “${ed.deck.name}”?`, detail, ["keep it", "delete"]))) return;
-  if (m?.publicId && m.key) await fetch(`decks/${m.publicId}`, { method: "DELETE", headers: { Authorization: `Bearer ${m.key}` } }).catch(() => {});
+  if (m?.publicId && m.key && !m.editor) await fetch(`decks/${m.publicId}`, { method: "DELETE", headers: { Authorization: `Bearer ${m.key}` } }).catch(() => {});
   clearTimeout(saveTimer);
   removeMine(ed.lid);
   ed.mine = false;
@@ -620,7 +662,7 @@ $("deck-play").onclick = () => {
   save();
   // Your deck plays alone, from this browser (play.js ?try=); a public one on its own board.
   // Edited together: everyone plays it on its own board.
-  if (ed.live && ed.publicId) { const m = findMine(ed.lid); return void window.open(editorsBoard(ed.publicId, m.key), "board-" + ed.publicId); }
+  if (ed.live && ed.publicId) { const m = findMine(ed.lid); return void window.open(editorsBoard(ed.publicId, m.editor ? m.key : m.editKey), "board-" + ed.publicId); }
   window.open(ed.mine ? `/play/default?try=${encodeURIComponent(ed.lid)}` : `/play/${encodeURIComponent(ed.publicId)}`, "_blank");
 };
 
@@ -705,17 +747,32 @@ async function publicPopup() {
     renderTop();
     return publicPopup();
   }
+  if (m.together && m.editor) {
+    const pick = await ed.ui.ask("you're editing this deck with its creator", [
+      { link: url(m.publicId) },
+      "Its board for the people editing it: a card turned over there has “edit card”.",
+      { link: editorsBoard(m.publicId, m.key) },
+      "You can add, move, hide and change cards, but not remove them, or change the ones its creator locked.",
+    ], ["close", "stop editing"]);
+    if (pick === 1) {
+      updateMine(ed.lid, (x) => { delete x.together; delete x.base; delete x.key; delete x.editor; delete x.publicId; });
+      ed.live?.close(); ed.live = null; ed.peers = new Map(); ed.role = null; ed.publicId = null; renderTop(); renderGrid(); renderBand();
+    }
+    return;
+  }
   if (m.together) {
     const pick = await ed.ui.ask("this deck is public, and edited together", [
       { link: url(m.publicId) },
-      "Anyone with the edit link can change it with you, live. Changes reach its board as they're made.",
-      { link: editLink(m.publicId, m.key) },
+      "Anyone with the edit link can change it with you, live. Changes reach its board as they're made. They can't remove cards, or change the ones you lock.",
+      { link: editLink(m.publicId, m.editKey) },
       "Its board for the people editing it: a card turned over there has “edit card”, to that card in the editor.",
-      { link: editorsBoard(m.publicId, m.key) },
-      "Share these two links only with people you want editing. Anyone who has one can change or take down the deck.",
+      { link: editorsBoard(m.publicId, m.editKey) },
+      "Share these two links only with people you want editing.",
     ], ["close", "take it down", "stop editing together"]);
     if (pick === 2) {
-      updateMine(ed.lid, (x) => { delete x.together; delete x.base; });
+      // A new edit key, kept by nobody: the edit links stop working.
+      await newEditKey(m);
+      updateMine(ed.lid, (x) => { delete x.together; delete x.base; delete x.editKey; });
       ed.live?.close(); ed.live = null; ed.peers = new Map(); renderPeople();
       return;
     }
@@ -729,8 +786,9 @@ async function publicPopup() {
     "Or edit it together: anyone you give its edit link to can change it with you, live.",
   ], ["close", "take it down", "edit together", "update the public copy"]);
   if (pick === 2) {
+    if (!(await newEditKey(m))) return;
     updateMine(ed.lid, (x) => { x.together = true; });
-    startLive();
+    await startLive();
     return publicPopup();
   }
   if (pick === 1) return takeDown(m);
@@ -762,11 +820,16 @@ export async function openCard(id) {
  *  Returns its local id, or null. */
 export async function joinDeck(id, key) {
   const had = loadMine().find((m) => m.publicId === id);
-  if (had) { updateMine(had.lid, (m) => { m.key = key; m.together = true; }); return had.lid; }
+  if (had) {
+    // Your own deck's edit link (you're its creator): nothing changes.
+    if (!had.editor && had.editKey) return had.lid;
+    updateMine(had.lid, (m) => { m.key = key; m.together = true; m.editor = true; });
+    return had.lid;
+  }
   let deck = null;
   try { const r = await fetch(`decks/${encodeURIComponent(id)}.json`); if (r.ok) deck = parseDeck(await r.text(), env, { untrusted: true }).deck; } catch {}
   const lid = deck && addMine(deck);
-  if (lid) updateMine(lid, (m) => { m.publicId = id; m.key = key; m.together = true; });
+  if (lid) updateMine(lid, (m) => { m.publicId = id; m.key = key; m.together = true; m.editor = true; });
   return lid;
 }
 function failure(r, body) {

@@ -72,11 +72,46 @@ test("a wrong key closes the socket, and nothing changes", async () => {
   assert.equal(await c.closed, 4003);
 });
 
-test("a deck the server lost is put back, under its id and key, by an editor who has it", async () => {
+test("a deck the server lost is put back, under its id and key, by its creator's browser", async () => {
   const id = "lostdeck", key = "a-key-the-editor-still-has-1234";
   assert.equal(decks.get(id), null);
   assert.deepEqual(decks.update(id, key, JSON.stringify(DECK)), { id });
   assert.ok(decks.owns(id, key));
   assert.equal(decks.update(id, "someone-elses-key-xxxxxxxx", JSON.stringify(DECK)).status, 403);
   assert.equal(decks.update("default", key, JSON.stringify(DECK)).status, 404); // built-in decks: never
+});
+
+test("the edit key: an editor's change the creator's rules allow goes through; one they don't is refused", async () => {
+  const locked = { ...DECK, values: DECK.values.map((x, i) => (i === 0 ? { ...x, locked: true } : x)) };
+  const { id, key } = decks.publish(JSON.stringify(locked));
+  assert.equal(decks.editors(id, "wrong-key-wrong-key-wrong").status, 403);
+  const { editKey } = decks.editors(id, key);
+  assert.equal(decks.role(id, key), "owner");
+  assert.equal(decks.role(id, editKey), "editor");
+  const e = client("/edit/" + id); await e.opened;
+  e.send({ t: "join", key: editKey });
+  const h = await e.next("hello");
+  assert.equal(h.role, "editor");
+  assert.equal(h.deck.values[0].locked, true);
+
+  // Allowed: a word on an unlocked card, and hiding it.
+  const ok = structuredClone(h.deck); ok.values[1].word = "changed"; ok.values[1].hidden = true;
+  e.send({ t: "deck", base: 0, deck: ok });
+  assert.equal((await e.next("ok")).v, 1);
+  // Refused: removing a card; changing the locked one; unlocking it.
+  const cur = JSON.parse(decks.get(id));
+  for (const bad of [
+    { ...cur, values: cur.values.slice(1) },
+    { ...cur, values: cur.values.map((x, i) => (i === 0 ? { ...x, word: "mine now" } : x)) },
+    { ...cur, values: cur.values.map((x, i) => (i === 0 ? { ...x, locked: undefined } : x)) },
+  ]) {
+    e.send({ t: "deck", base: 1, deck: bad });
+    const r = await e.next("refused");
+    assert.equal(r.deck.values[0].word, cur.values[0].word);
+  }
+  assert.equal(JSON.parse(decks.get(id)).values.length, cur.values.length);
+  // A new edit key: the old one no longer works.
+  decks.editors(id, key);
+  assert.equal(decks.role(id, editKey), null);
+  e.ws.close();
 });

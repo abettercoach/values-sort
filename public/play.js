@@ -459,7 +459,7 @@ function cornerArt(i) {
 /** A card's back: its word, and its definition if it has one; on an editors' board, "edit card" (faded
  *  while someone else has the card open). */
 const BACKS = new Map();
-const backKey = (i) => `${i}:${EDIT_KEY ? (editLockedBy(i) ? "locked" : "edit") : ""}:${i18n.lang ?? ""}`;
+const backKey = (i) => `${i}:${EDIT_KEY ? editLockedBy(i) ?? "edit" : ""}:${i18n.lang ?? ""}`;
 function backArt(i) {
   const k = backKey(i);
   let a = BACKS.get(k);
@@ -495,16 +495,20 @@ function editSpotAt(sx, sy) {
   return lx >= s.x - 6 && lx <= s.x + s.w && ly >= s.y - 4 && ly <= s.y + s.h + 4 ? i : null;
 }
 // Who else is editing the deck, and the card each has open (server/edit.js): this board only listens.
-const EDITORS = { peers: new Map(), mine: null };
+const EDITORS = { peers: new Map(), mine: null, owner: false };
+/** Why "edit card" is closed to you on this card: "editLockedCreator" (its creator locked it, and you
+ *  aren't them), "editLocked" (someone else has it open), or null. */
 function editLockedBy(i) {
+  if (AB.values?.[i]?.locked && !EDITORS.owner) return "editLockedCreator";
   const id = G2.deck?.[i]?.id;
-  for (const p of EDITORS.peers.values()) if (id && p.at === id && p.c !== EDITORS.mine) return p.c;
+  for (const p of EDITORS.peers.values()) if (id && p.at === id && p.c !== EDITORS.mine) return "editLocked";
   return null;
 }
 function watchEditors() {
   if (!EDIT_KEY) return;
   // Your own maker's colour (this browser's), so a card you have open there isn't locked to you here.
-  try { EDITORS.mine = JSON.parse(localStorage.getItem("values-sort-maker-1"))?.decks?.find((d) => d?.publicId === DECK_ID)?.color ?? null; } catch {}
+  // And whether you're its creator (your browser keeps its edit key): its locked cards stay open to you.
+  try { const d = JSON.parse(localStorage.getItem("values-sort-maker-1"))?.decks?.find((x) => x?.publicId === DECK_ID); EDITORS.mine = d?.color ?? null; EDITORS.owner = !!d?.editKey && !d.editor; } catch {}
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/edit/${DECK_ID}`);
   ws.onopen = () => ws.send(JSON.stringify({ t: "join", key: EDIT_KEY }));
   ws.onmessage = (e) => {
@@ -519,7 +523,8 @@ function watchEditors() {
 }
 /** "edit card" pressed: the card opens in the maker's editor (a tab of its own), or, if someone else has it open, you're told. */
 function editFromBoard(i, wx, wy) {
-  if (editLockedBy(i)) { G2.nope = { c: G2.inst.get("me:" + i), at: performance.now(), w: [wx, wy], text: "editLocked" }; nopeSoon(); return; }
+  const why = editLockedBy(i);
+  if (why) { G2.nope = { c: G2.inst.get("me:" + i), at: performance.now(), w: [wx, wy], text: why }; nopeSoon(); return; }
   window.open(`/make#edit/${DECK_ID}/${EDIT_KEY}/${encodeURIComponent(G2.deck[i].id)}`, "maker-" + DECK_ID);
 }
 /** A card (front or back) with its bottom right corner cut away, f card units along each side, so what's

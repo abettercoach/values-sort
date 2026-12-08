@@ -40,6 +40,7 @@
       notYours: "only its owner can move this card",
       editCard: "edit card",
       editLocked: "someone else is editing this card",
+      editLockedCreator: "the deck's creator locked this card",
       // beside the flip button by a selection (a keyboard, or a touch screen)
       flipAll: "click or press space to flip all",
       flipAllTouch: "click to flip all",
@@ -72,6 +73,7 @@
       notYours: "solo quien la puso puede mover esta tarjeta",
       editCard: "editar tarjeta",
       editLocked: "alguien más está editando esta tarjeta",
+      editLockedCreator: "quien creó el mazo bloqueó esta tarjeta",
       flipAll: "haz clic o pulsa espacio para voltearlas todas",
       flipAllTouch: "haz clic para voltearlas todas",
       spreadKeep: "mantener",

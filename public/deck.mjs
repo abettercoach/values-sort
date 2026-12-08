@@ -207,6 +207,8 @@ export function parseDeck(json, env, options = {}) {
     deck.values.push({
       id, word: str(`${P}.word`, v.word, LIMITS.name, true), meaning: str(`${P}.meaning`, v.meaning, LIMITS.text),
       hidden: v.hidden === true, card: artwork(`${P}.card`, v.card),
+      // Locked by the deck's creator: the people editing it with them can't change, hide or remove it.
+      ...(v.locked === true ? { locked: true } : {}),
     });
   });
 

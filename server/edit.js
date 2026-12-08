@@ -4,10 +4,12 @@
 // itself is the published one (server/decks.js), replaced with each change.
 //
 // Protocol, JSON over one WebSocket at /edit/<deck id>:
-//   client → server  { t: "join", key }                 first: the deck's key (from the edit link)
+//   client → server  { t: "join", key }                 first: the deck's key (its creator) or its edit key (from the edit link)
 //                    { t: "deck", base: v, deck }      a change: the whole deck, made from version v
 //                    { t: "here", c, at }              my colour, and the card I have open (or null)
-//   server → client  { t: "hello", v, deck, peers: { id: { c, at } } }    on a good key
+//   server → client  { t: "hello", v, deck, role, peers: { id: { c, at } } }    on a good key; role "owner" or "editor"
+//                    { t: "refused", v, deck, message }   an editor's change the creator's rules don't allow
+//                                                      (deck-merge.mjs editorRefusal): take this deck instead
 //                    { t: "ok", v }                    your change is version v
 //                    { t: "stale", v, deck }           someone changed it first: merge with this, send again
 //                    { t: "deck", v, deck }            someone else's change
@@ -17,6 +19,7 @@
 import { randomBytes } from "node:crypto";
 import { WebSocketServer } from "ws";
 import { LIMITS as DECK_LIMITS } from "./decks.js";
+import { editorRefusal } from "../public/deck-merge.mjs";
 
 export const LIMITS = {
   maxPayload: DECK_LIMITS.bodyBytes + 1024,
@@ -57,7 +60,7 @@ export function attachEdit(server, decks, onChange = () => {}) {
     const me = { id: randomBytes(6).toString("base64url"), c: null, at: null, tokens: LIMITS.burst, last: Date.now(), alive: true, in: false };
     let room = null;
     const others = (data) => { for (const [w, p] of room.peers) if (w !== ws && p.in && w.readyState === w.OPEN) w.send(data); };
-    let key = null;
+    let role = null;
 
     ws.on("pong", () => (me.alive = true));
     ws.on("message", (raw, binary) => {
@@ -73,15 +76,15 @@ export function attachEdit(server, decks, onChange = () => {}) {
 
       if (!me.in) {
         if (msg.t !== "join" || typeof msg.key !== "string") return ws.close(4003);
-        if (!decks.owns(id, msg.key)) return ws.close(decks.get(id) === null ? 4004 : 4003);
-        key = msg.key;
+        role = decks.role(id, msg.key);
+        if (!role) return ws.close(decks.get(id) === null ? 4004 : 4003);
         room = rooms.get(id) ?? { v: 0, peers: new Map() };
         rooms.set(id, room);
         room.peers.set(ws, me);
         me.in = true;
         const peers = {};
         for (const p of room.peers.values()) if (p !== me && p.c) peers[p.id] = { c: p.c, at: p.at };
-        return ws.send(JSON.stringify({ t: "hello", v: room.v, deck: JSON.parse(decks.get(id)), peers }));
+        return ws.send(JSON.stringify({ t: "hello", v: room.v, deck: JSON.parse(decks.get(id)), role, peers }));
       }
       if (msg.t === "here") {
         me.c = typeof msg.c === "string" && COLOR.test(msg.c) ? msg.c.toLowerCase() : null;
@@ -91,7 +94,13 @@ export function attachEdit(server, decks, onChange = () => {}) {
         const text = decks.get(id);
         if (text === null) return ws.close(4004);
         if (msg.base !== room.v) return ws.send(JSON.stringify({ t: "stale", v: room.v, deck: JSON.parse(text) }));
-        const r = decks.update(id, key, JSON.stringify(msg.deck));
+        const next = decks.parse(JSON.stringify(msg.deck));
+        if (next.errors) return ws.send(JSON.stringify({ t: "error", errors: next.errors.slice(0, 3) }));
+        if (role === "editor") {
+          const why = editorRefusal(JSON.parse(text), next.deck);
+          if (why) return ws.send(JSON.stringify({ t: "refused", v: room.v, deck: JSON.parse(text), message: why }));
+        }
+        const r = decks.replace(id, next.json);
         if (r.errors) return ws.send(JSON.stringify({ t: "error", errors: r.errors.slice(0, 3) }));
         room.v++;
         ws.send(JSON.stringify({ t: "ok", v: room.v }));
