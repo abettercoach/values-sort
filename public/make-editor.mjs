@@ -1024,7 +1024,16 @@ function valueSection(value) {
   box.onchange = () => st.hooks.setHidden(st.target, box.checked);
   hide.append(box, el("span", null, "hidden in play"));
   hide.title = "A hidden value stays in the deck but doesn't show up in play";
-  return section("value", el("div", "sub", "word"), word, note, el("div", "sub", "meaning"), meaning, hide);
+  // Deleting the card: a second press says so. Only the deck's creator removes cards.
+  const del = st.hooks.canRemove?.(st.target) && smallButton("delete card", "delete this value and its card from the deck", () => {
+    if (!del.classList.contains("sure")) { del.classList.add("sure"); del.textContent = "delete it?"; return; }
+    const t = st.target;
+    settle();
+    const next = st.hooks.removeValue(t);
+    st.history.delete(t);
+    if (next) deckChange(() => next); else close(); // the last value: back to the deck
+  });
+  return section("value", el("div", "sub", "word"), word, note, el("div", "sub", "meaning"), meaning, hide, del && (() => { const row = el("div", "erow"); row.append(del); return row; })());
 }
 
 const chips = (options, onpick) => {

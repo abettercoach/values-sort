@@ -588,6 +588,18 @@ const editorHooks = {
     changed(); reprintSoon();
   },
   addValue: () => addValue(),
+  /** Whether you can delete card `t` here: the deck's creator can, and not the cover. */
+  canRemove: (t) => !isEditor() && t !== "cover",
+  /** Deletes value `t` and its card (the editor has asked first). Returns the card to show next: the one
+   *  after it, else the one before, or null when it was the last. */
+  removeValue: (t) => {
+    const v = valueOf(t);
+    if (!v || isEditor()) return null;
+    const i = ed.deck.values.indexOf(v);
+    ed.deck.values.splice(i, 1);
+    renderGrid(); changed();
+    return (ed.deck.values[i] ?? ed.deck.values[i - 1])?.id ?? null;
+  },
   /** A copy of card `t` (a value or an instruction card), just after it. Returns the copy's target. */
   duplicate: (t) => (insIndex(t) >= 0 ? duplicateInstruction(insIndex(t)) : t === "cover" ? null : duplicateValue(valueOf(t)) ?? null),
   /** A value's word, meaning and hidden switch (the editor's card tab, with nothing picked on the card). */

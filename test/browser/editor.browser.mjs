@@ -141,6 +141,25 @@ test("the font menu: every font by kind, each in its own face; keys move and pic
   assert.deepEqual(page.errors, []);
 });
 
+test("delete a value's card from its editor: asked again, then gone, the next card opens", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  await editValue(page, ADAPTABILITY);
+  const before = (await savedDeck(page)).values;
+  const del = page.locator("#e-panel button[aria-label='delete this value and its card from the deck']");
+  await del.click();
+  assert.equal(await del.textContent(), "delete it?", "asked again first");
+  assert.equal((await savedDeck(page)).values.length, before.length, "not yet");
+  await del.click();
+  await saved(page);
+  const after = (await savedDeck(page)).values;
+  assert.deepEqual(after.map((v) => v.id), before.filter((_, i) => i !== ADAPTABILITY).map((v) => v.id));
+  assert.equal(await page.textContent("#e-name"), before[ADAPTABILITY + 1].word, "the next card is open");
+  assert.equal(await page.isVisible("#editor"), true);
+  assert.equal((await page.$$(`#e-cards .ecard[data-t='${before[ADAPTABILITY].id}']`)).length, 0, "gone from the strip");
+  assert.deepEqual(page.errors, []);
+});
+
 test("delete: from the layers, and with the Delete key", async () => {
   const page = await newPage(app.browser);
   await openDefaultDeck(page, app.url);
