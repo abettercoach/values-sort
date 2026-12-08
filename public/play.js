@@ -1990,7 +1990,8 @@ function placeMemoArt(c) {
 }
 function drawArt() {
   if (!AB.ready) return;
-  if (AB.art?.press !== press) {
+  if (AB.art?.press !== press || AB.rebuild) { // a new press, or new fonts for it
+    AB.rebuild = false;
     AB.art?.remove(); AB.art = riso.artwork(press, { defaultFont: UI_FONT, fonts: AB.fonts ?? [] }); AB.placed.clear(); AB.src.clear(); AB.at.clear(); AB.order = [];
     // Rich blacks hold their other inks back from the darkest drum; the landing drum must never be it.
     // (Overrides the package's darkest(); worth a public option in riso.strands.)
@@ -2853,22 +2854,43 @@ function freeInk() {
 /** The deck changed (edited together in the maker, server/edit.js): loaded again in place. Your sort,
  *  kept by value id, carries over: a value taken out leaves the board, a new one joins the deck.
  *  PROTOTYPE, with editing together. */
-/** Whether a change to the deck only changed what's on some of its cards (their designs, words, meanings,
- *  locks): the same cards in the same order, the same press, cover and instruction cards, no new font. Then
- *  the board draws those cards again, not the whole deck. */
-function cardsOnly(oldFile, oldValues, deck) {
-  if (!oldFile || !oldValues || oldValues.length !== AB.values.length || oldValues.some((v, i) => v.id !== AB.values[i].id)) return false;
-  const rest = (d) => JSON.stringify({ ...d, values: null });
-  if (rest(oldFile) !== rest(deck)) return false;
-  const had = fontsNamed(oldFile);
-  return [...fontsNamed(deck)].every((f) => had.has(f));
-}
-/** Forgets what was drawn of card i (front, back, faded, its corner lifted), so it's drawn again as it is now. */
-function forgetCard(i) {
-  const mine = (k) => String(k).startsWith(i + ":");
-  for (const [k, src] of AB.src) if (mine(src)) AB.src.delete(k);
-  for (const k of [...FADED.keys()]) if (mine(k)) FADED.delete(k);
-  for (const k of [...BACKS.keys()]) if (mine(k)) BACKS.delete(k);
+/** After a change to the deck: what was drawn of each card is kept, under its new place in the deck, and
+ *  only what changed is drawn again: a card's front when its design changed, its back when its word or
+ *  meaning did (a lock changes only the back's "edit card", which follows it by itself). `now[j]` is card
+ *  j's old place (-1: new) and what of it changed. */
+function keepDrawn(now) {
+  const to = new Map(now.flatMap((n, j) => (n.i >= 0 ? [[n.i, j]] : [])));
+  const front = (j) => now[j].front, back = (j) => now[j].back;
+  // The cards on the board (yours, the others', one flying): the same ones, at their new places.
+  const inst = new Map();
+  for (const [key, c] of G2.inst) {
+    if (typeof c.i !== "number") { inst.set(key, c); continue; }
+    const j = to.get(c.i);
+    if (j === undefined) continue; // no longer in the deck
+    const k = /:\d+$/.test(key) ? key.replace(/\d+$/, String(j)) : key;
+    if (c.key === key) c.key = k;
+    c.i = j; c.at = null; inst.set(k, c);
+  }
+  G2.inst = inst;
+  // Their placements on the press: the same, unless what they show changed.
+  const placed = new Map(), src = new Map(), at = new Map();
+  for (const [k, pl] of AB.placed) {
+    const m = /^card:(\d+):(\d+)$/.exec(k);
+    if (!m) { placed.set(k, pl); src.set(k, AB.src.get(k)); at.set(k, AB.at.get(k)); continue; }
+    const j = to.get(Number(m[2]));
+    if (j === undefined) { pl.remove(); continue; }
+    const nk = `card:${m[1]}:${j}`, was = String(AB.src.get(k) ?? "");
+    const stale = (front(j) && was.includes(":front:")) || (back(j) && was.includes(":back:"));
+    placed.set(nk, pl); at.set(nk, AB.at.get(k));
+    if (!stale) src.set(nk, was.replace(/^\d+:/, j + ":").replace(/back:\d+:/, `back:${j}:`));
+  }
+  AB.placed = placed; AB.src = src; AB.at = at;
+  // The cached artworks: faded fronts and backs, under their new places.
+  const move = (cache, changed) => {
+    const out = [...cache].flatMap(([k, v]) => { const j = to.get(Number(k.split(":")[0])); return j === undefined || changed(j) ? [] : [[k.replace(/^\d+/, String(j)), v]]; });
+    cache.clear(); for (const [k, v] of out) cache.set(k, v);
+  };
+  move(FADED, front); move(BACKS, back);
   CORNERED = { key: "", art: null };
 }
 async function reloadDeck() {
@@ -2882,43 +2904,43 @@ async function reloadDeck() {
     // What you'd selected, by card id and by note's place among yours: it stays selected.
     const sel = G2.sel && { cards: [...G2.sel.cards].map(ids), memos: [...G2.sel.memos].map((m) => myMemos().indexOf(m)) };
     const theirs = [...G2.others.values()].map((o) => [o, (o.cards || []).map(([i, ...r]) => [ids(i), ...r])]);
-    const oldValues = AB.values, oldFile = AB.deckFile;
+    const oldValues = AB.values, oldFile = AB.deckFile, oldCards = AB.cards;
     const deck = await loadDeckFile(); // AB.values: the new deck's
     if (!deck) return;
-    if (cardsOnly(oldFile, oldValues, deck)) { // only what's on some cards changed: those are drawn again, and nothing else
-      AB.deckFile = deck;
-      AB.values.forEach((v, i) => {
-        if (JSON.stringify(v) === JSON.stringify(oldValues[i])) return;
-        AB.cards[i] = riso.artwork.parse(cardArt(v.card)).artwork;
-        G2.deck[i].name = v.word;
-        forgetCard(i);
-      });
-      assemble(); invalidate();
-      return;
-    }
-    BACKS.clear();
     AB.deckFile = deck;
-    AB.fonts = await printFonts(S.fonts, fontsNamed(deck)); // a font the edit brought in: the new press loads it
-    AB.cards = AB.values.map((v) => riso.artwork.parse(cardArt(v.card)).artwork);
-    G2.deck = AB.values.map((v) => ({ id: v.id, name: v.word, objects: [] }));
-    G2.byId = null;
-    let st = null;
-    try { st = JSON.parse(localStorage.getItem(STORE_KEY) || "null"); } catch {}
-    if (!adopt(st)) G2.me = fresh();
-    G2.flipped = new Set(flipped.filter((id) => deckIndex().has(id)).map((id) => deckIndex().get(id)));
-    for (const [o, cards] of theirs) o.cards = okCards(cards);
-    G2.sel = sel && {
-      cards: new Set(sel.cards.filter((id) => deckIndex().has(id)).map((id) => deckIndex().get(id)).filter((i) => i in G2.me.placed)),
-      memos: new Set(sel.memos.map((k) => myMemos()[k]).filter(Boolean)),
-    };
-    if (!selCount()) G2.sel = null;
-    G2.turns.clear(); G2.flips.clear(); G2.hoverCard = G2.tapCard = null;
-    G2.inst.clear();
-    AB.src.clear(); // every card's artwork set afresh
-    S.press = deckPress(S.press, deck.press); S.press.view = "print";
-    buildPress(); afterInkChange();
-    buildIns(deck);
-    save(); share();
+    // Each card: where it was (-1: new), and whether its front or back changed.
+    const was = new Map(oldValues.map((v, i) => [v.id, i]));
+    const same = (a, b, k) => JSON.stringify(a?.[k]) === JSON.stringify(b?.[k]);
+    const now = AB.values.map((v) => {
+      const i = was.get(v.id) ?? -1, o = oldValues[i];
+      return { i, front: !o || !same(o, v, "card"), back: !o || !same(o, v, "word") || !same(o, v, "meaning") };
+    });
+    const moved = now.length !== oldValues.length || now.some((n, j) => n.i !== j);
+    const rest = (d) => JSON.stringify({ ...d, values: null, press: null }); // the cover, instruction cards, name…
+    const pressChanged = !same(oldFile, deck, "press"), restChanged = rest(oldFile) !== rest(deck);
+    const had = fontsNamed(oldFile), newFont = [...fontsNamed(deck)].some((f) => !had.has(f));
+    AB.cards = now.map((n, j) => (n.front ? riso.artwork.parse(cardArt(AB.values[j].card)).artwork : oldCards[n.i]));
+    if (moved) {
+      // Your cards, flips, selection and the others' cards, by id at their new places.
+      G2.deck = AB.values.map((v) => ({ id: v.id, name: v.word, objects: [] }));
+      G2.byId = null;
+      let st = null;
+      try { st = JSON.parse(localStorage.getItem(STORE_KEY) || "null"); } catch {}
+      if (!adopt(st)) G2.me = fresh();
+      G2.flipped = new Set(flipped.filter((id) => deckIndex().has(id)).map((id) => deckIndex().get(id)));
+      for (const [o, cards] of theirs) o.cards = okCards(cards);
+      G2.sel = sel && {
+        cards: new Set(sel.cards.filter((id) => deckIndex().has(id)).map((id) => deckIndex().get(id)).filter((i) => i in G2.me.placed)),
+        memos: new Set(sel.memos.map((k) => myMemos()[k]).filter(Boolean)),
+      };
+      if (!selCount()) G2.sel = null;
+      G2.turns.clear(); G2.flips.clear(); G2.hoverCard = G2.tapCard = null;
+    } else G2.deck.forEach((c, j) => { c.name = AB.values[j].word; });
+    keepDrawn(now);
+    if (newFont) { AB.fonts = await printFonts(S.fonts, fontsNamed(deck)); AB.rebuild = true; } // a font the edit brought in: loaded, everything drawn again
+    if (pressChanged) { S.press = deckPress(S.press, deck.press); S.press.view = "print"; buildPress(); afterInkChange(); AB.src.clear(); }
+    if (pressChanged || restChanged) buildIns(deck);
+    if (moved) { save(); share(); }
     assemble(); invalidate();
   } finally { G2.reloading = false; }
 }
