@@ -480,9 +480,9 @@ function dbl(e) {
 
 // ---- typing on the card ---------------------------------------------------------------------------
 // A text box being typed in: a real text field laid exactly over it, in its font, size, spacing,
-// alignment and ink, so the caret, arrow keys, selecting, copy and paste and undo are the browser's own.
-// The printed text steps aside meanwhile, and comes back when you're done (Escape, or a click elsewhere):
-// one undo step for all of it.
+// stretch and alignment, so the caret, arrow keys, selecting, copy and paste and undo are the browser's
+// own. Its letters are invisible: what shows is the card itself, printed again as you type, so what you
+// see is what prints. Done (Escape, or a click elsewhere): one undo step for all of it.
 
 let typing = null; // { path, o, area }
 /** The ink a text prints in, as a colour on screen. */
@@ -498,7 +498,7 @@ function caretAt(area, cx, cy) {
   const r = typing?.box;
   if (!r) return area.value.length;
   const sheet = $("e-sheet").getBoundingClientRect(), px = cx - sheet.left - r.x, py = cy - sheet.top - r.y;
-  const c = Math.cos(-r.turn), sn = Math.sin(-r.turn), lx = px * c - py * sn, ly = px * sn + py * c;
+  const c = Math.cos(-r.turn), sn = Math.sin(-r.turn), lx = (px * c - py * sn) / (r.sx ?? 1), ly = (px * sn + py * c) / (r.sy ?? 1);
   const cs = getComputedStyle(area), m = el("div");
   for (const k of ["font", "letterSpacing", "textTransform", "textAlign", "padding", "lineHeight", "whiteSpace", "overflowWrap", "boxSizing"]) m.style[k] = cs[k];
   Object.assign(m.style, { position: "absolute", left: "0", top: "0", width: r.w + "px", visibility: "hidden" });
@@ -536,20 +536,20 @@ function startTyping(path, caret = "all") {
   if (!cs) return;
   const [a, b, , d] = cs, w = Math.hypot(b[0] - a[0], b[1] - a[1]), h = Math.hypot(d[0] - a[0], d[1] - a[1]);
   const k = w / (o.w || w), turn = Math.atan2(b[1] - a[1], b[0] - a[0]);
+  const [sx, sy] = o.stretch ?? [1, 1]; // the press stretches the letters: the field too, about its corner
   const area = el("textarea", "e-typing");
   area.value = o.text; area.maxLength = C.TEXT_MAX; area.spellcheck = false;
   area.setAttribute("aria-label", "Text on the card");
   Object.assign(area.style, {
-    left: a[0] + "px", top: a[1] + "px", width: w + "px", height: h + "px", transform: `rotate(${turn}rad)`,
+    left: a[0] + "px", top: a[1] + "px", width: w / sx + "px", height: h / sy + "px", transform: `rotate(${turn}rad) scale(${sx}, ${sy})`,
     font: `${o.italic ? "italic " : ""}${o.weight ?? 400} ${(o.size ?? 16) * k}px/${o.leading ?? 1.2} "${o.font ?? "Space Grotesk"}", sans-serif`,
     letterSpacing: (o.tracking ?? 0) * k + "px", textTransform: o.caps ? "uppercase" : "none", textAlign: o.align ?? "left",
-    padding: (o.inset ?? 0) * k + "px", color: textInk(o), caretColor: textInk(o),
+    padding: (o.inset ?? 0) * k + "px", color: "transparent", caretColor: textInk(o),
   });
   area.oninput = () => edit((c) => { const t = E.at(c, path); if (t) t.text = area.value; }, true);
   area.onblur = () => stopTyping();
   area.addEventListener("pointerdown", (e) => e.stopPropagation());
-  st.hidden.add(o); show();
-  typing = { path, o, area, box: { x: a[0], y: a[1], w, turn } };
+  typing = { path, o, area, box: { x: a[0], y: a[1], w: w / sx, turn, sx, sy } };
   area.addEventListener("dblclick", (e) => { const [s0, s1] = wordAt(area.value, caretAt(area, e.clientX, e.clientY)); area.setSelectionRange(s0, s1); });
   $("e-sheet").append(area);
   area.focus();
@@ -566,7 +566,6 @@ function stopTyping() {
   if (!typing) return;
   const t = typing;
   typing = null;
-  st.hidden.delete(t.o);
   t.area.onblur = null; t.area.remove();
   settle(); show(); renderPanel(); overlay();
 }
