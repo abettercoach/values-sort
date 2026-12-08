@@ -254,7 +254,7 @@ function renderGrid() {
     t.setAttribute("role", "button"); t.setAttribute("aria-label", v.word + (v.hidden ? " (hidden)" : ""));
     const face = ed.faces.get(cardOf(v));
     if (face && face.sig === faceSig(v)) { t.append(face.canvas); t.classList.add("printed"); }
-    if (v.hidden || (v.locked && ed.live)) t.append(el("div", "hid", [v.hidden && "hidden", v.locked && ed.live && "locked"].filter(Boolean).join(" · ")));
+    t.append(el("div", "vword", v.word)); // its word, under it
     t.append(tileButtons(v));
     wireTile(t, v.id);
     ed.tiles.set(v.id, t);
@@ -414,12 +414,17 @@ function tileButtons(v) {
   };
   // Edited together: the creator locks and unlocks cards; the others can't remove any, nor change a locked one.
   const editor = isEditor(), locked = lockedForMe(v);
+  // What's on (hidden, locked) is shown on the button that turns it off, pinned: it stays when the
+  // others go. The two sit last, at the row's right end, so they don't move as the others come and go.
+  const on = (x) => { x.classList.add("on"); return x; };
+  const sign = (kind, title) => { const x = el("span", "tbtn on sign"); x.innerHTML = TILE_ICONS[kind]; x.title = title; return x; }; // on, but not yours to change
   row.append(...[
     !locked && b("edit", "edit card", () => editCard(v.id)),
-    !locked && (v.hidden ? b("show", "show in play", () => toggleHidden(v)) : b("hide", "hide in play", () => toggleHidden(v))),
     b("duplicate", "duplicate", () => duplicateValue(v)),
-    ed.live && ed.role === "owner" && (v.locked ? b("unlock", "unlock: the others can edit it", () => toggleLocked(v)) : b("lock", "lock: only you can edit it", () => toggleLocked(v))),
     !editor && b("remove", "remove from deck", () => removeValue(v)),
+    !locked ? (v.hidden ? on(b("show", "hidden in play: show it", () => toggleHidden(v))) : b("hide", "hide in play", () => toggleHidden(v))) : v.hidden && sign("show", "hidden in play"),
+    ed.live && ed.role === "owner" ? (v.locked ? on(b("unlock", "locked: unlock it, so the others can edit it", () => toggleLocked(v))) : b("lock", "lock: only you can edit it", () => toggleLocked(v)))
+      : ed.live && v.locked && sign("lock", "locked: only the deck's creator can edit it"),
   ].filter(Boolean));
   return row;
 }

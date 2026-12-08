@@ -132,19 +132,25 @@
   @media (hover: hover) { .vcard:not(.ghost):hover { transform: translateY(-10px) rotate(-3deg); outline: 3px solid var(--ink); } }
   .vcard.sel { outline: 3px solid var(--ink); }
   .vcard.hidden canvas { opacity: 0.35; }
-  .vcard .hid { position: absolute; top: calc(100% + 6px); left: 0; right: 0; text-align: center; font: 600 10px/1 "IBM Plex Mono", monospace; letter-spacing: 1.5px; text-transform: uppercase; color: var(--quiet); }
+  .vcard .vword { position: absolute; top: calc(100% + 7px); left: 0; right: 0; text-align: center; font: 500 11px/1.2 "IBM Plex Mono", monospace; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vcard.hidden .vword { color: var(--quiet); }
   .vcard.ghost { outline: 1.5px solid #0004; transform: none; }
-  .vcard.ghost canvas, .vcard.ghost .hid { visibility: hidden; }
+  .vcard.ghost canvas, .vcard.ghost .vword { visibility: hidden; }
   /* A value tile's buttons, on its top edge on hover; the instruction cards' × in the same style. */
   .vcard.held { transform: translateY(-10px) rotate(-3deg); outline: 3px solid var(--ink); transition: none; }
-  .vcard.held .tbtns { opacity: 1; pointer-events: auto; }
-  .vcard .tbtns { position: absolute; top: -12px; right: -10px; z-index: 2; display: flex; gap: 5px; opacity: 0; transition: opacity 0.12s; pointer-events: none; }
-  .vcard:hover .tbtns, .vcard:focus-within .tbtns { opacity: 1; pointer-events: auto; }
+
+  .vcard .tbtns { position: absolute; top: -12px; right: -10px; z-index: 2; display: flex; gap: 5px; }
+  /* Off unless hovered (or focused, or held); what's on (.on) stays, pinned. */
+  .vcard .tbtn:not(.on) { opacity: 0; pointer-events: none; transition: opacity 0.12s; }
+  .vcard:hover .tbtn, .vcard:focus-within .tbtn, .vcard.held .tbtn { opacity: 1; pointer-events: auto; }
+  .tbtn.on { background: var(--black); color: var(--paper); }
+  .tbtn.on:hover { background: var(--paper); color: var(--black); }
+  .tbtn.sign, .tbtn.sign:hover { cursor: default; background: var(--black); color: var(--paper); }
   .vcard.ghost .tbtns, .vfloat .tbtns { display: none; }
   .tbtn { width: 26px; height: 26px; border-radius: 50%; border: 0; padding: 0; background: var(--paper); color: var(--black); box-shadow: 0 0 0 1.5px var(--black); cursor: pointer; display: grid; place-items: center; }
   .tbtn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .tbtn:hover { background: var(--black); color: var(--paper); }
-  .vcard.locked .hid { color: var(--ink); }
+
   .tbtn.remove:hover { background: #c8452f; color: var(--paper); box-shadow: 0 0 0 1.5px #c8452f; }
   .vfloat { position: fixed; left: 0; top: 0; width: var(--tile); height: var(--tile); z-index: 10; pointer-events: none; outline: 3px solid var(--ink); border-radius: 3px; box-shadow: 0 14px 30px #0003; }
   #dropbar { position: absolute; width: 4px; background: var(--ink); border-radius: 2px; pointer-events: none; }
