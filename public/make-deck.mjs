@@ -729,7 +729,7 @@ $("deck-play").onclick = () => {
   // Your deck plays alone, from this browser (play.js ?try=); a public one on its own board.
   // Edited together: everyone plays it on its own board.
   if (ed.live && ed.publicId) { const m = findMine(ed.lid); return void window.open(editorsBoard(ed.publicId, m.editor ? m.key : m.editKey), "board-" + ed.publicId); }
-  const runs = window.RISO_RUNS ? "engine=runs" : ""; // the side build, carried to the board
+  const runs = window.RISO_RUNS ? "" : "engine=beta"; // the older engine, if chosen, carried to the board
   window.open(ed.mine ? `/play/default?try=${encodeURIComponent(ed.lid)}${runs && "&" + runs}` : `/play/${encodeURIComponent(ed.publicId)}${runs && "?" + runs}`, "_blank");
 };
 

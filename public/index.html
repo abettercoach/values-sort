@@ -240,9 +240,9 @@
 <script src="p5-quiet.js"></script>
 <script src="p5.min.js"></script>
 <script>
-  // The riso press: riso.strands 0.2.0-beta.5, or with ?engine=runs its side release 0.3.0-runs.1 to try
-  // (riso-strands-runs/: placements kept as separations and composited each frame). Prototype.
-  window.RISO_RUNS = new URLSearchParams(location.search).get("engine") === "runs";
+  // The riso press: riso.strands' side release 0.3.0-runs.9 (riso-strands-runs/: placements kept as
+  // separations and composited each frame), or with ?engine=beta riso.strands 0.2.0-beta.5, to compare.
+  window.RISO_RUNS = new URLSearchParams(location.search).get("engine") !== "beta";
   const risoDir = window.RISO_RUNS ? "riso-strands-runs/" : "";
   document.write(`<script src="${risoDir}riso-strands.js"><\/script><script src="${risoDir}riso-strands-artwork.js"><\/script>`);
 </script>
