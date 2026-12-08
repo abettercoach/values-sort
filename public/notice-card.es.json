@@ -1,0 +1,96 @@
+{
+  "schema": "values-sort-deck",
+  "version": 0,
+  "name": "notice card",
+  "line": "the card in the corner: who can see the board",
+  "language": "es",
+  "press": {
+    "inks": [
+      "black",
+      "black",
+      "black",
+      "black"
+    ],
+    "paper": "natural",
+    "screens": [
+      "dot",
+      "line",
+      "grain",
+      "dot"
+    ],
+    "drums": [
+      {
+        "lpi": 28,
+        "angle": 45,
+        "density": 1
+      },
+      {
+        "lpi": 28,
+        "angle": 15,
+        "density": 1
+      },
+      {
+        "lpi": 28,
+        "angle": 0,
+        "density": 1
+      },
+      {
+        "lpi": 28,
+        "angle": 75,
+        "density": 1
+      }
+    ],
+    "texture": {
+      "edges": 1,
+      "tooth": 0.35,
+      "registration": 0.25,
+      "boil": "subtle"
+    }
+  },
+  "cover": null,
+  "instructions": [
+    {
+      "blocks": [
+        {
+          "type": "text",
+          "text": "este tablero es público.",
+          "bold": [
+            [
+              16,
+              23
+            ]
+          ],
+          "font": "heading",
+          "size": "xsmall"
+        },
+        {
+          "type": "text",
+          "text": "si otras personas se unen a este tablero, podrán ver tu tirada de tarjetas de valores, y tú verás la suya.",
+          "space": "small",
+          "size": "small"
+        },
+        {
+          "type": "text",
+          "text": "pero tu identidad seguirá siendo anónima.",
+          "space": "small",
+          "size": "xsmall",
+          "font": "heading"
+        },
+        {
+          "type": "text",
+          "text": "te animamos a compartir en comunidad, pero \npuedes hacer tu propio mazo privado.",
+          "size": "xsmall",
+          "space": "small"
+        }
+      ],
+      "tips": [],
+      "links": [
+        {
+          "phrase": "hacer tu propio mazo privado",
+          "url": "/make"
+        }
+      ]
+    }
+  ],
+  "values": []
+}

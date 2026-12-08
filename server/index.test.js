@@ -31,6 +31,13 @@ test("serves the landing page with no-referrer and no caching", async () => {
   assert.equal(r.headers["cache-control"], "no-cache");
 });
 
+test("serves the deck maker at /make", async () => {
+  const r = await get("/make");
+  assert.equal(r.status, 200);
+  assert.match(r.headers["content-type"], /text\/html/);
+  assert.match(r.body, /deck maker/);
+});
+
 test("serves JS, JSON and fonts with the right types", async () => {
   assert.match((await get("/play.js")).headers["content-type"], /text\/javascript/);
   assert.match((await get("/cards.json")).headers["content-type"], /application\/json/);
@@ -56,6 +63,16 @@ test("health check", async () => {
 
 test("refuses paths outside public/", async () => {
   for (const p of ["/../package.json", "/%2e%2e/package.json", "/fonts/../../package.json", "/..%2fserver/index.js"]) {
+    assert.equal((await get(p)).status, 404, p);
+  }
+});
+
+test("a deck's board is the game's page; an unknown deck is not found", async () => {
+  const r = await get("/play/default");
+  assert.equal(r.status, 200);
+  assert.match(r.headers["content-type"], /text\/html/);
+  assert.match(r.body, /<base href="\/">/); // so the page's files load from the site's root
+  for (const p of ["/play/nope", "/play/", "/play/default/", "/play/default.json", "/play/Default"]) {
     assert.equal((await get(p)).status, 404, p);
   }
 });

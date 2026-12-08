@@ -1,0 +1,102 @@
+{
+  "schema": "values-sort-deck",
+  "version": 0,
+  "name": "built-in cards",
+  "line": "las tarjetas de instrucciones con las que termina cada mazo",
+  "language": "es",
+  "press": {
+    "inks": [
+      "black",
+      "black",
+      "black",
+      "black"
+    ],
+    "paper": "natural",
+    "screens": [
+      "dot",
+      "line",
+      "grain",
+      "dot"
+    ],
+    "drums": [
+      {
+        "lpi": 28,
+        "angle": 45,
+        "density": 1
+      },
+      {
+        "lpi": 28,
+        "angle": 15,
+        "density": 1
+      },
+      {
+        "lpi": 28,
+        "angle": 0,
+        "density": 1
+      },
+      {
+        "lpi": 28,
+        "angle": 75,
+        "density": 1
+      }
+    ],
+    "texture": {
+      "edges": 1,
+      "tooth": 0.35,
+      "registration": 0.25,
+      "boil": "subtle"
+    }
+  },
+  "cover": null,
+  "instructions": [
+    {
+      "headingSize": "small",
+      "headingAlign": "right",
+      "place": "bottom",
+      "blocks": [
+        {
+          "type": "text",
+          "text": "hecho con",
+          "size": "xsmall",
+          "align": "right",
+          "space": "large"
+        },
+        {
+          "type": "text",
+          "text": "pressing values",
+          "size": "small",
+          "align": "right",
+          "space": "none",
+          "font": "heading"
+        },
+        {
+          "type": "text",
+          "text": "una herramienta interactiva de coaching de",
+          "size": "xsmall",
+          "align": "right",
+          "space": "small"
+        },
+        {
+          "type": "text",
+          "text": "abetter way",
+          "size": "xsmall",
+          "align": "right",
+          "space": "none",
+          "font": "display"
+        }
+      ],
+      "tips": [],
+      "links": [
+        {
+          "phrase": "pressing values",
+          "url": "https://abetter.org"
+        },
+        {
+          "phrase": "abetter way",
+          "url": "https://abetter.org"
+        }
+      ]
+    }
+  ],
+  "values": []
+}

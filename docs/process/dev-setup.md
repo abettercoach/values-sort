@@ -46,6 +46,8 @@ Everything the dev environment needs is pinned in the repo: tool versions (`mise
    just setup
    just check
    ```
+   `just setup` also downloads the headless Chromium the browser tests use (`just test-browser`,
+   part of `just check`), into `~/Library/Caches/ms-playwright`.
 
 Check: `mise doctor` should report no problems, and `gh auth status` (inside the repo) should
 show the token.

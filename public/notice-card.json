@@ -1,0 +1,96 @@
+{
+  "schema": "values-sort-deck",
+  "version": 0,
+  "name": "notice card",
+  "line": "the card in the corner: who can see the board",
+  "language": "en",
+  "press": {
+    "inks": [
+      "black",
+      "black",
+      "black",
+      "black"
+    ],
+    "paper": "natural",
+    "screens": [
+      "dot",
+      "line",
+      "grain",
+      "dot"
+    ],
+    "drums": [
+      {
+        "lpi": 28,
+        "angle": 45,
+        "density": 1
+      },
+      {
+        "lpi": 28,
+        "angle": 15,
+        "density": 1
+      },
+      {
+        "lpi": 28,
+        "angle": 0,
+        "density": 1
+      },
+      {
+        "lpi": 28,
+        "angle": 75,
+        "density": 1
+      }
+    ],
+    "texture": {
+      "edges": 1,
+      "tooth": 0.35,
+      "registration": 0.25,
+      "boil": "subtle"
+    }
+  },
+  "cover": null,
+  "instructions": [
+    {
+      "blocks": [
+        {
+          "type": "text",
+          "text": "this board is public.",
+          "bold": [
+            [
+              14,
+              20
+            ]
+          ],
+          "font": "heading",
+          "size": "xsmall"
+        },
+        {
+          "type": "text",
+          "text": "if and when other people join this board, they'll be able to see your value card spread, and you'll see theirs.",
+          "space": "small",
+          "size": "small"
+        },
+        {
+          "type": "text",
+          "text": "but your identity will remain anonymous.",
+          "space": "small",
+          "size": "xsmall",
+          "font": "heading"
+        },
+        {
+          "type": "text",
+          "text": "we encourage community sharing,  but \nyou can make your own private deck.",
+          "size": "xsmall",
+          "space": "small"
+        }
+      ],
+      "tips": [],
+      "links": [
+        {
+          "phrase": "make your own private deck",
+          "url": "/make"
+        }
+      ]
+    }
+  ],
+  "values": []
+}

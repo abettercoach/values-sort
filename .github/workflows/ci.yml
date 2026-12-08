@@ -18,5 +18,6 @@ jobs:
         with:
           persist-credentials: false
       - uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
-      - run: just setup
-      - run: just check
+      # No browser tests here: they run locally (`just check`), not on CI.
+      - run: npm ci --no-fund --no-audit
+      - run: just check-ci
