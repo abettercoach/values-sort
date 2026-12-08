@@ -64,6 +64,7 @@ export async function openEditor(hooks, target, opts = {}) {
 export const editorOpen = () => !$("editor").hidden;
 
 function close() {
+  stopTyping();
   settle();
   $("editor").hidden = true;
   document.body.classList.remove("in-editor");
@@ -74,6 +75,7 @@ function close() {
 
 function go(target) {
   if (target !== st.target && st.hooks.locked?.(target)) { if (!st.target) close(); return; } // someone else has it open
+  stopTyping();
   settle();
   st.hooks.at?.(target);
   st.target = target;
@@ -414,12 +416,13 @@ function down(e) {
   const h = e.target.dataset?.h;
   if (h === "rotate") { drag = startRotate(p); return; }
   if (h?.[0] === "s") { drag = startScale(+h[1]); return; }
-  if (h) { drag = startResize(h); return; }
+  if (h) { drag = startResize(h, p, e.altKey); return; }
   const r = hitAt(p.x, p.y), deep = (e.metaKey || e.ctrlKey) && r?.path?.length > 1; // ⌘-click: straight to what's inside groups
   if (deep) st.scope = r.path.length > 2 ? r.path.slice(0, -1) : null;
   const path = deep ? r.path : pick(r?.path);
   if (!path) { drag = { kind: "marquee", x0: p.x, y0: p.y, x: p.x, y: p.y, add: e.shiftKey }; return; }
   if (e.shiftKey) { select([path], true); drag = null; return; }
+  const wasSel = st.sel.length === 1 && key(st.sel[0]) === key(path);
   if (!inSel(r.path)) select([path]);
   let dup = false;
   if (e.altKey) { // option: the move takes copies, left where they were
@@ -428,7 +431,7 @@ function down(e) {
     st.scope = null; st.sel = copies; dup = true;
     renderPanel();
   }
-  drag = { kind: "move", x0: p.x, y0: p.y, moved: false, dup, applied: { x: 0, y: 0 }, box: selBox(), targets: snapTargets() };
+  drag = { kind: "move", x0: p.x, y0: p.y, moved: false, dup, wasSel, applied: { x: 0, y: 0 }, box: selBox(), targets: snapTargets() };
 }
 function move(e) {
   const p = local(e);
@@ -454,21 +457,118 @@ function move(e) {
   if (drag.kind === "fit") { fitTo(drag, p, e.shiftKey); return; }
   if (drag.kind === "resize") resizeTo(drag, p, e.shiftKey);
 }
-function up() {
+function up(e) {
   const d = drag;
   drag = null; guides = []; angleNote = null; drawBox = null;
   $("e-over").classList.remove("panning");
   if (d?.kind === "draw") { create(d); return; }
   if (d?.kind === "marquee") { finishMarquee(d); return; }
   if (d?.kind === "move" && d.dup && !d.moved) edit(() => selObjs().forEach((o) => E.moveBy(o, 10, 10)), true); // option-click: a copy, just beside
+  // A click on a text that was already the one selected: typing in it, the caret at its end.
+  if (d?.kind === "move" && !d.moved && !d.dup && d.wasSel && st.sel.length === 1 && E.at(st.cur, st.sel[0])?.type === "text") { startTyping(st.sel[0], e ? { x: e.clientX, y: e.clientY } : "end"); return; }
   settle(); renderPanel(); overlay();
 }
 function dbl(e) {
+  // Its first click already opened the text for typing: the word there, selected.
+  if (typing) { const a = typing.area, [s0, s1] = wordAt(a.value, caretAt(a, e.clientX, e.clientY)); a.focus(); a.setSelectionRange(s0, s1); return; }
   const p = local(e), r = hitAt(p.x, p.y);
   if (!r) return;
   const path = pick(r.path), o = path && E.at(st.cur, path);
   if (o?.type === "group" && r.path.length > path.length) { st.scope = path; select([r.path.slice(0, path.length + 1)]); return; }
-  if (o?.type === "text") { setTab("style"); const t = $("e-panel").querySelector("textarea"); t?.focus(); t?.select(); }
+  if (o?.type === "text") startTyping(path, { x: e.clientX, y: e.clientY, word: true }); // the word double-clicked, selected
+}
+
+// ---- typing on the card ---------------------------------------------------------------------------
+// A text box being typed in: a real text field laid exactly over it, in its font, size, spacing,
+// alignment and ink, so the caret, arrow keys, selecting, copy and paste and undo are the browser's own.
+// The printed text steps aside meanwhile, and comes back when you're done (Escape, or a click elsewhere):
+// one undo step for all of it.
+
+let typing = null; // { path, o, area }
+/** The ink a text prints in, as a colour on screen. */
+function textInk(o) {
+  const amounts = o.inks ?? st.cur.swatches?.[o.swatch]?.inks ?? { 0: 1 };
+  const [drum, a] = Object.entries(amounts).sort((x, y) => y[1] - x[1])[0] ?? ["0", 1];
+  const hex = riso.inks[st.hooks.deck.press.inks[+drum]]?.hex ?? "#1d1c1a";
+  return a < 1 ? `color-mix(in srgb, ${hex} ${Math.round(a * 100)}%, transparent)` : hex;
+}
+/** Where in a text field a point on the page falls (the field may be turned): the letter's index. Measured
+ *  on an unturned copy of the field, letter by letter. */
+function caretAt(area, cx, cy) {
+  const r = typing?.box;
+  if (!r) return area.value.length;
+  const sheet = $("e-sheet").getBoundingClientRect(), px = cx - sheet.left - r.x, py = cy - sheet.top - r.y;
+  const c = Math.cos(-r.turn), sn = Math.sin(-r.turn), lx = px * c - py * sn, ly = px * sn + py * c;
+  const cs = getComputedStyle(area), m = el("div");
+  for (const k of ["font", "letterSpacing", "textTransform", "textAlign", "padding", "lineHeight", "whiteSpace", "overflowWrap", "boxSizing"]) m.style[k] = cs[k];
+  Object.assign(m.style, { position: "absolute", left: "0", top: "0", width: r.w + "px", visibility: "hidden" });
+  const spans = [...area.value].map((ch) => { const sp = el("span", null, ch); m.append(sp); return sp; });
+  m.append(el("span", null, "\u200b"));
+  $("e-sheet").append(m);
+  const base = m.getBoundingClientRect();
+  let best = area.value.length, bestD = Infinity;
+  spans.forEach((sp, i) => {
+    const b = sp.getBoundingClientRect(), x0 = b.left - base.left, y0 = b.top - base.top;
+    if (ly < y0 - 2 || ly > y0 + b.height + 2) return; // another line
+    for (const [x, at] of [[x0, i], [x0 + b.width, i + 1]]) { const d = Math.abs(lx - x); if (d < bestD) { bestD = d; best = at; } }
+  });
+  if (bestD === Infinity) { // above or below every line: its start or end
+    best = ly < 0 ? 0 : area.value.length;
+  }
+  m.remove();
+  return best;
+}
+/** The word round letter `i`: [start, end]. */
+function wordAt(text, i) {
+  let a = i, b = i;
+  while (a > 0 && /[\p{L}\p{N}'’-]/u.test(text[a - 1])) a--;
+  while (b < text.length && /[\p{L}\p{N}'’-]/u.test(text[b])) b++;
+  return [a, b];
+}
+/** Starts typing in the text at `path`: everything in it selected ("all"), or the caret where the
+ *  pointer is ({ x, y } on the page; word: the word there selected, as a double-click does). */
+function startTyping(path, caret = "all") {
+  stopTyping();
+  const o = E.at(st.cur, path);
+  if (o?.type !== "text" || isIns()) return;
+  select([path]);
+  const cs = pressCorners(path);
+  if (!cs) return;
+  const [a, b, , d] = cs, w = Math.hypot(b[0] - a[0], b[1] - a[1]), h = Math.hypot(d[0] - a[0], d[1] - a[1]);
+  const k = w / (o.w || w), turn = Math.atan2(b[1] - a[1], b[0] - a[0]);
+  const area = el("textarea", "e-typing");
+  area.value = o.text; area.maxLength = C.TEXT_MAX; area.spellcheck = false;
+  area.setAttribute("aria-label", "Text on the card");
+  Object.assign(area.style, {
+    left: a[0] + "px", top: a[1] + "px", width: w + "px", height: h + "px", transform: `rotate(${turn}rad)`,
+    font: `${o.italic ? "italic " : ""}${o.weight ?? 400} ${(o.size ?? 16) * k}px/${o.leading ?? 1.2} "${o.font ?? "Space Grotesk"}", sans-serif`,
+    letterSpacing: (o.tracking ?? 0) * k + "px", textTransform: o.caps ? "uppercase" : "none", textAlign: o.align ?? "left",
+    padding: (o.inset ?? 0) * k + "px", color: textInk(o), caretColor: textInk(o),
+  });
+  area.oninput = () => edit((c) => { const t = E.at(c, path); if (t) t.text = area.value; }, true);
+  area.onblur = () => stopTyping();
+  area.addEventListener("pointerdown", (e) => e.stopPropagation());
+  st.hidden.add(o); show();
+  typing = { path, o, area, box: { x: a[0], y: a[1], w, turn } };
+  area.addEventListener("dblclick", (e) => { const [s0, s1] = wordAt(area.value, caretAt(area, e.clientX, e.clientY)); area.setSelectionRange(s0, s1); });
+  $("e-sheet").append(area);
+  area.focus();
+  if (caret === "all") area.select();
+  else if (caret === "end") area.setSelectionRange(area.value.length, area.value.length);
+  else {
+    const i = caretAt(area, caret.x, caret.y), [s0, s1] = caret.word ? wordAt(area.value, i) : [i, i];
+    area.setSelectionRange(s0, s1);
+  }
+  overlay();
+}
+/** Done typing: the text prints again, and the panel shows it. */
+function stopTyping() {
+  if (!typing) return;
+  const t = typing;
+  typing = null;
+  st.hidden.delete(t.o);
+  t.area.onblur = null; t.area.remove();
+  settle(); show(); renderPanel(); overlay();
 }
 /** A marquee picks what it touches in the list you're in; a click on nothing lets go of all. */
 function finishMarquee(d) {
@@ -518,17 +618,20 @@ function snap(b, dx, dy, t) {
 }
 
 // A drag keeps paths, not objects: a refused change swaps the card for a copy.
-function startResize(h) {
+/** A corner (or a line's end) pressed: on a text, its box grows or shrinks and the lines wrap again, the type
+ *  as it is; with option, the type scales instead (fitTo). The corner keeps its distance from the pointer. */
+function startResize(h, p, alt = false) {
   const path = st.sel[0];
   if (h[0] === "p") return { kind: "resize", path, end: +h[1] };
-  const o = E.at(st.cur, path), ink = o?.type === "text" && inkRect(o);
+  const o = E.at(st.cur, path), ink = o?.type === "text" && alt && inkRect(o);
   if (ink) return { kind: "fit", path, i: +h[1], ink, from: structuredClone(o) };
-  const cs = pressCorners(path).map((c) => unit({ x: c[0], y: c[1] }));
-  return { kind: "resize", path, fixed: cs[(+h[1] + 2) % 4], from: structuredClone(E.at(st.cur, path)) };
+  const cs = pressCorners(path).map((c) => unit({ x: c[0], y: c[1] })), at = unit(p), g = cs[+h[1]];
+  return { kind: "resize", path, fixed: cs[(+h[1] + 2) % 4], off: { x: g.x - at.x, y: g.y - at.y }, from: structuredClone(E.at(st.cur, path)) };
 }
 /** Resizing one shape; shift keeps its shape. */
 function resizeTo(d, p, keepRatio) {
   const u = unit(p);
+  if (d.off) { u.x += d.off.x; u.y += d.off.y; }
   u.x = r2(u.x); u.y = r2(u.y);
   edit(() => {
     const o = E.at(st.cur, d.path);
@@ -611,7 +714,7 @@ function create(d) {
   setTool("select");
   if (!path) return;
   select([path]);
-  if (tool === "text") { const t = $("e-panel").querySelector("textarea"); t?.focus(); t?.select(); }
+  if (tool === "text") startTyping(path);
 }
 
 function setTool(t) {
@@ -967,6 +1070,7 @@ function keydown(e) {
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") { step(e.key === "ArrowLeft" ? -1 : 1); e.preventDefault(); }
     return;
   }
+  if (e.key === "Enter" && st.sel.length === 1 && E.at(st.cur, st.sel[0])?.type === "text") { startTyping(st.sel[0]); e.preventDefault(); return; }
   if (mod && e.key.toLowerCase() === "g") { e.shiftKey ? doUngroup() : doGroup(); e.preventDefault(); return; }
   if (mod && e.key.toLowerCase() === "d" && st.sel.length) { duplicate(); e.preventDefault(); return; }
   if (mod && (e.key.toLowerCase() === "c" || e.key.toLowerCase() === "x") && st.sel.length) { copy(e.key.toLowerCase() === "x"); e.preventDefault(); return; }

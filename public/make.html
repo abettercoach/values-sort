@@ -223,6 +223,10 @@
   #e-zoom:hover { border-color: var(--paper); }
   #e-canvas canvas { display: block; }
   #e-over { position: absolute; inset: 0; touch-action: none; cursor: default; }
+  /* Typing on the card: a text field over the text box, in its type (make-editor.mjs startTyping). */
+  .e-typing { position: absolute; z-index: 3; transform-origin: 0 0; box-sizing: border-box; margin: 0; border: 0; resize: none; overflow: hidden;
+    background: transparent; outline: 1.5px dashed #2f7bff; outline-offset: 2px; white-space: pre-wrap; overflow-wrap: break-word; }
+  .e-typing::selection { background: #2f7bff55; }
   #e-over.drawing { cursor: crosshair; }
   #e-over.pan { cursor: grab; } #e-over.panning { cursor: grabbing; }
   #e-over .knob { fill: #fff; stroke: #2f7bff; stroke-width: 1.5; cursor: grab; }
