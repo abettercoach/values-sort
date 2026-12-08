@@ -281,7 +281,10 @@ function assemble() {
   for (const [peer, o] of G2.others) (o.memos || []).forEach((sh, k) => { const c = memoInstance(peer + ":memo:" + k), [gx, gy] = o.group?.memos.has(k) ? o.group.d : [0, 0]; c.shape = sh; c.mine = false; placeMemo(c, sh[0] + MEMO / 2 + gx, sh[1] + MEMO / 2 + gy, MEMO, sh[2]); list.push(c.proxy); memoLive.add(c); });
   for (const m of myMemos().slice().sort((a, b) => (a.z || 0) - (b.z || 0))) {
     if (G2.drag?.m === m) continue;
-    const c = memoInstance("me:memo:" + m.id), [gx, gy] = groupShift(null, m); c.m = m; c.mine = true; placeMemo(c, m.x + MEMO / 2 + gx, m.y + MEMO / 2 + gy, MEMO, m.rot || 0); list.push(c.proxy); memoLive.add(c);
+    const c = memoInstance("me:memo:" + m.id); let [gx, gy] = groupShift(null, m); c.m = m; c.mine = true;
+    const mg = G2.memoGlides.get(m);
+    if (mg) { const t = easeOut(Math.min(1, (performance.now() - mg.at) / GLIDE_MS)); gx += (mg.from[0] - (m.x + MEMO / 2)) * (1 - t); gy += (mg.from[1] - (m.y + MEMO / 2)) * (1 - t); } // moving with a spread
+    placeMemo(c, m.x + MEMO / 2 + gx, m.y + MEMO / 2 + gy, MEMO, m.rot || 0); list.push(c.proxy); memoLive.add(c);
   }
   for (const [k, c] of G2.memoInst) if (!memoLive.has(c) && c !== G2.drag?.mc && k !== "fly:memo") G2.memoInst.delete(k);
   // Cards no longer shown leave the board.
@@ -854,19 +857,25 @@ ov.addEventListener("pointerup", (e) => {
   if (d.kind === "ins" && !d.moved && d.link) { followLink(d.link); return; }
   if (d.kind === "ins" && !d.moved && d.tip) { togglePin(G2.itip?.tip === d.tip.tip ? G2.itip : d.tip); return; }
   if (d.kind === "ins") { G2.tipAt = null; assemble(); return; } // the tip comes back, placed afresh
-  if (d.kind === "new" && ART && d.intro0 > 0.5 && !((d.progress || 0) >= 0.5 && !onPile(e.clientX, e.clientY))) {
+  if (d.kind === "new" && ART && d.intro0 > 0.5 && d.moved && !((d.progress || 0) >= 0.5 && !onPile(e.clientX, e.clientY))) {
     showIntro(true); assemble(); return; // not far enough: the card goes back, the black comes back
   }
-  if (d.kind === "new" && ART && d.intro0 > 0.5) showIntro(false); // far enough: the rest of the way by itself
+  if (d.kind === "new" && ART && d.intro0 > 0.5) showIntro(false); // far enough, or a click: the rest of the way by itself
   if (d.kind === "new") {
     if (d.left && d.hold > 0) { backToDeck(d); save(); return; } // brought back: skipped, into the deck
-    const click = !d.moved && !(ART && d.intro0 > 0.5); // a click on the deck, on the board: it deals the card
+    const click = !d.moved; // a click on the deck (on the landing too, which it leaves): it deals the card
     if (!click && (!d.moved || onPile(e.clientX, e.clientY))) { assemble(); return; } // back onto the pile
     // Lands at its board size with a slight turn, like a card put down by hand.
     let s = CARD, cx = d.x + CARD * d.k / 2, cy = d.y + CARD * d.k / 2;
     if (click) {
+      // Leaving the landing, the view flies in: the card's spot and its way there are in the view being landed in.
+      // (Measured as the board will be: that view, the deck standing up in its corner.)
+      const cam = S.cam, intro = G2.intro;
+      if (G2.land) S.cam = G2.land.to;
+      G2.intro = 0;
       const p = pileGeom(), [fx, fy] = toWorld(p.cx, p.cy);
       [cx, cy] = dealSpot();
+      S.cam = cam; G2.intro = intro;
       d.rot = p.rot;
       G2.deal = { i: d.i, from: [fx, fy, p.s / CARD / S.cam.z], at: performance.now() }; dealSoon();
     } else if (G2.land) { // let go while the view flies in: where it was on screen, in the view being landed in
@@ -1079,19 +1088,21 @@ function intoDeck(j) {
 const GLIDE_MS = 620, SPREAD_STAGGER = 45, SPREAD_FADE_MS = 450;
 G2.glides = new Map(); // card → { from: [cx, cy, k, rot], at }: on its way to its place on the board
 G2.flies = []; // [{ i, c, from: [cx, cy, k, rot], at }]: put back, on its way into the deck
+G2.memoGlides = new Map(); // note → { from: [cx, cy], at }: moving with the cards in a spread (or put back)
 function glideSoon() {
   if (G2.glideLoop) return;
   G2.glideLoop = true;
   const step = () => {
     const now = performance.now();
     for (const [i, g] of G2.glides) if (now - g.at >= GLIDE_MS) G2.glides.delete(i);
+    for (const [m, g] of G2.memoGlides) if (now - g.at >= GLIDE_MS) G2.memoGlides.delete(m);
     G2.flies = G2.flies.filter((f) => now - f.at < FLY_MS);
     const fade = G2.spread && !G2.spread.waiting && now - G2.spread.kept < SPREAD_FADE_MS;
     if (G2.spread && !G2.spread.waiting && !fade) G2.spread = null;
     const cam = G2.camGlide;
     if (cam) { const t = Math.min(1, (now - cam.at) / GLIDE_MS), e = ease(t); S.cam = camAt([lerp(cam.from[0], cam.to[0], e), lerp(cam.from[1], cam.to[1], e)], cam.fromZ * Math.pow(cam.toZ / cam.fromZ, e)); cameraMoved(); if (t >= 1) G2.camGlide = null; }
     assemble();
-    if (G2.glides.size || G2.flies.length || fade || G2.camGlide) requestAnimationFrame(step); else G2.glideLoop = false;
+    if (G2.glides.size || G2.memoGlides.size || G2.flies.length || fade || G2.camGlide) requestAnimationFrame(step); else G2.glideLoop = false;
   };
   requestAnimationFrame(step);
 }
@@ -1107,7 +1118,7 @@ function glideCam(to, toZ) {
   G2.camGlide = { from: [S.cam.x + W / 2 / z, S.cam.y + H / 2 / z], fromZ: z, to, toZ, at: performance.now() };
   glideSoon();
 }
-const snapshot = () => ({ placed: JSON.parse(JSON.stringify(G2.me.placed)), order: [...G2.me.order], cam: { ...S.cam }, at: performance.now() });
+const snapshot = () => ({ placed: JSON.parse(JSON.stringify(G2.me.placed)), order: [...G2.me.order], memos: new Map(myMemos().map((m) => [m, [m.x, m.y]])), cam: { ...S.cam }, at: performance.now() });
 /** Whether a screen point is on the deck's place in the corner (with cards in it or not). */
 function onDeckSpot(sx, sy) { const p = pileGeom(), [lx, ly] = rotPt(sx, sy, p.cx, p.cy, -p.rot); return Math.abs(lx - p.cx) <= p.s / 2 && Math.abs(ly - p.cy) <= p.s / 2; }
 function spreadAll() {
@@ -1116,45 +1127,62 @@ function spreadAll() {
   // As things were before the double-click's two clicks dealt their cards.
   const before = G2.preDeal && performance.now() - G2.preDeal.at < 900 ? G2.preDeal : snapshot();
   G2.preDeal = null;
-  const cols = Math.max(1, Math.round(Math.sqrt((n * W) / H))), rows = Math.ceil(n / cols), step = CARD * 1.22, gw = cols * step, gh = rows * step;
+  const z = S.cam.z, now = performance.now();
+  // Yours already out, cards and notes, stay as you left them (together, if they have to move): [x, y, half-side].
   const out = Object.entries(G2.me.placed).map(([i, p]) => [Number(i), p.x + CARD / 2, p.y + CARD / 2]);
-  const z = S.cam.z, mid = out.length ? [out.reduce((a, q) => a + q[1], 0) / out.length, out.reduce((a, q) => a + q[2], 0) / out.length] : [S.cam.x + W / 2 / z, S.cam.y + H / 2 / z];
-  // What it mustn't cover: other people's cards and notes, and your notes.
-  const things = [];
-  for (const [, o] of G2.others) { for (const [, x, y] of o.cards || []) things.push([x + CARD / 2, y + CARD / 2, CARD / 2]); for (const sh of o.memos || []) things.push([sh[0] + MEMO / 2, sh[1] + MEMO / 2, MEMO / 2]); }
-  for (const m of myMemos()) things.push([m.x + MEMO / 2, m.y + MEMO / 2, MEMO / 2]);
-  const room = (c) => things.every(([x, y, h]) => Math.abs(x - c[0]) > gw / 2 + h + CARD * 0.2 || Math.abs(y - c[1]) > gh / 2 + h + CARD * 0.2);
+  const notes = myMemos().map((m) => [m, m.x + MEMO / 2, m.y + MEMO / 2]);
+  const kept = [...out.map(([, x, y]) => [x, y, CARD / 2]), ...notes.map(([, x, y]) => [x, y, MEMO / 2])];
+  const mid = kept.length ? [kept.reduce((a, q) => a + q[0], 0) / kept.length, kept.reduce((a, q) => a + q[1], 0) / kept.length] : [S.cam.x + W / 2 / z, S.cam.y + H / 2 / z];
+  // Other people's cards and notes: never covered.
+  const theirs = [];
+  for (const [, o] of G2.others) { for (const [, x, y] of o.cards || []) theirs.push([x + CARD / 2, y + CARD / 2, CARD / 2]); for (const sh of o.memos || []) theirs.push([sh[0] + MEMO / 2, sh[1] + MEMO / 2, MEMO / 2]); }
+  // How far the whole collection reaches from its middle: what's out already, and the new cards round it.
+  const reach = Math.max(0, ...kept.map(([x, y, h]) => Math.hypot(x - mid[0], y - mid[1]) + h)) + Math.sqrt(remaining().length) * CARD * 0.75 + CARD;
+  const clear = (c) => theirs.every(([x, y, h]) => Math.hypot(x - c[0], y - c[1]) > reach + h);
+  // No room among other people's things: everything moves together to the nearest place that has it.
   let at = mid;
-  if (!room(mid)) {
+  if (!clear(mid)) {
     let best = null;
-    for (let r = 1; r <= 60 && !best; r++) for (let a = -r; a <= r; a++) for (const [dx, dy] of [[a, -r], [a, r], [-r, a], [r, a]]) {
-      const c = [mid[0] + dx * step, mid[1] + dy * step];
-      if (room(c) && (!best || Math.hypot(c[0] - mid[0], c[1] - mid[1]) < Math.hypot(best[0] - mid[0], best[1] - mid[1]))) best = c;
+    for (let r = 1; r <= 80 && !best; r++) for (let k = 0, m = 8 * r; k < m; k++) {
+      const t = (k / m) * 2 * Math.PI, c = [mid[0] + Math.cos(t) * r * CARD, mid[1] + Math.sin(t) * r * CARD];
+      if (clear(c)) { best = c; break; }
     }
     at = best || mid;
   }
-  // Its places, row by row; a short last row centred.
-  const slots = [];
-  for (let k = 0; k < n; k++) {
-    const r = Math.floor(k / cols), inRow = r === rows - 1 ? n - r * cols : cols, c = k % cols;
-    slots.push([at[0] - gw / 2 + (c + 0.5 + (cols - inRow) / 2) * step, at[1] - gh / 2 + (r + 0.5) * step]);
-  }
-  const taken = new Set(), place = {};
-  const nearest = (x, y) => { let b = -1; slots.forEach((q, k) => { if (!taken.has(k) && (b < 0 || Math.hypot(q[0] - x, q[1] - y) < Math.hypot(slots[b][0] - x, slots[b][1] - y))) b = k; }); taken.add(b); return slots[b]; };
-  // The cards that were out keep their arrangement: the ones nearest its middle choose first.
-  for (const [i, x, y] of out.slice().sort((a, b) => Math.hypot(a[1] - mid[0], a[2] - mid[1]) - Math.hypot(b[1] - mid[0], b[2] - mid[1]))) place[i] = nearest(x - mid[0] + at[0], y - mid[1] + at[1]);
-  const deck = remaining(), free = slots.map((_, k) => k).filter((k) => !taken.has(k));
-  deck.forEach((i, j) => { place[i] = slots[free[j]]; });
-  // Off they go: the cards that were out glide over, the deck's deal out one after another.
-  const p = pileGeom(), [px, py] = sw2w(p.cx, p.cy), pk = p.s / CARD / z, now = performance.now();
+  const dx = at[0] - mid[0], dy = at[1] - mid[1];
+  // The deck's cards, one at a time, each at the free spot nearest the middle: a loose round collection,
+  // like dominoes on a table, every card in its own place, slightly turned.
+  const taken = [...kept.map(([x, y, h]) => [x + dx, y + dy, h]), ...theirs], gap = CARD * 0.1, place = {};
+  const free = (x, y) => taken.every(([tx, ty, h]) => Math.abs(tx - x) > CARD / 2 + h + gap || Math.abs(ty - y) > CARD / 2 + h + gap);
+  const spot = () => {
+    const turn = Math.random() * 2 * Math.PI;
+    for (let r = 0; r <= 200; r++) {
+      const rad = r * CARD * 0.18, m = Math.max(1, Math.round((2 * Math.PI * rad) / (CARD * 0.25)));
+      for (let k = 0; k < m; k++) {
+        const t = turn + (k / m) * 2 * Math.PI, x = at[0] + Math.cos(t) * rad + (Math.random() - 0.5) * CARD * 0.08, y = at[1] + Math.sin(t) * rad + (Math.random() - 0.5) * CARD * 0.08;
+        if (free(x, y)) return [x, y];
+      }
+    }
+    return [at[0], at[1]];
+  };
+  const deck = remaining();
+  for (const i of deck) { const c = spot(); place[i] = c; taken.push([c[0], c[1], CARD / 2]); }
+  // Off they go: what was out glides over (if it moved), the deck's deal out one after another.
+  const p = pileGeom(), [px, py] = sw2w(p.cx, p.cy), pk = p.s / CARD / z;
   let top = topZ();
-  for (const [i, x, y] of out) { const pl = G2.me.placed[i]; G2.glides.set(i, { from: [x, y, 1, pl.rot || 0], at: now }); const [cx, cy] = place[i]; pl.x = Math.round(cx - CARD / 2); pl.y = Math.round(cy - CARD / 2); }
+  if (dx || dy) {
+    for (const [i, x, y] of out) { const pl = G2.me.placed[i]; G2.glides.set(i, { from: [x, y, 1, pl.rot || 0], at: now }); pl.x = Math.round(pl.x + dx); pl.y = Math.round(pl.y + dy); }
+    for (const [m, x, y] of notes) { G2.memoGlides.set(m, { from: [x, y], at: now }); m.x = Math.round(m.x + dx); m.y = Math.round(m.y + dy); }
+  }
   deck.forEach((i, j) => { const [cx, cy] = place[i]; G2.me.placed[i] = { x: Math.round(cx - CARD / 2), y: Math.round(cy - CARD / 2), rot: TILT(), z: top++ }; G2.glides.set(i, { from: [px, py, pk, p.rot], at: now + j * SPREAD_STAGGER }); });
   G2.deal = null; G2.sel = null; G2.turns.clear();
   G2.spread = { waiting: true, before };
   metaDone("pile");
-  // The view takes in the whole spread.
-  glideCam(at, Math.max(0.02, Math.min(startZoom(), W / (gw + 2 * CARD), H / (gh + 2.5 * CARD))));
+  // The view takes in the whole collection.
+  const pts = [...Object.values(G2.me.placed).map((q) => [q.x + CARD / 2, q.y + CARD / 2, CARD / 2]), ...myMemos().map((m) => [m.x + MEMO / 2, m.y + MEMO / 2, MEMO / 2])];
+  const x0 = Math.min(...pts.map((q) => q[0] - q[2])), x1 = Math.max(...pts.map((q) => q[0] + q[2])), y0 = Math.min(...pts.map((q) => q[1] - q[2])), y1 = Math.max(...pts.map((q) => q[1] + q[2]));
+  glideCam([(x0 + x1) / 2, (y0 + y1) / 2], Math.max(0.02, Math.min(startZoom(), W / (x1 - x0 + 2 * CARD), H / (y1 - y0 + 2.5 * CARD))));
+  glideSoon();
 }
 /** The spread kept: saved, and shared with the room. */
 function keepSpread() {
@@ -1174,6 +1202,7 @@ function putBackSpread() {
     G2.flies.push({ i, c: cardInstance("fly", i), from: [pl.x + CARD / 2, pl.y + CARD / 2, 1, pl.rot || 0], at: now + j++ * SPREAD_STAGGER });
     delete G2.me.placed[key]; G2.flipped.delete(i);
   }
+  for (const [m, [x, y]] of b.memos || []) if (m.x !== x || m.y !== y) { G2.memoGlides.set(m, { from: [m.x + MEMO / 2, m.y + MEMO / 2], at: now }); m.x = x; m.y = y; }
   G2.me.order = b.order.slice();
   G2.spread = null;
   glideCam([b.cam.x + W / 2 / b.cam.z, b.cam.y + H / 2 / b.cam.z], b.cam.z);
