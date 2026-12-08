@@ -271,9 +271,19 @@ function layoutHUD() {
   G2.hud = out; G2.hudSet = new Set(out);
 }
 G2.hudObjs = new Map();
-// The print's screen and texture stay still on the screen: cards and the board slide under them as
-// you pan, zoom or drag (owner's call, Dec 2026).
-pinScreen = true;
+// The print's screen and texture are the board's: they pan and zoom with it, and coarsen to a wider
+// ruling as you zoom out (trying again, Dec 2026). ?dots=screen keeps them still on the screen as the
+// cards slide under them (the earlier call).
+const DOTS_ON_SCREEN = new URLSearchParams(location.search).get("dots") === "screen";
+pinScreen = DOTS_ON_SCREEN;
+/** Where a card or note of `size` board units, centred at board (cx, cy) and drawn k times its size, is
+ *  placed: on the sheet, at its board place (the press applies the view, so a pan moves nothing), or
+ *  with ?dots=screen in screen pixels. */
+function boardAt(cx, cy, size, k, rotate) {
+  if (!DOTS_ON_SCREEN) return { x: (cx + ORIGIN - (size / 2) * k) / MM, y: (cy + ORIGIN - (size / 2) * k) / MM, scale: k, rotate, sheet: true }; // the press's units (mm), as its view
+  const z = S.cam.z;
+  return { x: (cx - S.cam.x) * z - (size / 2) * k * z, y: (cy - S.cam.y) * z - (size / 2) * k * z, scale: k * z, rotate };
+}
 
 /** Puts the board's objects in drawing order: the others' cards, yours, the one being dragged,
  *  then everything pinned to the screen. */
@@ -1722,6 +1732,7 @@ function boilLevel(fromDeck) {
   const base = applyCamera;
   applyCamera = function () {
     base();
+    if (!DOTS_ON_SCREEN && press.display.zoomedOut !== "coarsen") press.display.zoomedOut = "coarsen"; // zoomed out: a coarser ruling
     if (PRESET !== "play" || !S.press.boil || !BOIL[G2.boil]) return;
     press.boil = BOIL[G2.boil](press);
   };
@@ -1995,9 +2006,10 @@ function placeArt(key, artwork, at, srcKey) {
   let pl = AB.placed.get(key);
   if (pl && srcKey !== undefined && AB.src.get(key) !== srcKey) { pl.set(riso.artwork.parse(artwork).artwork); AB.src.set(key, srcKey); }
   // Moved only when it moved: the library skips unchanged moves, but this skips the call.
-  const atKey = `${at.x},${at.y},${at.scale ?? 1},${at.rotate ?? 0}`;
-  if (pl) { if (AB.at.get(key) !== atKey) { pl.move(at); AB.at.set(key, atKey); } return pl; }
-  pl = AB.art.place(artwork, { ...at, pinned: true });
+  const { sheet, ...to } = at; // sheet: placed on the sheet (its dots the board's), not pinned to the screen
+  const atKey = `${to.x},${to.y},${to.scale ?? 1},${to.rotate ?? 0}`;
+  if (pl) { if (AB.at.get(key) !== atKey) { pl.move(to); AB.at.set(key, atKey); } return pl; }
+  pl = AB.art.place(artwork, { ...to, pinned: !sheet });
   AB.placed.set(key, pl); AB.src.set(key, srcKey); AB.at.set(key, atKey);
   return pl;
 }
@@ -2007,7 +2019,7 @@ function placeMemoArt(c) {
   const ink = c.key.startsWith("fly:") || G2.drag?.mc === c ? 1 : Math.round((1 - ease(G2.intro)) * (c.mine ? 1 : OTHERS_INK) * 40) / 40;
   const align = (c.mine ? c.m?.align : c.shape?.[5]) || 0;
   const src = c.mine ? `m:${ink}:${caret}:${align}:${c.m.text}` : `o:${ink}:${JSON.stringify(c.shape)}`;
-  return placeArt("memo:" + c.key, memoArt(c.mine, c.m?.text || "", c.shape, ink, caret, align), { x: (b.cx - S.cam.x) * z - (MEMO / 2) * sc, y: (b.cy - S.cam.y) * z - (MEMO / 2) * sc, scale: sc, rotate: b.rot || 0 }, src);
+  return placeArt("memo:" + c.key, memoArt(c.mine, c.m?.text || "", c.shape, ink, caret, align), boardAt(b.cx, b.cy, MEMO, b.s / MEMO, b.rot || 0), src);
 }
 function drawArt() {
   if (!AB.ready) return;
@@ -2025,9 +2037,10 @@ function drawArt() {
   }
   if (liftStep()) { dirty = true; requestRender(); } // the corner lifting or folding back: next frame too
   const z = S.cam.z, order = [], used = new Set(), seen = new Set();
-  // Bare paper first, pinned too, so the paper's texture stays still between the cards.
+  // Bare paper first, under the view: on the sheet (its texture the board's), or pinned with ?dots=screen.
   used.add("paper");
-  order.push(placeArt("paper", { ...ARTWORK, items: [{ type: "rect", x: 0, y: 0, w: W, h: H, swatch: "paper", knockout: true }] }, { x: 0, y: 0 }, `${W}x${H}`));
+  const under = DOTS_ON_SCREEN ? { x: 0, y: 0 } : { x: (S.cam.x + ORIGIN) / MM, y: (S.cam.y + ORIGIN) / MM, scale: 1 / z, sheet: true };
+  order.push(placeArt("paper", { ...ARTWORK, items: [{ type: "rect", x: 0, y: 0, w: W, h: H, swatch: "paper", knockout: true }] }, under, `${W}x${H}`));
   let run = [], runs = 0, landing = false;
   const flush = () => {
     if (!run.length) return;
@@ -2054,7 +2067,7 @@ function drawArt() {
     }
     const cut = mine && liftShown() === c.i ? cornerGeom(c.i, liftK()) : null; // its corner lifted: cut away
     const sd = s * dip, art = cut ? cornered(c.i, back, cut.f / sd) : back ? backArt(c.i) : f >= 1 ? AB.cards[c.i] : fadedCard(c.i, f);
-    order.push(placeArt(key, art, { x: (b.cx - S.cam.x) * z - (CARD / 2) * sd, y: (b.cy - S.cam.y) * z - (CARD / 2) * sd, scale: sd, rotate: b.rot || 0 }, `${c.i}:${f}:${back ? "back:" + backKey(c.i) : "front"}:${cut ? Math.round(cut.f / sd) : ""}`));
+    order.push(placeArt(key, art, boardAt(b.cx, b.cy, CARD, (b.s / CARD) * dip, b.rot || 0), `${c.i}:${f}:${back ? "back:" + backKey(c.i) : "front"}:${cut ? Math.round(cut.f / sd) : ""}`));
     // Its flap, just over it (so the notice, the button and the deck stay over both).
     const fold = cut && cornerArt(c.i);
     if (fold) { used.add("corner"); order.push(placeArt("corner", fold, { x: 0, y: 0 }, JSON.stringify(fold))); }
