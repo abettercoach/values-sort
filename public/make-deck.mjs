@@ -8,11 +8,12 @@
 // a selection never reprints; a change to the press reprints them all.
 
 import { parseDeck, LIMITS, linkOk } from "./deck.mjs?v=0.1";
-import { env, findMine, updateMine, addMine, removeMine, plainCard, plainCover, isPlainCover } from "./make-store.mjs";
+import { env, findMine, loadMine, updateMine, addMine, removeMine, plainCard, plainCover, isPlainCover } from "./make-store.mjs";
 import { setPress, printCard, enqueue, TILE } from "./make-print.mjs";
 import { openEditor, wireEditor, refreshStrip } from "./make-editor.mjs";
 import { reorderable, justDragged } from "./make-reorder.mjs";
 import { dropLines } from "./make-marks.mjs";
+import { connectLive, editLink, assign } from "./make-live.mjs?v=0.1";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -26,6 +27,8 @@ const ed = {
   faces: new WeakMap(), // card artwork → { sig, canvas }
   insFaces: new Map(), // an instruction card's key (insKey) → its still
   ui: null, // { notice, ask, home }
+  live: null, // editing together (make-live.mjs), when this deck is shared for editing
+  peers: new Map(), // the others editing it: id → { c, at }
 };
 
 // ---- opening and saving ------------------------------------------------------------------------
@@ -58,7 +61,49 @@ export async function openDeck(route, ui) {
   closePanels();
   renderAll();
   if (hadCopies && ed.mine && !ed.builtIn) changed();
+  startLive();
   return true;
+}
+
+// ---- editing together (make-live.mjs) ----------------------------------------------------------
+
+function startLive() {
+  ed.live?.close(); ed.live = null; ed.peers = new Map();
+  const m = ed.mine && findMine(ed.lid);
+  if (!m?.together || !m.publicId || !m.key) return;
+  const lid = ed.lid;
+  ed.live = connectLive({
+    id: m.publicId, key: m.key, base: m.base ?? null, color: m.color,
+    deck: () => ed.deck,
+    onDeck: (merged) => {
+      if (ed.lid !== lid) return;
+      assign(ed.deck, merged);
+      updateMine(lid, (x) => { x.deck = ed.deck; });
+      if (!$("editor").hidden) refreshStrip(); // the rest redraws when the editor closes
+      else { renderTop(); renderBand(); renderGrid(); printAll(); $("values").style.background = paperCss(); if (!$("panel").hidden) renderPanel(); }
+    },
+    onBase: (base) => updateMine(lid, (x) => { x.base = base; }),
+    onPeers: (peers) => { ed.peers = peers; renderPeople(); },
+    onGone: () => { updateMine(lid, (x) => { delete x.together; delete x.publicId; delete x.key; delete x.base; }); ed.publicId = null; ed.live = null; renderTop(); ed.ui.notice("This deck was taken down.", "Your copy stays in this browser."); },
+    onError: (msg) => ed.ui.notice("A change didn't reach the others.", msg),
+  });
+  if (!m.color) updateMine(lid, (x) => { x.color = ed.live.color; });
+  renderPeople();
+}
+/** Who else is here: a dot each by the deck's name, and a ring round the card each has open. */
+function renderPeople() {
+  const box = $("deck-people");
+  box.hidden = !ed.live;
+  box.replaceChildren(...(ed.live ? [ed.live.color, ...[...ed.peers.values()].map((p) => p.c)] : []).map((c, i) => {
+    const d = el("span", "person" + (i ? "" : " me")); d.style.background = c; d.title = i ? "editing with you" : "you";
+    return d;
+  }));
+  for (const t of document.querySelectorAll("[data-held]")) { t.style.outline = ""; delete t.dataset.held; }
+  for (const p of ed.peers.values()) {
+    if (!p.at) continue;
+    const t = ed.tiles.get(p.at) ?? document.querySelector(`[data-face="${p.at}"]`);
+    if (t) { t.dataset.held = ""; t.style.outline = `3px solid ${p.c}`; t.style.outlineOffset = "3px"; }
+  }
 }
 export function closeDeck() {
   ed.gen++;
@@ -68,6 +113,7 @@ export function closeDeck() {
   $("home").hidden = false;
   document.body.classList.remove("in-deck");
   const lid = ed.lid;
+  ed.live?.close(); ed.live = null; ed.peers = new Map();
   ed.deck = null; ed.lid = null;
   return lid;
 }
@@ -86,6 +132,7 @@ function save() {
   const { deck, errors } = parseDeck(ed.deck, env);
   if (!deck) return ed.ui.notice("That change couldn't be saved.", `${errors[0].path}: ${errors[0].message}`);
   if (!updateMine(ed.lid, (m) => { m.deck = ed.deck; })) ed.ui.notice("This change isn't saved.", "This browser's storage is full.");
+  ed.live?.push();
 }
 addEventListener("pagehide", save);
 
@@ -107,6 +154,7 @@ function renderTop() {
   $("deck-public").hidden = !ed.mine;
   $("deck-public").textContent = ed.publicId && ed.mine ? "public ✓" : "public";
   for (const b of document.querySelectorAll("#deck-menu [data-mine]")) b.hidden = !ed.mine;
+  renderPeople();
 }
 
 function renderBand() {
@@ -466,6 +514,14 @@ const editorHooks = {
   /** Reorders the instruction cards ("ins") or the values ("values"): from place to place. */
   reorder: (kind, from, to) => (kind === "ins" ? moveInstructionTo(from, to) : moveValueTo(from, to)),
   flush: () => save(),
+  /** Someone else has this card open: it stays closed to you (true), and you're told. */
+  locked: (t) => {
+    if (!ed.live?.lockedBy(t)) return false;
+    ed.ui.notice("Someone else is editing this card.", "It opens for you when they close it.");
+    return true;
+  },
+  /** The card you have open, for the others (null: none). */
+  at: (t) => { ed.live?.at(t); },
   /** The card's latest still: printed for its card as it is, or the one on its tile meanwhile. */
   faceOf: (t) => {
     if (t === "cover") return document.querySelector("[data-face=cover] canvas");
@@ -486,6 +542,7 @@ const editorHooks = {
   setWord: (t, w) => { const v = valueOf(t); if (!v) return; v.word = w; ed.tiles.get(t)?.setAttribute("aria-label", w); changed(); },
   setMeaning: (t, m) => { const v = valueOf(t); if (!v) return; v.meaning = m.slice(0, LIMITS.text); changed(); },
   close: (t) => {
+    ed.live?.at(null);
     renderGrid(); printAll();
     renderBand();
     if (t && t !== "cover" && insIndex(t) < 0) ed.tiles.get(t)?.scrollIntoView({ block: "nearest" });
@@ -496,6 +553,7 @@ wireEditor();
 /** Opens the card editor on a value's card (or "cover", or "ins:<n>"); `opts.word`: its word ready to type. */
 function editCard(id, opts) {
   if (id !== "cover" && !valueOf(id) && !ed.deck.instructions[insIndex(id)]) return;
+  if (editorHooks.locked(id)) return;
   closePanels();
   openEditor(editorHooks, id, opts);
 }
@@ -561,6 +619,8 @@ $("m-delete").onclick = async () => {
 $("deck-play").onclick = () => {
   save();
   // Your deck plays alone, from this browser (play.js ?try=); a public one on its own board.
+  // Edited together: everyone plays it on its own board.
+  if (ed.live && ed.publicId) return void window.open(`/play/${encodeURIComponent(ed.publicId)}`, "_blank");
   window.open(ed.mine ? `/play/default?try=${encodeURIComponent(ed.lid)}` : `/play/${encodeURIComponent(ed.publicId)}`, "_blank");
 };
 
@@ -645,24 +705,60 @@ async function publicPopup() {
     renderTop();
     return publicPopup();
   }
+  if (m.together) {
+    const pick = await ed.ui.ask("this deck is public, and edited together", [
+      { link: url(m.publicId) },
+      "Anyone with the edit link can change it with you, live. Changes reach its board as they're made.",
+      { link: editLink(m.publicId, m.key) },
+      "Share the edit link only with people you want editing. Anyone who has it can change or take down the deck.",
+    ], ["close", "take it down", "stop editing together"]);
+    if (pick === 2) {
+      updateMine(ed.lid, (x) => { delete x.together; delete x.base; });
+      ed.live?.close(); ed.live = null; ed.peers = new Map(); renderPeople();
+      return;
+    }
+    if (pick !== 1) return;
+    return takeDown(m);
+  }
   const pick = await ed.ui.ask("this deck is public", [
     { link: url(m.publicId) },
     "Your changes stay on this device until you update the public copy. People playing see it when they reload.",
     "Taking it down removes it from public decks and closes its board.",
-  ], ["close", "take it down", "update the public copy"]);
-  const auth = { Authorization: `Bearer ${m.key}` };
+    "Or edit it together: anyone you give its edit link to can change it with you, live.",
+  ], ["close", "take it down", "edit together", "update the public copy"]);
   if (pick === 2) {
+    updateMine(ed.lid, (x) => { x.together = true; });
+    startLive();
+    return publicPopup();
+  }
+  if (pick === 1) return takeDown(m);
+  const auth = { Authorization: `Bearer ${m.key}` };
+  if (pick === 3) {
     const r = await fetch(`decks/${m.publicId}`, { method: "PUT", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(ed.deck) }).catch(() => null);
     if (r?.ok) ed.ui.notice("The public copy is up to date.");
     else ed.ui.notice("The public copy wasn't updated.", failure(r, await r?.json().catch(() => null)));
-  } else if (pick === 1) {
-    const r = await fetch(`decks/${m.publicId}`, { method: "DELETE", headers: auth }).catch(() => null);
-    if (r && (r.ok || r.status === 404)) {
-      updateMine(ed.lid, (x) => { delete x.publicId; delete x.key; });
-      ed.publicId = null;
-      renderTop();
-    } else ed.ui.notice("It's still public.", failure(r, null));
   }
+}
+async function takeDown(m) {
+  const r = await fetch(`decks/${m.publicId}`, { method: "DELETE", headers: { Authorization: `Bearer ${m.key}` } }).catch(() => null);
+  if (r && (r.ok || r.status === 404)) {
+    updateMine(ed.lid, (x) => { delete x.publicId; delete x.key; delete x.together; delete x.base; });
+    ed.live?.close(); ed.live = null; ed.peers = new Map();
+    ed.publicId = null;
+    renderTop();
+  } else ed.ui.notice("It's still public.", failure(r, null));
+}
+
+/** Opens an edit link (#edit/<id>/<key>): the deck joins your decks in this browser, edited together.
+ *  Returns its local id, or null. */
+export async function joinDeck(id, key) {
+  const had = loadMine().find((m) => m.publicId === id);
+  if (had) { updateMine(had.lid, (m) => { m.key = key; m.together = true; }); return had.lid; }
+  let deck = null;
+  try { const r = await fetch(`decks/${encodeURIComponent(id)}.json`); if (r.ok) deck = parseDeck(await r.text(), env, { untrusted: true }).deck; } catch {}
+  const lid = deck && addMine(deck);
+  if (lid) updateMine(lid, (m) => { m.publicId = id; m.key = key; m.together = true; });
+  return lid;
 }
 function failure(r, body) {
   if (!r) return "The server didn't answer.";

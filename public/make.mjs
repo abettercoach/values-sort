@@ -6,7 +6,7 @@
 import { parseDeck, newDeck } from "./deck.mjs?v=0.1";
 import { env, loadMine, addMine, updateMine, plainCover } from "./make-store.mjs";
 import { startPrinter, printSquare, enqueue, COVER, BLEED } from "./make-print.mjs";
-import { openDeck, closeDeck } from "./make-deck.mjs";
+import { openDeck, closeDeck, joinDeck } from "./make-deck.mjs";
 
 const $ = (id) => document.getElementById(id);
 
@@ -165,6 +165,14 @@ async function route() {
     const lid = await builtInDeck(BUILT_IN[location.hash]);
     if (lid) { location.replace("#deck/" + encodeURIComponent(lid)); return; }
     notice("Those cards didn't load.", "");
+  }
+  const j = /^#edit\/([a-z0-9-]+)\/([A-Za-z0-9_-]{20,})$/.exec(location.hash);
+  if (j) {
+    // An edit link: the deck joins yours, edited together. The key leaves the address bar.
+    const lid = await joinDeck(j[1], j[2]);
+    if (lid) { location.replace("#deck/" + encodeURIComponent(lid)); return; }
+    history.replaceState(null, "", location.pathname);
+    notice("That deck isn't here.", "The server doesn't have it, and it isn't in this browser.");
   }
   const m = /^#(deck|public)\/(.+)$/.exec(location.hash);
   if (m) {

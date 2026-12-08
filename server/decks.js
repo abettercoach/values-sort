@@ -70,6 +70,7 @@ export function createDecks(publicDir, options = {}) {
     }
   } catch {} // no folder: no built-in decks
   const published = new Map(); // id -> { json, summary, keyHash }, oldest first
+  const gone = new Set(); // ids taken down since the server started: never put back by an editor
   let bytes = 0;
   let tokens = limits.publishesPerMinute, last = Date.now();
 
@@ -89,7 +90,7 @@ export function createDecks(publicDir, options = {}) {
     get: (id) => published.get(id)?.json ?? null,
     list: () => [...builtIn.values(), ...[...published.values()].map((d) => d.summary).reverse()],
     /** Publishes a new deck: { id, key }, or { status, errors }. */
-    publish(text) {
+    publish(text, again = null) {
       const now = Date.now();
       tokens = Math.min(limits.publishesPerMinute, tokens + ((now - last) / 60_000) * limits.publishesPerMinute);
       last = now;
@@ -98,16 +99,24 @@ export function createDecks(publicDir, options = {}) {
       if (r.errors) return { status: 400, errors: r.errors };
       if (published.size >= limits.decks || bytes + r.json.length > limits.totalBytes) return { status: 507, errors: [{ path: "", message: "the server holds all the decks it will" }] };
       tokens -= 1;
-      let id;
-      do id = newId(); while (builtIn.has(id) || published.has(id));
-      const key = randomBytes(24).toString("base64url");
+      let id = again?.id;
+      if (!id) do id = newId(); while (builtIn.has(id) || published.has(id));
+      const key = again?.key ?? randomBytes(24).toString("base64url");
       published.set(id, { json: r.json, summary: summary(id, r.deck, false), keyHash: hash(key) });
       bytes += r.json.length;
       return { id, key };
     },
-    /** Replaces a published deck, with its key: { id }, or { status, errors }. */
+    /** True when `key` is this published deck's key. */
+    owns,
+    /** Replaces a published deck, with its key: { id }, or { status, errors }. PROTOTYPE (edit together):
+     *  a deck the server no longer has (it restarted) is put back by the first editor who still has it,
+     *  under its old id and key. */
     update(id, key, text) {
-      if (!published.has(id)) return { status: 404, errors: [{ path: "", message: "there's no published deck here" }] };
+      if (!published.has(id)) {
+        if (builtIn.has(id) || gone.has(id) || !DECK_ID.test(id) || typeof key !== "string" || key.length < 20) return { status: 404, errors: [{ path: "", message: "there's no published deck here" }] };
+        const r = this.publish(text, { id, key });
+        return r.errors ? r : { id };
+      }
       if (!owns(id, key)) return { status: 403, errors: [{ path: "", message: "that isn't this deck's key" }] };
       const r = check(text);
       if (r.errors) return { status: 400, errors: r.errors };
@@ -123,6 +132,7 @@ export function createDecks(publicDir, options = {}) {
       if (!owns(id, key)) return { status: 403, errors: [{ path: "", message: "that isn't this deck's key" }] };
       bytes -= published.get(id).json.length;
       published.delete(id);
+      gone.add(id);
       return {};
     },
   };

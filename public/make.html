@@ -100,6 +100,9 @@
   /* The built-in cards: no lift, and a note that they're built in. */
   .ins-card.std { cursor: default; }
   body.built-in #deck-play, body.built-in #deck-public { display: none; }
+  #deck-people { display: inline-flex; gap: 4px; align-items: center; margin-right: 10px; }
+  #deck-people .person { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--ink); }
+  #deck-people .person.me { width: 9px; height: 9px; opacity: 0.8; }
   .ins-card.std::after { content: "built in"; position: absolute; left: 0; right: 0; bottom: -15px; text-align: center; font: 400 9px/1 "IBM Plex Mono", monospace; letter-spacing: 0.5px; color: #f4efe399; }
   @media (hover: hover) {
     .cover-tile:hover { transform: translateY(-8px) rotate(-4deg); }
@@ -351,6 +354,7 @@
     <a class="back" id="deck-back" href="#">‹ decks</a>
     <div class="title"><span id="deck-name"></span><button class="more" id="deck-more" aria-label="More: rename, save a deck file, delete">…</button></div>
     <button class="t" id="deck-press">press</button>
+    <span id="deck-people" hidden></span>
     <button class="t" id="deck-public">public</button>
     <button class="t solid" id="deck-play">play this deck</button>
     <div id="deck-menu" hidden>

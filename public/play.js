@@ -2780,8 +2780,43 @@ function freeInk() {
   save(); share(); // the card list carries the ink, so this resends it
 }
 
+/** The deck changed (edited together in the maker, server/edit.js): loaded again in place. Your sort,
+ *  kept by value id, carries over: a value taken out leaves the board, a new one joins the deck.
+ *  PROTOTYPE, with editing together. */
+async function reloadDeck() {
+  if (TRY || !ART || !AB.ready) return;
+  // Not while a card is in hand or a spread waits: once it's put down.
+  if (G2.drag || G2.spread || G2.deal || G2.glides.size || G2.reloading) { clearTimeout(G2.reloadTimer); G2.reloadTimer = setTimeout(reloadDeck, 700); return; }
+  G2.reloading = true;
+  try {
+    save();
+    const ids = (i) => G2.deck[i]?.id, flipped = [...G2.flipped].map(ids);
+    const theirs = [...G2.others.values()].map((o) => [o, (o.cards || []).map(([i, ...r]) => [ids(i), ...r])]);
+    const deck = await loadDeckFile(); // AB.values: the new deck's
+    if (!deck) return;
+    AB.deckFile = deck;
+    AB.cards = AB.values.map((v) => riso.artwork.parse(cardArt(v.card)).artwork);
+    G2.deck = AB.values.map((v) => ({ id: v.id, name: v.word, objects: [] }));
+    G2.byId = null;
+    let st = null;
+    try { st = JSON.parse(localStorage.getItem(STORE_KEY) || "null"); } catch {}
+    if (!adopt(st)) G2.me = fresh();
+    G2.flipped = new Set(flipped.filter((id) => deckIndex().has(id)).map((id) => deckIndex().get(id)));
+    for (const [o, cards] of theirs) o.cards = okCards(cards);
+    G2.sel = null; G2.turns.clear(); G2.flips.clear(); G2.hoverCard = G2.tapCard = null;
+    G2.inst.clear();
+    AB.src.clear(); // every card's artwork set afresh
+    S.press = deckPress(S.press, deck.press); S.press.view = "print";
+    buildPress(); afterInkChange();
+    buildIns(deck);
+    save(); share();
+    assemble(); invalidate();
+  } finally { G2.reloading = false; }
+}
+
 function onRoom(m) {
   if (!m || typeof m !== "object") return;
+  if (m.t === "deck") { reloadDeck(); return; }
   if (m.t === "hello" && m.peers && typeof m.peers === "object") {
     G2.others.clear();
     for (const [id, p] of Object.entries(m.peers)) if (p) G2.others.set(id, { color: okColor(p.c), cards: okCards(p.cards), memos: okMemos(p.memos), drag: okDrag(p.drag), cur: okCur(p.cur) });

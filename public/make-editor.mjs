@@ -73,7 +73,9 @@ function close() {
 }
 
 function go(target) {
+  if (target !== st.target && st.hooks.locked?.(target)) { if (!st.target) close(); return; } // someone else has it open
   settle();
+  st.hooks.at?.(target);
   st.target = target;
   st.cur = structuredClone(st.hooks.cardOf(target));
   st.sel = []; st.scope = null; st.hidden = new WeakSet();
