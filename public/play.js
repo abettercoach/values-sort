@@ -276,10 +276,9 @@ G2.hudObjs = new Map();
 // ruling as you zoom out (trying again, Dec 2026). ?dots=screen keeps them still on the screen as the
 // cards slide under them (the earlier call).
 const DOTS_ON_SCREEN = new URLSearchParams(location.search).get("dots") === "screen";
-// With the side build, ?engine=runs&own: each card and note printed on its own sheet, so its dots travel,
-// turn and scale with it. A flag for now: with the landing's drum too, its shader needs more texture
-// units than a GPU may have (16), and the press stops printing.
-const OWN_DOTS = window.RISO_RUNS && new URLSearchParams(location.search).has("own");
+// With the side build (?engine=runs): each card and note printed on its own sheet, so its dots travel,
+// turn and scale with it (runs.5 and later: within the GPU's texture units on a five-drum press).
+const OWN_DOTS = window.RISO_RUNS;
 pinScreen = DOTS_ON_SCREEN;
 /** Where a card or note of `size` board units, centred at board (cx, cy) and drawn k times its size, is
  *  placed: on the sheet, at its board place (the press applies the view, so a pan moves nothing), or

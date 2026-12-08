@@ -170,21 +170,37 @@ var riso = (() => {
   }
 
   // src/print/draw.js
-  function drawFilter(p, shader, target, tex0) {
+  function drawFilter(p, shader, target, tex0, over2) {
     const w = target ? target.width : p.width;
     const h = target ? target.height : p.height;
     const pd = target ? target.density : p.pixelDensity();
     if (target) target.begin();
     p.push();
-    p.clear();
+    if (!over2) p.clear();
     p.noStroke();
     p.resetMatrix();
-    p.blendMode(p.REPLACE);
+    p.blendMode(over2 ? p.BLEND : p.REPLACE);
     p.shader(shader);
     if (tex0) shader.setUniform("tex0", tex0);
     shader.setUniform("canvasSize", [w * pd, h * pd]);
     shader.setUniform("texelSize", [1 / (w * pd), 1 / (h * pd)]);
-    p.plane(w, h);
+    if (!over2) p.plane(w, h);
+    else {
+      const gl = p.drawingContext;
+      p._renderer._applyBlendMode();
+      gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.enable(gl.SCISSOR_TEST);
+      for (const [x0, y0, x1, y1] of over2) {
+        const bx = Math.max(0, Math.floor(x0 * pd));
+        const by = Math.max(0, Math.floor(y0 * pd));
+        const bw = Math.min(w * pd, Math.ceil(x1 * pd)) - bx;
+        const bh = Math.min(h * pd, Math.ceil(y1 * pd)) - by;
+        if (bw <= 0 || bh <= 0) continue;
+        gl.scissor(bx, by, bw, bh);
+        p.plane(w, h);
+      }
+      gl.disable(gl.SCISSOR_TEST);
+    }
     p.pop();
     if (target) target.end();
   }
@@ -655,8 +671,8 @@ ${[0, 1, 2].map(channelSource).join("")}  p.filterColor.set([${[0, 1, 2].map((c)
   const mr${i} = p.uniformVector4(() => ${d}.misregister);
   const vis${i} = p.uniformFloat(() => ${d}.visible);
   const inv${i} = p.uniformFloat(() => ${d}.invert);
-  const drum${i} = p.uniformTexture(() => ${d}.framebuffer);
-`;
+${runs ? "" : `  const drum${i} = p.uniformTexture(() => ${d}.framebuffer);
+`}`;
     if (screen !== "solid") s += anchored(pinned, `scr${i}`, "Float", `${d}.screenShown`, `${d}.screenPin`);
     if (screen !== "grain" && screen !== "solid") {
       if (screen !== "bayer") s += `  const ang${i} = p.uniformFloat(() => ${d}.angle);
@@ -673,7 +689,7 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
   let v${i} = p.mix(raw${i}, 1.0 - raw${i}, inv${i}) * in${i} * vis${i};
 `;
     if (cut)
-      s += `  const cutw${i} = p.getTexture(mk${i}, uv${i}).r * in${i};
+      s += `  const cutw${i} = p.getTexture(${runs ? `drum${i}, uv${i}).g` : `mk${i}, uv${i}).r`} * in${i};
   const isCut${i} = p.step(0.02, cutw${i});
   v${i} = p.mix(v${i}, p.clamp(v${i} / p.max(cutw${i}, 0.02), 0.0, 1.0), isCut${i});
 `;
@@ -700,14 +716,14 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
     }
     const own = runs && screen !== "solid" && screen !== "grain";
     if (own) {
-      s += `  const cb${i} = p.uniformFloat(() => ${d}.cell);
-  const sq${i} = sp${i} - [rA.x, rA.y];
-  const spr${i} = p.mix(sp${i}, [rB.x * sq${i}.x + rB.y * sq${i}.y, rB.x * sq${i}.y - rB.y * sq${i}.x], own);
-  let co${i} = p.max(cb${i} * rA.z, 0.01);
-  co${i} = co${i} * p.mix(1.0, p.exp2(p.max(p.ceil(p.log2(runMin / co${i})), 0.0)), runCoarsen);
-  const cellr${i} = p.mix(cell${i}, co${i}, own);
+      s += `  const owncell${i} = p.uniformFloat(() => ${d}.cell);
+  const ownq${i} = sp${i} - [rA.x, rA.y];
+  const spr${i} = p.mix(sp${i}, [rB.x * ownq${i}.x + rB.y * ownq${i}.y, rB.x * ownq${i}.y - rB.y * ownq${i}.x], own);
+  let ownco${i} = p.max(owncell${i} * rA.z, 0.01);
+  ownco${i} = ownco${i} * p.mix(1.0, p.exp2(p.max(p.ceil(p.log2(runMin / ownco${i})), 0.0)), runCoarsen);
+  const cellr${i} = p.mix(cell${i}, ownco${i}, own);
   const phr${i} = ph${i} * (1.0 - own);
-  const scrr${i} = p.mix(scr${i}, p.mix(1.0, p.smoothstep(runMin * 0.55, runMin * 1.1, co${i}), runFade), own);
+  const scrr${i} = p.mix(scr${i}, p.mix(1.0, p.smoothstep(runMin * 0.55, runMin * 1.1, ownco${i}), runFade), own);
 `;
     }
     const screenStart = s.length;
@@ -874,27 +890,37 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
   // Pixel centers, local to the canvas.
   const px = p.floor(p.filterColor.texCoord * size) + 0.5;
 `;
-    if (pinned || config.cut || config.runs)
+    if (config.runs) {
+      for (let i = 0; i < drums; i++)
+        s += `  const drum${i} = p.uniformTexture(() => state.drums[${i}].framebuffer);
+`;
+      s += "  const mk0 = p.uniformTexture(() => state.drums[0].marks);\n";
+    } else if (pinned || config.cut)
       for (let i = 0; i < drums; i++)
         s += `  const mk${i} = p.uniformTexture(() => state.drums[${i}].marks);
 `;
     if (pinned) {
       s += "  let pin = 0.0;\n";
-      for (let i = 0; i < drums; i++) s += `  pin = p.max(pin, p.getTexture(mk${i}, px / size).g);
+      for (let i = 0; i < drums; i++)
+        s += `  pin = p.max(pin, p.getTexture(${config.runs ? `drum${i}, px / size).b` : `mk${i}, px / size).g`});
 `;
       s += "  pin = p.step(0.5, pin);\n";
     }
     if (config.runs) {
       s += `  const runs = p.uniformTexture(() => state.runs.table);
+  const runSet = p.uniformFloat(() => state.runSet ?? 0);
   const runW = p.uniformFloat(() => state.runs.table.width);
   const runMin = p.uniformFloat(() => state.runs.min);
   const runFade = p.uniformFloat(() => state.runs.fade);
   const runCoarsen = p.uniformFloat(() => state.runs.coarsen);
   const row = p.floor(p.getTexture(mk0, px / size).b * 255.0 + 0.5);
-  const own = p.step(0.5, row);
-  const rowAt = p.max(row, 1.0) * 2.0 - 2.0;
+  const owned = p.step(0.5, row);
+  const rowAt = p.max(row, 1.0) * 3.0 - 3.0;
   const rA = p.getTexture(runs, [(rowAt + 0.5) / runW, 0.5]);
   const rB = p.getTexture(runs, [(rowAt + 1.5) / runW, 0.5]);
+  const rC = p.getTexture(runs, [(rowAt + 2.5) / runW, 0.5]);
+  const own = owned * rC.y;
+  const mine = 1.0 - p.step(0.5, p.abs(rC.x * owned - runSet));
 `;
     }
     s += view("sheetQ", "Vector2", "sheetQ") + view("sheetH", "Vector2", "sheetH") + view("zoom", "Float", "zoom");
@@ -947,7 +973,7 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
     }
     s += `  const lo = lin * 12.92;
   const hi = p.pow(p.max(lin, [0.0, 0.0, 0.0]), [${lit2(1 / 2.4)}, ${lit2(1 / 2.4)}, ${lit2(1 / 2.4)}]) * 1.055 - 0.055;
-  p.filterColor.set([p.mix(lo, hi, p.step([0.0031308, 0.0031308, 0.0031308], lin)), 1.0]);
+  p.filterColor.set([p.mix(lo, hi, p.step([0.0031308, 0.0031308, 0.0031308], lin)), ${config.runs ? "mine" : "1.0"}]);
   p.filterColor.end();
 }`;
     return s;
@@ -1105,7 +1131,20 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       const size = [(target ? target.width : p.width) * pd, (target ? target.height : p.height) * pd];
       place(state, config, size);
       if (bakes.length > 0) bake(size);
+      state.runSet = 0;
       drawFilter(p, shader, target, state.drums[0].framebuffer);
+      const sets = config.runs && target ? state.runs?.sets ?? [] : [];
+      if (sets.length) {
+        const P = state.P;
+        sets.forEach((set, k) => {
+          if (!set.P || !set.boxes.length) return;
+          state.P = set.P;
+          state.runSet = k + 1;
+          drawFilter(p, shader, target, state.drums[0].framebuffer, set.boxes);
+        });
+        state.P = P;
+        state.runSet = 0;
+      }
     }
     function bake(size) {
       const view = state.textureView ?? state.view ?? { at: [0, 0], zoom: 1 };
@@ -1495,6 +1534,7 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       this.cache = p.createFramebuffer({ antialias: false, depth: false });
       this.lastKey = "";
       this.colors = { key: "", P: [] };
+      this.setColors = /* @__PURE__ */ new Map();
       this.renders = 0;
     }
     /**
@@ -1722,6 +1762,31 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       return this.colors.P;
     }
     /**
+     * The overlap colors for another ink set on the same drums (a run in its own inks): `inks[i]`
+     * on drum i, the press's ink where it names none. Same densities, order and paper. Cached by set.
+     * @param {(string | undefined)[]} inks
+     * @returns {number[][]}
+     */
+    overlapColorsFor(inks) {
+      const names = this.drums.map((d, i) => inks[i] ?? d.inkName ?? d.ink);
+      const density = this.drums.map((d) => d.density);
+      const paper = paperRGB(this.paper);
+      const key = JSON.stringify([names, density, this.order, paper]);
+      let P = this.setColors.get(key);
+      if (!P) {
+        const prim = neugebauerPrimaries({
+          inks: names.map((n) => getInk(n)),
+          density,
+          order: this.order,
+          paper
+        });
+        P = Array.from({ length: prim.length / 3 }, (_, m) => [prim[3 * m], prim[3 * m + 1], prim[3 * m + 2]]);
+        if (this.setColors.size > 64) this.setColors.clear();
+        this.setColors.set(key, P);
+      }
+      return P;
+    }
+    /**
      * The linear sRGB color of solid ink on the drums named (paper if none).
      * @param {(number | string)[]} inks Ink names or drum indices.
      */
@@ -1789,11 +1854,13 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
       for (const d of this.drums) d.updateUniforms(k, pd, jitter[d.index]);
       if (show === "print") {
         this.updateColors();
+        for (const set of this.runs?.sets ?? []) set.P = this.overlapColorsFor(set.inks);
       } else {
         this.masterView(this.drum(
           /** @type {number | string} */
           show
         ).index);
+        for (const set of this.runs?.sets ?? []) set.P = this.state.P;
       }
       const key = JSON.stringify([
         this.printerKey,
@@ -1801,6 +1868,7 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
         this.state.view,
         this.state.sheet,
         this.state.P,
+        this.runs?.sets?.map((s) => [s.P, s.boxes]),
         this.state.fx,
         this.state.fields,
         this.state.pins,
@@ -2028,6 +2096,6 @@ ${fx.has("edges") ? wobble(i) : ""}  const uv${i} = ${fx.has("edges") ? `(sp${i}
   var DOT = "dot";
   var LINE = "line";
   var SOLID = "solid";
-  var VERSION = "0.3.0-runs.4";
+  var VERSION = "0.3.0-runs.5";
   return __toCommonJS(index_exports);
 })();
