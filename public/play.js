@@ -481,7 +481,7 @@ function cornerArt(i) {
 /** A card's back: its word, and its definition if it has one; on an editors' board, "edit card" (faded
  *  while someone else has the card open). */
 const BACKS = new Map();
-const backFontIn = () => document.fonts.check('italic 700 34px "Zorzal"'); // the word's font: until it's in, a back isn't kept (backWord measures with it)
+const backFontIn = () => document.fonts.check('italic 700 34px "Zorzal"') && document.fonts.check('400 20px "Sato"'); // the word's font: until it's in, a back isn't kept (backWord measures with it)
 const backKey = (i) => `${i}:${EDIT_KEY ? editLockedBy(i) ?? "edit" : ""}:${i18n.lang ?? ""}:${backFontIn() ? "" : "early"}`;
 function backArt(i) {
   const k = backKey(i);
@@ -506,11 +506,20 @@ function backWord(word) {
   const h = n * size * 1.25;
   return { size, h, below: 34 + h + (96 - 34 - 34 * 1.25) }; // one line of 34: the meaning at 96, as before
 }
+/** The meaning's type size: 20, or smaller (down to 11) until its lines fit the height h under the word. */
+function meaningSize(text, h) {
+  const lines = (size) => {
+    try { return AB.art?.layoutText({ type: "text", x: 0, y: 0, w: CARD - 56, h, text, font: "Sato", weight: 400, size, inset: 0 })?.length || 1; } catch { return 1; }
+  };
+  let size = 20;
+  while (size > 11 && lines(size) * size * 1.25 > h) size -= 1;
+  return size;
+}
 function backSrc(i) {
-  const v = AB.values[i], w = backWord(v.word), items = [
+  const v = AB.values[i], w = backWord(v.word), mh = CARD - (EDIT_KEY ? 170 : 130) - (w.below - 96), items = [
     { type: "rect", x: 0, y: 0, w: CARD, h: CARD, swatch: "paper", knockout: true },
     { type: "text", x: 28, y: 34, w: CARD - 56, h: w.h, text: v.word, font: "Zorzal", weight: 700, italic: true, size: w.size, inset: 0, inks: { 0: 1 } },
-    { type: "text", x: 28, y: w.below, w: CARD - 56, h: CARD - (EDIT_KEY ? 170 : 130) - (w.below - 96), text: v.meaning, font: "Sato", weight: 400, size: 20, inset: 0, inks: { 0: 1 } },
+    { type: "text", x: 28, y: w.below, w: CARD - 56, h: mh, text: v.meaning, font: "Sato", weight: 400, size: meaningSize(v.meaning || "", mh), inset: 0, inks: { 0: 1 } },
   ];
   if (EDIT_KEY) {
     const a = editLockedBy(i) ? 0.3 : 1, s = EDIT_SPOT;
