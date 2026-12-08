@@ -20,8 +20,8 @@ test("the default deck parses, trusted and untrusted, from an object or its text
   for (const untrusted of [false, true]) {
     const r = parseDeck(def(), env, { untrusted });
     assert.deepEqual(r.errors, []);
-    assert.equal(r.deck.values.length, 11);
-    assert.equal(r.deck.instructions.length, 3);
+    assert.equal(r.deck.values.length, 12);
+    assert.equal(r.deck.instructions.length, 4);
   }
   assert.deepEqual(parseDeck(read("decks/default.json"), env).errors, []);
 });
@@ -70,8 +70,8 @@ test("a value needs a word; hidden values are kept but not dealt", () => {
   const e = def();
   e.values[4].hidden = true;
   const r = parseDeck(e, env);
-  assert.equal(r.deck.values.length, 11);
-  assert.equal(dealt(r.deck).length, 10);
+  assert.equal(r.deck.values.length, 12);
+  assert.equal(dealt(r.deck).length, 11);
   assert.ok(!dealt(r.deck).some((v) => v.id === e.values[4].id));
 });
 
@@ -96,7 +96,9 @@ test("instruction cards: an optional heading, kept as given", () => {
   const d = def();
   d.instructions[0].heading = "How to sort";
   assert.equal(parseDeck(d, env).deck.instructions[0].heading, "How to sort");
-  assert.equal("heading" in parseDeck(def(), env).deck.instructions[0], false, "none: no heading field");
+  const none = def();
+  delete none.instructions[0].heading;
+  assert.equal("heading" in parseDeck(none, env).deck.instructions[0], false, "none: no heading field");
   d.instructions[1].heading = "x".repeat(500);
   assert.deepEqual(paths(parseDeck(d, env)), ["instructions[1].heading"]);
 });

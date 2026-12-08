@@ -153,7 +153,7 @@ test("on the band: an instruction card's × deletes it, after asking", async () 
   await page.click(".popup:not([hidden]) button:text-is('delete')");
   await saved(page);
   const ins = (await savedDeck(page)).instructions;
-  assert.deepEqual(ins, [ins0[0], ins0[2]]);
+  assert.deepEqual(ins, [ins0[0], ...ins0.slice(2)]);
   assert.equal(await page.isVisible("#editor"), false, "the editor didn't open");
   assert.deepEqual(page.errors, []);
 });
@@ -171,10 +171,10 @@ test("the strip: the cover and instruction cards on their own, never with the va
   const page = await newPage(app.browser);
   await openCard(page, 0);
   const ts = await page.$$eval(".ecard[data-t]", (b) => b.map((x) => x.dataset.t));
-  assert.deepEqual(ts, ["cover", "ins:0", "ins:1", "ins:2"]);
-  assert.equal(await page.textContent("#e-count"), "2 of 4");
-  await page.click("#e-next"); await page.click("#e-next");
-  assert.equal(await page.textContent("#e-name"), "instruction card 3");
+  assert.deepEqual(ts, ["cover", "ins:0", "ins:1", "ins:2", "ins:3"]);
+  assert.equal(await page.textContent("#e-count"), "2 of 5");
+  await page.click("#e-next"); await page.click("#e-next"); await page.click("#e-next");
+  assert.equal(await page.textContent("#e-name"), "instruction card 4");
   assert.ok(await page.isDisabled("#e-next"), "the last instruction card is the end of the row");
   assert.deepEqual(page.errors, []);
 });
@@ -186,7 +186,7 @@ test("drag to reorder: instruction cards on the band", async () => {
   const ins0 = (await savedDeck(page)).instructions;
   await dragOnto(page, '[data-face="ins:0"]', '[data-face="ins:2"]');
   await saved(page);
-  assert.deepEqual((await savedDeck(page)).instructions, [ins0[1], ins0[2], ins0[0]]);
+  assert.deepEqual((await savedDeck(page)).instructions, [ins0[1], ins0[2], ins0[0], ...ins0.slice(3)]);
   assert.equal(await page.isVisible("#editor"), false, "a drag doesn't open the card");
   assert.deepEqual(page.errors, []);
 });
@@ -197,7 +197,7 @@ test("drag to reorder in the strip: instruction cards (the one being edited goes
   const ins0 = (await savedDeck(page)).instructions;
   await dragOnto(page, '.ecard[data-t="ins:0"]', '.ecard[data-t="ins:1"]');
   await saved(page);
-  assert.deepEqual((await savedDeck(page)).instructions, [ins0[1], ins0[0], ins0[2]]);
+  assert.deepEqual((await savedDeck(page)).instructions, [ins0[1], ins0[0], ...ins0.slice(2)]);
   assert.equal(await page.textContent("#e-name"), "instruction card 2", "still editing the card that moved");
   assert.equal(await page.inputValue('#e-panel textarea[data-block="0"]'), ins0[0].blocks[0].text);
   await page.click("#e-back");
