@@ -129,18 +129,36 @@ function usePress(p) {
     st.art = riso.artwork(st.press, { atlasSize: 4096, defaultFont: "Space Grotesk", fonts: printFaces });
     st.screens = p.screens.join();
     const paper = riso.artwork.parse({ schema: "riso-artwork", version: 1, units: "px", items: [{ type: "rect", x: 0, y: 0, w: W, h: H, swatch: "paper", knockout: true }] }).artwork;
-    st.paper = st.art.place(paper, { x: 0, y: 0, pinned: true });
+    st.paper = st.art.place(paper, { x: 0, y: 0, pinned: false });
     st.placed = null;
     if (st.cur) show();
   }
   applyPress(st.press, p);
+  pressView();
 }
 
 /** The whole card, in the middle of the stage. */
 function fitView() { setView(1, (st.W - CARD * st.fit) / 2, (st.H - CARD * st.fit) / 2); }
+// As on the board: the card lies still on the press's sheet and the view moves over it, so its dots
+// and grain go with it as it's panned and zoomed (they aren't held on the screen).
+/** Where the card lies on the sheet (the press's units, mm): its corner at the sheet's origin, at the fit's size. */
+const cardOnSheet = () => ({ x: 0, y: 0, scale: st.fit });
+/** The press's view to the editor's: the sheet point at the canvas's corner, and the zoom. The
+ *  paper follows the view, covering the canvas. */
+function pressView() {
+  if (!st.press) return;
+  const v = st.press.view, mm = 96 / 25.4;
+  v.x = -st.ox / (mm * st.zoom); v.y = -st.oy / (mm * st.zoom); v.zoom = st.zoom;
+  st.press.display.zoomedOut = "coarsen"; // zoomed out: a coarser ruling, as on the board
+  st.paper?.move({ x: v.x, y: v.y, scale: 1 / st.zoom });
+  if (st.placedFit !== st.fit) { st.placedFit = st.fit; st.placed?.move(cardOnSheet()); }
+}
+/** A canvas point (CSS px) on the press's sheet (mm), and back: where hit() and bounds() look and answer. */
+const toSheet = (x, y) => { const v = st.press.view, k = (96 / 25.4) * v.zoom; return [v.x + x / k, v.y + y / k]; };
+const toCanvas = (x, y) => { const v = st.press.view, k = (96 / 25.4) * v.zoom; return [(x - v.x) * k, (y - v.y) * k]; };
 function setView(zoom, ox, oy) {
   st.zoom = zoom; st.k = st.fit * zoom; st.ox = ox; st.oy = oy;
-  st.placed?.move({ x: ox, y: oy, scale: st.k });
+  pressView();
   $("e-zoom").textContent = Math.round(zoom * 100) + "%";
   $("e-sheet").dataset.view = [ox, oy, st.k].join(" "); // where the card is: for the browser tests
   paint();
@@ -172,7 +190,7 @@ function show() {
   if (!r.artwork) { status(`This card can't print: ${r.errors[0]?.message}`); return; }
   if (isIns()) insFonts().then(() => { insArtMemo.key = ""; if (isIns()) st.placed?.set(riso.artwork.parse(viewCard()).artwork); paint(); });
   else fontsOf(st.cur).then(paint);
-  if (!st.placed) st.placed = st.art.place(r.artwork, { x: st.ox, y: st.oy, scale: st.k, pinned: true });
+  if (!st.placed) { st.placed = st.art.place(r.artwork, { ...cardOnSheet(), pinned: false }); st.placedFit = st.fit; }
   else st.placed.set(r.artwork);
   paint();
 }
@@ -279,7 +297,7 @@ function pick(path) {
  *  few pixels off) picks it, unless something drawn above it is under the pointer. */
 function hitAt(x, y) {
   if (!st.placed) return null;
-  const r = st.art.hit(st.placed, x, y), t = textAt(x, y);
+  const r = st.art.hit(st.placed, ...toSheet(x, y)), t = textAt(x, y);
   if (!t) return r;
   if (!r) return { path: t };
   return above(t, r.path) || covers(E.at(st.cur, r.path)) ? { path: t } : r;
@@ -352,7 +370,7 @@ function corners(path) {
 }
 /** An object's own box as the press measures it (a text: its text box), on the sheet. */
 function pressCorners(path) {
-  try { return st.art.bounds(st.placed, path)?.corners.map((c) => [c[0] ?? c.x, c[1] ?? c.y]) ?? null; } catch { return null; }
+  try { return st.art.bounds(st.placed, path)?.corners.map((c) => toCanvas(c[0] ?? c.x, c[1] ?? c.y)) ?? null; } catch { return null; }
 }
 /** One box around several objects, or a group, card units. */
 const selBox = () => { const bs = selObjs().map(visualBox).filter(Boolean); return bs.length ? E.union(bs) : null; };
