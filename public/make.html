@@ -225,7 +225,7 @@
   #e-over { position: absolute; inset: 0; touch-action: none; cursor: default; }
   /* Typing on the card: a text field over the text box, in its type (make-editor.mjs startTyping). */
   .e-typing { position: absolute; z-index: 3; transform-origin: 0 0; box-sizing: border-box; margin: 0; border: 0; resize: none; overflow: hidden;
-    background: transparent; outline: 1.5px dashed #2f7bff; outline-offset: 2px; white-space: pre-wrap; overflow-wrap: break-word; }
+    background: transparent; outline: none; white-space: pre-wrap; overflow-wrap: break-word; } /* the frame shows where it is */
   .e-typing::selection { background: #2f7bff55; }
   #e-over.drawing { cursor: crosshair; }
   #e-over.pan { cursor: grab; } #e-over.panning { cursor: grabbing; }

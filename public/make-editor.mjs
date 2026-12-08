@@ -363,7 +363,8 @@ function overlay() {
     const b = selBox();
     if (b) poly(boxCorners(b), "sel");
   } else for (const p of st.sel) {
-    const cs = corners(p);
+    // A text's outline is its frame (where its lines wrap), as in other editors; anything else's, as it prints.
+    const cs = E.at(st.cur, p)?.type === "text" ? pressCorners(p) : corners(p);
     if (cs) poly(cs, "sel");
   }
   const rot = rotateKnob();
@@ -384,15 +385,19 @@ function handles() {
   if (!o) return [];
   if (o.type === "line" && o.points.length === 4) return [0, 1].map((i) => ({ id: "p" + i, x: X(o.points[i * 2]), y: Y(o.points[i * 2 + 1]) }));
   if (!["rect", "ellipse", "triangle", "text"].includes(o.type)) return [];
-  // A text's corners are its letters' (they scale the type); other shapes', their box.
-  const cs = o.type === "text" ? corners(st.sel[0]) : pressCorners(st.sel[0]);
-  return cs ? cs.map((c, i) => ({ id: "c" + i, x: c[0], y: c[1] })) : [];
+  // A shape's corners, on its box; a text's on its frame, and the middle of each side too.
+  const cs = pressCorners(st.sel[0]);
+  if (!cs) return [];
+  const hs = cs.map((c, i) => ({ id: "c" + i, x: c[0], y: c[1] }));
+  if (o.type === "text") for (let i = 0; i < 4; i++) { const a = cs[i], b = cs[(i + 1) % 4]; hs.push({ id: "e" + i, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }); }
+  return hs;
 }
 /** The turning knob: above the middle of the selection's top edge (one object: its own, turned). */
 function rotateKnob() {
   if (!st.sel.length || st.tool !== "select") return null;
   let cs;
-  if (!together() && E.at(st.cur, st.sel[0])?.type !== "line") cs = corners(st.sel[0]);
+  const one = !together() && E.at(st.cur, st.sel[0]);
+  if (one && one.type !== "line") cs = one.type === "text" ? pressCorners(st.sel[0]) : corners(st.sel[0]); // a text: above its frame
   else { const b = together() ? selBox() : visualBox(E.at(st.cur, st.sel[0])); cs = b && boxCorners(b); }
   if (!cs) return null;
   const top = [(cs[0][0] + cs[1][0]) / 2, (cs[0][1] + cs[1][1]) / 2], mid = [(cs[0][0] + cs[2][0]) / 2, (cs[0][1] + cs[2][1]) / 2];
@@ -408,6 +413,7 @@ let drag = null, space = false;
 function local(e) { const r = $("e-over").getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
 
 function down(e) {
+  if (typing) stopTyping(); // a press elsewhere ends typing first
   const p = local(e);
   if (e.button === 1 || (e.button === 0 && space)) { $("e-over").setPointerCapture(e.pointerId); drag = { kind: "pan", x: p.x, y: p.y }; $("e-over").classList.add("panning"); e.preventDefault(); return; }
   if (e.button !== 0 || isIns()) return;
@@ -454,7 +460,8 @@ function move(e) {
   }
   if (drag.kind === "rotate") { rotateTo(drag, p, e.shiftKey); return; }
   if (drag.kind === "scale") { scaleTo(drag, p); return; }
-  if (drag.kind === "fit") { fitTo(drag, p, e.shiftKey); return; }
+  if (drag.kind === "side") { sideTo(drag, p); return; }
+  if (drag.kind === "scaleText") { scaleTextTo(drag, p); return; }
   if (drag.kind === "resize") resizeTo(drag, p, e.shiftKey);
 }
 function up(e) {
@@ -478,13 +485,47 @@ function dbl(e) {
   if (o?.type === "text") startTyping(path, { x: e.clientX, y: e.clientY, word: true }); // the word double-clicked, selected
 }
 
-// ---- typing on the card ---------------------------------------------------------------------------
-// A text box being typed in: a real text field laid exactly over it, in its font, size, spacing,
-// stretch and alignment, so the caret, arrow keys, selecting, copy and paste and undo are the browser's
-// own. Its letters are invisible: what shows is the card itself, printed again as you type, so what you
-// see is what prints. Done (Escape, or a click elsewhere): one undo step for all of it.
+// ---- text boxes -----------------------------------------------------------------------------------
+// As in other design editors (Figma's "auto height", Canva's text boxes): a text has a frame, the box its
+// lines wrap in, and the selection is that frame, with a handle on each corner and side. A side moves that
+// side (the lines wrap again, the type as it is); a corner moves two (shift keeps the frame's shape);
+// option on a corner scales the type and the frame together, evenly. The frame always fits its lines: a
+// new line, or a narrower frame that makes the words wrap, makes it taller (it never cuts lines off).
+//
+// Typing happens on the card: double-click a text (the word there selected), click it again once it's
+// selected (the caret where you click), press Enter, or draw a new one. A real text field lies over the
+// frame, set by the press's own measures (its line pitch, where its baselines fall, its alignment,
+// spacing and stretch), so the caret, arrow keys, selecting, copy and paste and undo are the browser's
+// own. Its letters are invisible: what shows is the card, printed again as you type. Escape, or a click
+// elsewhere, ends it: one undo step for all of it.
 
-let typing = null; // { path, o, area }
+const TEXT = { size: 16, weight: 400, leading: 1.25, inset: 0 }; // the press's defaults (riso.artwork)
+
+/** A text's lines as the press sets them, and its line pitch: { lines, pitch }. */
+function textLines(o) {
+  const pitch = (o.size ?? TEXT.size) * (o.leading ?? TEXT.leading) * (o.stretch?.[1] ?? 1);
+  let lines = null;
+  try { lines = st.art?.layoutText?.(o); } catch {}
+  return { lines: lines ?? String(o.text ?? "").split("\n"), pitch };
+}
+/** The height a text's frame needs for all its lines. */
+const neededHeight = (o) => { const { lines, pitch } = textLines(o); return Math.max(1, lines.length) * pitch + 2 * (o.inset ?? TEXT.inset); };
+/** Makes a text's frame tall enough for its lines, growing downward (its top edge stays where it is; lines
+ *  set in the middle: both ways). Its lines print where they did. */
+function fitHeight(o) {
+  if (o?.type !== "text" || o.wrap === false) return;
+  const need = neededHeight(o);
+  if (!(need > (o.h ?? 0) + 0.01)) return;
+  const a = ((o.rotate ?? 0) * Math.PI) / 180, grow = o.verticalAlign === "middle" ? 0 : need - o.h;
+  // The centre moves half the growth along the frame's own down (lines set in the middle: it grows both ways,
+  // so they stay where they are).
+  const cx = o.x + o.w / 2 - (Math.sin(a) * grow) / 2, cy = o.y + o.h / 2 + (Math.cos(a) * grow) / 2;
+  o.h = r2(need); o.x = r2(cx - o.w / 2); o.y = r2(cy - o.h / 2);
+}
+/** After a change to texts (their words, type or frame): each frame fits its lines. */
+const fitTexts = (paths) => { for (const p of paths) fitHeight(E.at(st.cur, p)); };
+
+let typing = null; // { path, area, box: { x, y, w, turn, sx, sy } }
 /** The ink a text prints in, as a colour on screen. */
 function textInk(o) {
   const amounts = o.inks ?? st.cur.swatches?.[o.swatch]?.inks ?? { 0: 1 };
@@ -492,29 +533,57 @@ function textInk(o) {
   const hex = riso.inks[st.hooks.deck.press.inks[+drum]]?.hex ?? "#1d1c1a";
   return a < 1 ? `color-mix(in srgb, ${hex} ${Math.round(a * 100)}%, transparent)` : hex;
 }
-/** Where in a text field a point on the page falls (the field may be turned): the letter's index. Measured
- *  on an unturned copy of the field, letter by letter. */
+/** Where the font puts a line's baseline in a CSS line box `L` tall (its ascent and descent, measured). */
+const measurer = document.createElement("canvas").getContext("2d");
+function cssBaseline(font, L) {
+  measurer.font = font;
+  const m = measurer.measureText("Hg"), A = m.fontBoundingBoxAscent ?? L * 0.8, D = m.fontBoundingBoxDescent ?? L * 0.2;
+  return (L - (A + D)) / 2 + A;
+}
+/** Lays the text field over its text's frame, as the press sets the text now. */
+function placeField() {
+  const t = typing, o = t && E.at(st.cur, t.path);
+  if (!o) return;
+  const cs = pressCorners(t.path);
+  if (!cs) return;
+  const [a, b, , d] = cs, w = Math.hypot(b[0] - a[0], b[1] - a[1]), h = Math.hypot(d[0] - a[0], d[1] - a[1]);
+  const k = w / (o.w || w), turn = Math.atan2(b[1] - a[1], b[0] - a[0]);
+  const [sx, sy] = o.stretch ?? [1, 1]; // the press stretches the letters: the field too, about its corner
+  const size = (o.size ?? TEXT.size) * k, L = size * (o.leading ?? TEXT.leading); // in the field's own (unstretched) px
+  const font = `${o.italic ? "italic " : ""}${o.weight ?? TEXT.weight} ${size}px "${o.font ?? "Space Grotesk"}", sans-serif`;
+  const inset = (o.inset ?? TEXT.inset) * k, { lines } = textLines(o);
+  // The press's first baseline: 0.8 of a line down from the top of its lines (or of the middle block).
+  const top = o.verticalAlign === "middle" ? (h / sy - lines.length * L) / 2 : inset;
+  const shift = top + 0.8 * L - cssBaseline(font, L); // from the field's own first baseline to the press's
+  const area = t.area;
+  Object.assign(area.style, {
+    left: a[0] + "px", top: a[1] + "px", width: w / sx + "px", height: h / sy + "px",
+    transform: `rotate(${turn}rad) scale(${sx}, ${sy}) translateY(${shift}px)`,
+    font, lineHeight: L + "px", letterSpacing: (o.tracking ?? 0) * k + "px", textTransform: o.caps ? "uppercase" : "none",
+    textAlign: o.align ?? "left", padding: `0 ${inset}px`, color: "transparent", caretColor: textInk(o),
+  });
+  t.box = { x: a[0], y: a[1] + shift * sy, w: w / sx, turn, sx, sy };
+}
+/** Where in the text field a point on the page falls (the field may be turned and stretched): the
+ *  letter's index. Measured on an unturned copy of the field, letter by letter. */
 function caretAt(area, cx, cy) {
   const r = typing?.box;
   if (!r) return area.value.length;
   const sheet = $("e-sheet").getBoundingClientRect(), px = cx - sheet.left - r.x, py = cy - sheet.top - r.y;
-  const c = Math.cos(-r.turn), sn = Math.sin(-r.turn), lx = (px * c - py * sn) / (r.sx ?? 1), ly = (px * sn + py * c) / (r.sy ?? 1);
+  const c = Math.cos(-r.turn), sn = Math.sin(-r.turn), lx = (px * c - py * sn) / r.sx, ly = (px * sn + py * c) / r.sy;
   const cs = getComputedStyle(area), m = el("div");
-  for (const k of ["font", "letterSpacing", "textTransform", "textAlign", "padding", "lineHeight", "whiteSpace", "overflowWrap", "boxSizing"]) m.style[k] = cs[k];
+  for (const k of ["font", "lineHeight", "letterSpacing", "textTransform", "textAlign", "padding", "whiteSpace", "overflowWrap", "boxSizing"]) m.style[k] = cs[k];
   Object.assign(m.style, { position: "absolute", left: "0", top: "0", width: r.w + "px", visibility: "hidden" });
   const spans = [...area.value].map((ch) => { const sp = el("span", null, ch); m.append(sp); return sp; });
-  m.append(el("span", null, "\u200b"));
+  m.append(el("span", null, "​"));
   $("e-sheet").append(m);
   const base = m.getBoundingClientRect();
-  let best = area.value.length, bestD = Infinity;
+  let best = ly < 0 ? 0 : area.value.length, bestD = Infinity;
   spans.forEach((sp, i) => {
-    const b = sp.getBoundingClientRect(), x0 = b.left - base.left, y0 = b.top - base.top;
-    if (ly < y0 - 2 || ly > y0 + b.height + 2) return; // another line
-    for (const [x, at] of [[x0, i], [x0 + b.width, i + 1]]) { const d = Math.abs(lx - x); if (d < bestD) { bestD = d; best = at; } }
+    const q = sp.getBoundingClientRect(), x0 = q.left - base.left, y0 = q.top - base.top;
+    if (ly < y0 || ly > y0 + q.height) return; // another line
+    for (const [x, at] of [[x0, i], [x0 + q.width, i + 1]]) { const dd = Math.abs(lx - x); if (dd < bestD) { bestD = dd; best = at; } }
   });
-  if (bestD === Infinity) { // above or below every line: its start or end
-    best = ly < 0 ? 0 : area.value.length;
-  }
   m.remove();
   return best;
 }
@@ -525,33 +594,27 @@ function wordAt(text, i) {
   while (b < text.length && /[\p{L}\p{N}'’-]/u.test(text[b])) b++;
   return [a, b];
 }
-/** Starts typing in the text at `path`: everything in it selected ("all"), or the caret where the
- *  pointer is ({ x, y } on the page; word: the word there selected, as a double-click does). */
+/** Starts typing in the text at `path`: everything in it selected ("all"), the caret at its end ("end"),
+ *  or where the pointer is ({ x, y } on the page; with word: the word there selected). */
 function startTyping(path, caret = "all") {
   stopTyping();
   const o = E.at(st.cur, path);
   if (o?.type !== "text" || isIns()) return;
+  settle();
   select([path]);
-  const cs = pressCorners(path);
-  if (!cs) return;
-  const [a, b, , d] = cs, w = Math.hypot(b[0] - a[0], b[1] - a[1]), h = Math.hypot(d[0] - a[0], d[1] - a[1]);
-  const k = w / (o.w || w), turn = Math.atan2(b[1] - a[1], b[0] - a[0]);
-  const [sx, sy] = o.stretch ?? [1, 1]; // the press stretches the letters: the field too, about its corner
   const area = el("textarea", "e-typing");
   area.value = o.text; area.maxLength = C.TEXT_MAX; area.spellcheck = false;
   area.setAttribute("aria-label", "Text on the card");
-  Object.assign(area.style, {
-    left: a[0] + "px", top: a[1] + "px", width: w / sx + "px", height: h / sy + "px", transform: `rotate(${turn}rad) scale(${sx}, ${sy})`,
-    font: `${o.italic ? "italic " : ""}${o.weight ?? 400} ${(o.size ?? 16) * k}px/${o.leading ?? 1.2} "${o.font ?? "Space Grotesk"}", sans-serif`,
-    letterSpacing: (o.tracking ?? 0) * k + "px", textTransform: o.caps ? "uppercase" : "none", textAlign: o.align ?? "left",
-    padding: (o.inset ?? 0) * k + "px", color: "transparent", caretColor: textInk(o),
-  });
-  area.oninput = () => edit((c) => { const t = E.at(c, path); if (t) t.text = area.value; }, true);
+  area.oninput = () => {
+    edit((c) => { const x = E.at(c, path); if (x) { x.text = area.value; fitHeight(x); } }, true);
+    placeField(); overlay();
+  };
   area.onblur = () => stopTyping();
-  area.addEventListener("pointerdown", (e) => e.stopPropagation());
-  typing = { path, o, area, box: { x: a[0], y: a[1], w: w / sx, turn, sx, sy } };
+  area.addEventListener("pointerdown", (e) => e.stopPropagation()); // a click in the field is the field's
   area.addEventListener("dblclick", (e) => { const [s0, s1] = wordAt(area.value, caretAt(area, e.clientX, e.clientY)); area.setSelectionRange(s0, s1); });
+  typing = { path, area, box: null };
   $("e-sheet").append(area);
+  placeField();
   area.focus();
   if (caret === "all") area.select();
   else if (caret === "end") area.setSelectionRange(area.value.length, area.value.length);
@@ -561,14 +624,59 @@ function startTyping(path, caret = "all") {
   }
   overlay();
 }
-/** Done typing: the text prints again, and the panel shows it. */
+/** Done typing: the text is one undo step, and the panel shows it. */
 function stopTyping() {
   if (!typing) return;
   const t = typing;
   typing = null;
   t.area.onblur = null; t.area.remove();
-  settle(); show(); renderPanel(); overlay();
+  settle(); renderPanel(); overlay();
 }
+
+/** A handle pressed. A shape's corner: its box, from the opposite corner. A text's: its frame, a corner or
+ *  one side (the lines wrap again, the type as it is); with option, a corner scales the type and the frame
+ *  together, evenly. A line's end: that end. The handle keeps its distance from the pointer. */
+function startResize(h, p, alt = false) {
+  const path = st.sel[0];
+  if (h[0] === "p") return { kind: "resize", path, end: +h[1] };
+  const o = E.at(st.cur, path), from = structuredClone(o);
+  const cs = pressCorners(path).map((c) => unit({ x: c[0], y: c[1] })), at = unit(p);
+  if (h[0] === "e") return { kind: "side", path, side: +h[1], from, at };
+  const g = cs[+h[1]], fixed = cs[(+h[1] + 2) % 4], off = { x: g.x - at.x, y: g.y - at.y };
+  if (o?.type === "text" && alt) return { kind: "scaleText", path, fixed, corner: g, off, from };
+  return { kind: "resize", path, fixed, off, from };
+}
+/** Dragging one side of a text's frame: that side follows the pointer, the opposite one stays. */
+function sideTo(d, p) {
+  const f = d.from, u = unit(p), a = ((f.rotate ?? 0) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  const dx = u.x - d.at.x, dy = u.y - d.at.y, lx = dx * c + dy * s, ly = -dx * s + dy * c; // the pointer's move, in the frame's axes
+  // side 0 top, 1 right, 2 bottom, 3 left: its new width and height, and which way the frame grows
+  const [w, h, dirx, diry] = [[f.w, f.h - ly, 0, -1], [f.w + lx, f.h, 1, 0], [f.w, f.h + ly, 0, 1], [f.w - lx, f.h, -1, 0]][d.side].map((v, i) => (i < 2 ? Math.max(8, v) : v));
+  const mx = (dirx * (w - f.w)) / 2, my = (diry * (h - f.h)) / 2; // the middle moves half the growth, toward the side dragged
+  const ncx = f.x + f.w / 2 + mx * c - my * s, ncy = f.y + f.h / 2 + mx * s + my * c;
+  edit(() => {
+    const o = E.at(st.cur, d.path);
+    if (!o) return;
+    Object.assign(o, { x: r2(ncx - w / 2), y: r2(ncy - h / 2), w: r2(w), h: r2(h) });
+    fitHeight(o);
+  }, true);
+}
+/** Option-dragging a text's corner: the type and its frame scale together, evenly, from the opposite corner. */
+function scaleTextTo(d, p) {
+  const u = unit(p), to = { x: u.x + d.off.x, y: u.y + d.off.y };
+  const v0 = { x: d.corner.x - d.fixed.x, y: d.corner.y - d.fixed.y }, L = Math.hypot(v0.x, v0.y) || 1;
+  const k = Math.max(0.05, ((to.x - d.fixed.x) * v0.x + (to.y - d.fixed.y) * v0.y) / (L * L)); // along the diagonal
+  edit(() => {
+    const o = E.at(st.cur, d.path);
+    if (!o) return;
+    Object.assign(o, structuredClone(d.from));
+    E.resize(o, d.fixed, { x: d.fixed.x + v0.x * k, y: d.fixed.y + v0.y * k });
+    E.fitText(o, d.from);
+    if (d.from.stretch) o.stretch = d.from.stretch.slice(); else delete o.stretch; // evenly: the letters keep their shape
+  }, true);
+  angleNote = { x: p.x, y: p.y, text: `${E.at(st.cur, d.path)?.size ?? ""} pt` };
+}
+
 /** A marquee picks what it touches in the list you're in; a click on nothing lets go of all. */
 function finishMarquee(d) {
   const m = rectOf(d);
@@ -617,16 +725,6 @@ function snap(b, dx, dy, t) {
 }
 
 // A drag keeps paths, not objects: a refused change swaps the card for a copy.
-/** A corner (or a line's end) pressed: on a text, its box grows or shrinks and the lines wrap again, the type
- *  as it is; with option, the type scales instead (fitTo). The corner keeps its distance from the pointer. */
-function startResize(h, p, alt = false) {
-  const path = st.sel[0];
-  if (h[0] === "p") return { kind: "resize", path, end: +h[1] };
-  const o = E.at(st.cur, path), ink = o?.type === "text" && alt && inkRect(o);
-  if (ink) return { kind: "fit", path, i: +h[1], ink, from: structuredClone(o) };
-  const cs = pressCorners(path).map((c) => unit({ x: c[0], y: c[1] })), at = unit(p), g = cs[+h[1]];
-  return { kind: "resize", path, fixed: cs[(+h[1] + 2) % 4], off: { x: g.x - at.x, y: g.y - at.y }, from: structuredClone(E.at(st.cur, path)) };
-}
 /** Resizing one shape; shift keeps its shape. */
 function resizeTo(d, p, keepRatio) {
   const u = unit(p);
@@ -637,36 +735,9 @@ function resizeTo(d, p, keepRatio) {
     if (!o) return;
     if (d.end != null) { o.points[d.end * 2] = u.x; o.points[d.end * 2 + 1] = u.y; return; }
     E.resize(o, d.fixed, u, keepRatio);
+    fitHeight(o);
   }, true);
 }
-/** Dragging a corner of a text's letters: the type scales so its letters reach the pointer, from the
- *  opposite corner (which stays put); shift keeps their proportions, else they stretch to fit. */
-function fitTo(d, p, keepRatio) {
-  const f = d.from, r = d.ink, u = unit(p);
-  const a = ((f.rotate ?? 0) * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
-  const cx = f.x + f.w / 2, cy = f.y + f.h / 2;
-  const cs = [[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]], g = cs[d.i], fx = cs[(d.i + 2) % 4];
-  // The fixed corner on the card, and the pointer from it in the text's own axes.
-  const px = cx + (fx[0] - f.w / 2) * cos - (fx[1] - f.h / 2) * sin, py = cy + (fx[0] - f.w / 2) * sin + (fx[1] - f.h / 2) * cos;
-  const lx = (u.x - px) * cos + (u.y - py) * sin, ly = -(u.x - px) * sin + (u.y - py) * cos;
-  let kx = Math.max(0.05, lx / (g[0] - fx[0] || 1)), ky = Math.max(0.05, ly / (g[1] - fx[1] || 1));
-  if (keepRatio) kx = ky = Math.max(kx, ky);
-  edit(() => {
-    const o = E.at(st.cur, d.path);
-    if (!o) return;
-    Object.assign(o, structuredClone(f));
-    o.w = f.w * kx; o.h = f.h * ky;
-    E.fitText(o, f);
-    // Keep the opposite corner of the letters where it was: where do they print now?
-    const nr = inkRect(o) ?? { x0: r.x0 * kx, y0: r.y0 * ky, x1: r.x1 * kx, y1: r.y1 * ky };
-    const nf = [[nr.x0, nr.y0], [nr.x1, nr.y0], [nr.x1, nr.y1], [nr.x0, nr.y1]][(d.i + 2) % 4];
-    const nx = nf[0] - o.w / 2, ny = nf[1] - o.h / 2;
-    const ncx = px - (nx * cos - ny * sin), ncy = py - (nx * sin + ny * cos);
-    o.x = r2(ncx - o.w / 2); o.y = r2(ncy - o.h / 2); o.w = r2(o.w); o.h = r2(o.h);
-  }, true);
-  angleNote = { x: p.x, y: p.y, text: `${E.at(st.cur, d.path)?.size ?? ""} pt` };
-}
-/** Scaling a group or several objects, from the corner opposite the handle, keeping their shape. */
 function startScale(i) {
   const b = selBox();
   if (!b || !b.w || !b.h) return null;
@@ -685,10 +756,10 @@ function scaleTo(d, p) {
 }
 /** Turning: about the middle of what's selected; shift turns in steps of 15°. */
 function startRotate(p) {
-  // About the middle of what shows (a text's letters, not its text box).
-  const objs = selObjs(), b = selBox();
-  if (!b) return null;
-  const c = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+  // About the middle of the selection's outline: one text's frame (as the press turns it), else what shows.
+  const objs = selObjs(), one = objs.length === 1 && objs[0].type === "text" ? objs[0] : null, b = one ? null : selBox();
+  if (!one && !b) return null;
+  const c = one ? { x: one.x + one.w / 2, y: one.y + one.h / 2 } : { x: b.x + b.w / 2, y: b.y + b.h / 2 };
   const a0 = Math.atan2(p.y - Y(c.y), p.x - X(c.x));
   return { kind: "rotate", c, a0, applied: 0, start: objs.length === 1 ? objs[0].rotate ?? 0 : 0 };
 }
@@ -708,7 +779,7 @@ function rectOf(d) { return { x: Math.min(d.x0, d.x), y: Math.min(d.y0, d.y), wi
 function create(d) {
   const tool = st.tool, a = unit({ x: d.x0, y: d.y0 }), b = unit(d), o = E.newObject(tool, a.x, a.y, b.x, b.y);
   let path = null;
-  edit((c) => { path = E.add(c, o); });
+  edit((c) => { path = E.add(c, o); fitHeight(E.at(c, path)); });
   st.scope = null;
   setTool("select");
   if (!path) return;
@@ -781,7 +852,7 @@ function renderPanel() {
 const section = (title, ...kids) => { const s = el("section"); s.append(el("div", "caps", title), ...kids.flat().filter(Boolean)); return s; };
 const ctxNow = () => ({ card: st.cur, drums: st.hooks.deck.press.inks.length });
 /** Sets a control on the selection (each object it applies to), by path: never a stale object. */
-const setOn = (c, paths, v, live) => edit(() => C.setControl(c, paths.map((p) => E.at(st.cur, p)).filter(Boolean), v, ctxNow()), live);
+const setOn = (c, paths, v, live) => edit(() => { C.setControl(c, paths.map((p) => E.at(st.cur, p)).filter(Boolean), v, ctxNow()); fitTexts(paths); }, live);
 
 /** One control, for the objects at `paths`. */
 function control(c, paths) {
