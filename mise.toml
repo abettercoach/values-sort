@@ -1,7 +1,8 @@
 # Per-project tool versions (ADR-0002). Run `mise install` to set everything up.
 # Pin exact versions; bump them deliberately in their own commit.
+#
+# Only what the deployed app needs goes here: Railway's builder (Railpack) runs `mise install` on
+# this file. Tools for working on the repo go in mise.development.toml, which .miserc.toml turns on
+# for you and CI, and .dockerignore keeps out of the build.
 [tools]
-gh = "2.103.3"
-direnv = "2.38.2"
-just = "1.59.0"
 node = "26.13.1"

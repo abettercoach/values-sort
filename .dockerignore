@@ -1,0 +1,4 @@
+# Kept out of Railway builds: the dev tools (gh, direnv, just) aren't needed to run the app, and
+# installing them in the build can fail. See mise.toml.
+mise.development.toml
+.miserc.toml

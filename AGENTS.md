@@ -46,7 +46,9 @@ How we work: `docs/process/working-agreement.md`
 - End each milestone with a demo and a retro (`docs/process/retros.md`).
 
 ## Environment
-Tool versions are pinned in `mise.toml` (ADR-0002). First-time setup: `docs/process/dev-setup.md`.
+Tool versions are pinned in `mise.toml` (ADR-0002): only what the deployed app needs (Node), since
+Railway's builder installs everything in it. Dev tools (gh, direnv, just) are in
+`mise.development.toml`, turned on by `.miserc.toml` and kept out of builds by `.dockerignore`. First-time setup: `docs/process/dev-setup.md`.
 GitHub access and tokens: `docs/process/github-setup.md`.
 
 Hosting is one Railway service (ADR-0003): it serves `public/` (static, no build) and runs our own
@@ -54,7 +56,7 @@ WebSocket relay. `main` deploys to production; every PR gets a preview environme
 link and its own room. Give the owner the preview link to check a PR on real devices.
 
 ## Commands
-Every command is a `just` recipe (`justfile`). Tools come from mise (`mise.toml`).
+Every command is a `just` recipe (`justfile`). Tools come from mise (`mise.toml`, `mise.development.toml`).
 
 | Command | What |
 |---|---|
