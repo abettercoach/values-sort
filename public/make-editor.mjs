@@ -1032,17 +1032,17 @@ function valueSection(value) {
   hide.title = "A hidden value stays in the deck but doesn't show up in play";
   // Its inks, drum by drum: the deck's, or one of its own.
   const deckInks = st.hooks.deck.press.inks, own = value.inks ?? deckInks.map(() => null);
+  const reprint = (inks) => { applyPress(st.press, { ...pressNow(), inks }); st.press.print(); paint(); };
   const inkRows = deckInks.map((deckInk, i) => {
-    const row = el("label", "eselect edrum"), dot = el("span", "dot"), sel = el("select");
+    const row = el("div", "eselect efont edrum einks"), name = (k) => riso.inks[k]?.name ?? k;
+    const btn = el("button", "efont-btn", own[i] ? name(own[i]) : `deck's (${name(deckInk)})`), dot = el("span", "dot");
     dot.style.background = riso.inks[own[i] ?? deckInk]?.hex ?? "#000";
-    sel.append(new Option(`deck's (${riso.inks[deckInk]?.name ?? deckInk})`, "", false, !own[i]));
-    for (const k of INK_NAMES) sel.append(new Option(riso.inks[k].name, k, false, k === own[i]));
-    sel.onchange = () => {
-      const next = [...own]; next[i] = sel.value || null;
-      st.hooks.setInks(st.target, next);
-      applyPress(st.press, pressNow()); st.press.print(); paint(); renderPanel();
-    };
-    row.append(dot, el("span", null, `pass ${i + 1}`), sel);
+    row.append(dot, el("span", null, `pass ${i + 1}`), btn);
+    // Each ink with its colour; hovered (or arrowed to), the card prints in it until the list closes.
+    dropList(row, btn, `pass ${i + 1} ink`, [[null, [["", `deck's (${name(deckInk)})`], ...INK_NAMES.map((k) => [k, name(k)])]]], own[i] ?? "",
+      (k) => { const next = [...own]; next[i] = k || null; st.hooks.setInks(st.target, next); reprint(pressNow().inks); renderPanel(); },
+      (o, k) => { const d = el("span", "dot"); d.style.background = riso.inks[k || deckInk]?.hex ?? "#000"; o.prepend(d); },
+      (k) => { const inks = [...pressNow().inks]; if (k !== null) inks[i] = k || deckInk; reprint(inks); });
     return row;
   });
   // Deleting the card: a second press says so. Only the deck's creator removes cards.
@@ -1575,33 +1575,46 @@ function deckChange(fn) {
  *  starting with it. */
 function fontPicker(c, paths, v) {
   const row = el("div", "eselect efont"), btn = el("button", "efont-btn", v);
-  btn.type = "button"; btn.style.fontFamily = `"${v}"`;
-  btn.setAttribute("aria-haspopup", "listbox"); btn.setAttribute("aria-expanded", "false");
+  btn.style.fontFamily = `"${v}"`;
   row.append(el("span", null, c.label), btn);
+  dropList(row, btn, c.label, c.groups.map(([kind, fonts]) => [kind, fonts.map((f) => [f, f])]), v,
+    (f) => { if (f !== v) setOn(c, paths, f); },
+    (o, f) => { o.style.fontFamily = `"${f}"`; });
+  return row;
+}
+/** A list that drops from `btn` in `row`: groups of [value, text] under a heading (null: none), the
+ *  current one marked. `look(option, value)` dresses an option; `preview(value)` is called as one is
+ *  hovered or arrowed to, and with null when the list closes without a pick. Keys: arrows, a letter,
+ *  Escape. */
+function dropList(row, btn, label, groups, current, pick, look, preview) {
+  btn.type = "button";
+  btn.setAttribute("aria-haspopup", "listbox"); btn.setAttribute("aria-expanded", "false");
   let list = null;
   const opts = () => [...list.querySelectorAll("[role=option]")];
-  const shut = (refocus) => {
+  const shut = (refocus, picked) => {
     if (!list) return;
     list.remove(); list = null; btn.setAttribute("aria-expanded", "false");
     removeEventListener("pointerdown", outside, true);
+    if (!picked) preview?.(null);
     if (refocus) btn.focus();
   };
   const outside = (e) => { if (!row.contains(e.target)) shut(false); };
-  const pick = (f) => { shut(false); if (f !== v) setOn(c, paths, f); };
   btn.onclick = () => {
     if (list) return shut(true);
     list = el("div", "efont-list");
-    list.setAttribute("role", "listbox"); list.setAttribute("aria-label", c.label);
-    for (const [kind, fonts] of c.groups) {
-      list.append(el("div", "caps", kind));
-      for (const f of fonts) {
-        const o = el("button", "efont-opt" + (f === v ? " on" : ""), f);
-        o.type = "button"; o.style.fontFamily = `"${f}"`;
-        o.setAttribute("role", "option"); o.setAttribute("aria-selected", String(f === v));
-        o.onclick = () => pick(f);
+    list.setAttribute("role", "listbox"); list.setAttribute("aria-label", label);
+    for (const [kind, items] of groups) {
+      if (kind) list.append(el("div", "caps", kind));
+      for (const [value, text] of items) {
+        const o = el("button", "efont-opt" + (value === current ? " on" : ""), text);
+        o.type = "button"; look?.(o, value);
+        o.setAttribute("role", "option"); o.setAttribute("aria-selected", String(value === current));
+        o.onclick = () => { shut(false, true); pick(value); };
+        if (preview) { o.onpointerenter = o.onfocus = () => preview(value); }
         list.append(o);
       }
     }
+    if (preview) list.onpointerleave = () => preview(null);
     list.onkeydown = (e) => {
       e.stopPropagation(); // the menu's keys aren't the editor's shortcuts
       const all = opts(), i = all.indexOf(document.activeElement);
@@ -1616,9 +1629,8 @@ function fontPicker(c, paths, v) {
     btn.setAttribute("aria-expanded", "true");
     addEventListener("pointerdown", outside, true);
     const on = list.querySelector(".on") ?? opts()[0];
-    on.scrollIntoView({ block: "center" }); on.focus();
+    on.scrollIntoView({ block: "center" }); on.focus({ preventScroll: true });
   };
-  return row;
 }
 
 // ---- tooltips: the editor's own, quicker than the browser's ------------------------------------
