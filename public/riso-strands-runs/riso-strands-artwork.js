@@ -5537,7 +5537,7 @@ uniform sampler2D tA; uniform float uRow;
 out vec4 outColor;
 void main() {
   if (texture(tA, vUv).a < 0.5) discard;
-  outColor = vec4(0.0, 0.0, uRow / 255.0, 0.0);
+  outColor = vec4(0.0, 0.0, uRow / 255.0, 1.0);
 }`;
   var ROWS = 255;
   function hashOf(s) {
@@ -5946,17 +5946,24 @@ void main() {
         const rowOf = plan.map(({ pl, lay }) => {
           const inks2 = pl.run?.inks ?? [];
           const reg = pl.run?.registration;
+          const scr = pl.run?.screens;
+          const ownScr = Array.isArray(scr) && scr.length > 0;
           const ownInks = inks2.some((n, i) => n && n !== (press.drums[i]?.inkName ?? null));
           const ownReg = Array.isArray(reg) && reg.length > 0;
-          if (!pl.run?.ownSheet && !ownInks && !ownReg || rows.length >= ROWS * 12) return 0;
+          if (!pl.run?.ownSheet && !ownInks && !ownReg && !ownScr || rows.length >= ROWS * 12) return 0;
           let set = 0;
-          if (ownInks || ownReg) {
+          if (ownInks || ownReg || ownScr) {
             const named = press.drums.map(
               (_d, i) => inks2[i] ?? void 0
             );
-            const key = JSON.stringify([named, ownReg ? reg : null]);
+            const key = JSON.stringify([named, ownReg ? reg : null, ownScr ? scr : null]);
             if (!sets.has(key))
-              sets.set(key, { inks: named, ...ownReg ? { registration: reg } : {}, boxes: [] });
+              sets.set(key, {
+                inks: named,
+                ...ownReg ? { registration: reg } : {},
+                ...ownScr ? { screenSpec: scr } : {},
+                boxes: []
+              });
             set = [...sets.keys()].indexOf(key) + 1;
             const xs = lay.tiles.flatMap(
               (t) => t.cs.map((c) => c[0] / dd)
@@ -6014,7 +6021,7 @@ void main() {
           p2.blendMode(p2.REPLACE);
           p2._renderer._applyBlendMode();
           gl.disable(gl.BLEND);
-          gl.colorMask(false, false, true, false);
+          gl.colorMask(false, false, true, true);
           plan.forEach(({ pl, lay }, n) => {
             if (!rowOf[n] && !opaque(pl.artwork)) return;
             ownerSh.setUniform("uRow", rowOf[n]);

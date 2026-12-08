@@ -3,7 +3,7 @@
 // inks over two of its card backs. A deck opens in the deck screen (make-deck.mjs): #deck/<local id>
 // for yours, #public/<id> for a public one.
 
-import { parseDeck, newDeck } from "./deck.mjs?v=0.2";
+import { parseDeck, newDeck } from "./deck.mjs?v=0.3";
 import { env, loadMine, addMine, updateMine, plainCover } from "./make-store.mjs";
 import { startPrinter, printSquare, enqueue, COVER, BLEED } from "./make-print.mjs";
 import { openDeck, closeDeck, joinDeck, openCard } from "./make-deck.mjs";

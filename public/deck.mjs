@@ -201,6 +201,22 @@ export function parseDeck(json, env, options = {}) {
     return inks.some((x) => x !== null) ? { inks } : {};
   }
 
+  function valueScreens(path, v) {
+    if (v === undefined) return {};
+    if (!Array.isArray(v) || v.length !== DRUMS) return fail(path, `${DRUMS} entries expected (a screen or null)`) ?? {};
+    const screens = v.map((x, i) => {
+      if (x === null) return null;
+      if (!x || typeof x !== "object") return fail(`${path}[${i}]`, "not a screen") ?? null;
+      const out = {};
+      if (x.kind !== undefined) out.kind = SCREENS.includes(x.kind) ? x.kind : fail(`${path}[${i}].kind`, `unknown: ${JSON.stringify(x.kind)}`);
+      if (x.lpi !== undefined) out.lpi = num(`${path}[${i}].lpi`, x.lpi, 6, 80);
+      if (x.angle !== undefined) out.angle = num(`${path}[${i}].angle`, x.angle, -180, 180);
+      for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
+      return Object.keys(out).length ? out : null;
+    });
+    return screens.some((x) => x) ? { screens } : {};
+  }
+
   const vals = src.values ?? [];
   const ids = new Set();
   if (!Array.isArray(vals)) fail("values", "not a list");
@@ -216,6 +232,8 @@ export function parseDeck(json, env, options = {}) {
       hidden: v.hidden === true, card: artwork(`${P}.card`, v.card),
       // Its own inks, drum by drum (null: the deck's); left out when it has none.
       ...valueInks(`${P}.inks`, v.inks),
+      // Its own screens, drum by drum: { kind, lpi, angle }, each part left out for the deck's (null: all the deck's).
+      ...valueScreens(`${P}.screens`, v.screens),
       // Locked by the deck's creator: the people editing it with them can't change, hide or remove it.
       ...(v.locked === true ? { locked: true } : {}),
     });
@@ -227,6 +245,20 @@ export function parseDeck(json, env, options = {}) {
 
 /** The inks a value's card prints in: its own where it names one, the deck's elsewhere. */
 export const cardInks = (deck, value) => deck.press.inks.map((ink, i) => value?.inks?.[i] ?? ink);
+
+/** The screens a value's card prints with, drum by drum: { kind, lpi, angle }, its own over the deck's. */
+export const cardScreens = (deck, value) => deck.press.screens.map((kind, i) => ({
+  kind, lpi: deck.press.drums[i].lpi, angle: deck.press.drums[i].angle, ...value?.screens?.[i],
+}));
+
+/** The press a value's card prints on: the deck's, with the card's own inks and screens. */
+export function cardPress(deck, value) {
+  const sc = cardScreens(deck, value);
+  return {
+    ...deck.press, inks: cardInks(deck, value), screens: sc.map((x) => x.kind),
+    drums: deck.press.drums.map((d, i) => ({ ...d, lpi: sc[i].lpi, angle: sc[i].angle })),
+  };
+}
 
 /** The values a player is dealt: the ones not hidden, in deck order. */
 export const dealt = (deck) => deck.values.filter((v) => !v.hidden);

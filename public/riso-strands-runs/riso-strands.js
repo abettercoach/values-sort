@@ -782,7 +782,15 @@ ${runs ? `  // Ink stays on its own paper: a drum read only where the shifted sp
 `;
     } else if (screen === "bayer") {
       s += `  const bc${i} = p.mod(p.floor(sp${i} / cell${i} + [ph${i}.x, ph${i}.y]) + [ph${i}.z, ph${i}.w] + ${vec(3 * i, 5 * i)}, 8.0);
-  const th${i} = p.getTexture(bayer, (bc${i} + 0.5) / 8.0).r;
+${runs ? (
+        // The matrix in closed form (no lookup texture: runs need the sampler): each bit level adds
+        // 2 (x xor y) + y, the finest level weighted most, as bayerTexture builds it.
+        `  const bq${i} = [p.mod(p.floor(bc${i}.x / 4.0), 2.0), p.mod(p.floor(bc${i}.y / 4.0), 2.0)];
+  const bm${i} = [p.mod(p.floor(bc${i}.x / 2.0), 2.0), p.mod(p.floor(bc${i}.y / 2.0), 2.0)];
+  const bf${i} = [p.mod(bc${i}.x, 2.0), p.mod(bc${i}.y, 2.0)];
+  const bv${i} = (2.0 * p.abs(bf${i}.x - bf${i}.y) + bf${i}.y) * 16.0 + (2.0 * p.abs(bm${i}.x - bm${i}.y) + bm${i}.y) * 4.0 + 2.0 * p.abs(bq${i}.x - bq${i}.y) + bq${i}.y;
+  const th${i} = p.floor((bv${i} + 0.5) / 64.0 * 255.0 + 0.5) / 255.0;`
+      ) : `  const th${i} = p.getTexture(bayer, (bc${i} + 0.5) / 8.0).r;`}
   let a${i} = p.step(th${i}, v${i}) * p.step(0.004, v${i});
 `;
     } else if (screen === "line") {
@@ -877,7 +885,8 @@ ${runs ? `  // Ink stays on its own paper: a drum read only where the shifted sp
       s += "  const bxf = p.uniformVector3(() => state.bakeAt.xf);\n  const bsz = p.uniformVector2(() => state.bakeAt.size);\n";
     if (screens.includes("grain")) s += "  const blue = p.uniformTexture(() => state.blue);\n";
     if (screens.includes("elliptical")) s += "  const lut = p.uniformTexture(() => state.elliptical);\n";
-    if (screens.includes("bayer")) s += "  const bayer = p.uniformTexture(() => state.bayer);\n";
+    if (screens.includes("bayer") && !config.runs)
+      s += "  const bayer = p.uniformTexture(() => state.bayer);\n";
     if (fx.has("pinholes")) {
       s += `  const pinBase = p.uniformFloat(() => state.pins.base);
   const pinPull = p.uniformFloat(() => state.pins.pull);
@@ -892,7 +901,8 @@ ${runs ? `  // Ink stays on its own paper: a drum read only where the shifted sp
   const px = p.floor(p.filterColor.texCoord * size) + 0.5;
 `;
     if (config.runs) {
-      for (let i = 0; i < drums; i++)
+      s += "  const drum0 = p.filterColor.canvasContent;\n";
+      for (let i = 1; i < drums; i++)
         s += `  const drum${i} = p.uniformTexture(() => state.drums[${i}].framebuffer);
 `;
       s += "  const mk0 = p.uniformTexture(() => state.drums[0].marks);\n";
@@ -1127,6 +1137,20 @@ ${runs ? `  // Ink stays on its own paper: a drum read only where the shifted sp
       () => p.createFramebuffer({ width: 1, height: 1, density: 1, antialias: false, depth: false })
     );
     let baked = null;
+    const variants = /* @__PURE__ */ new Map([[config.screens.join(), { shader, config }]]);
+    const variantFor = (screens) => {
+      const key = screens.join();
+      let v = variants.get(key);
+      if (!v) {
+        const cfg = { ...config, screens: (
+          /** @type {any} */
+          screens
+        ) };
+        v = { shader: p.buildFilterShader(printSource(cfg), { p, state }), config: cfg };
+        variants.set(key, v);
+      }
+      return v;
+    };
     function draw(target) {
       if (state.noise) repeat(p, state.noise);
       const pd = target ? target.density : p.pixelDensity();
@@ -1138,23 +1162,31 @@ ${runs ? `  // Ink stays on its own paper: a drum read only where the shifted sp
       const sets = config.runs && target ? state.runs?.sets ?? [] : [];
       if (sets.length) {
         const P = state.P;
-        const mis = state.drums.map((d) => d.misregister);
+        const keep = state.drums.map((d) => [d.cell, d.angle]);
         sets.forEach((set, k) => {
           if (!set.P || !set.boxes.length) return;
+          const v = set.screens ? variantFor(set.screens.kinds) : variantFor(config.screens);
+          state.drums.forEach((d, i) => {
+            d.cell = set.screens?.cells[i] ?? keep[i][0];
+            d.angle = set.screens?.angles[i] ?? keep[i][1];
+          });
+          place(state, v.config, size);
           state.P = set.P;
           state.runSet = k + 1;
           state.runReg = set.misregister ? 1 : 0;
-          state.drums.forEach((d, i) => {
-            d.misregister = set.misregister?.[i] ?? mis[i];
-          });
-          drawFilter(p, shader, target, state.drums[0].framebuffer, set.boxes);
+          if (set.misregister)
+            state.drums.forEach((d, i) => {
+              d.misregister = set.misregister?.[i] ?? d.misregister;
+            });
+          drawFilter(p, v.shader, target, state.drums[0].framebuffer, set.boxes);
         });
         state.P = P;
         state.runSet = 0;
         state.runReg = 0;
         state.drums.forEach((d, i) => {
-          d.misregister = mis[i];
+          [d.cell, d.angle] = keep[i];
         });
+        place(state, config, size);
       }
     }
     function bake(size) {
@@ -1867,6 +1899,28 @@ ${runs ? `  // Ink stays on its own paper: a drum read only where the shifted sp
         this.updateColors();
         for (const set of this.runs?.sets ?? []) set.P = this.overlapColorsFor(set.inks);
         for (const set of this.runs?.sets ?? []) {
+          if (!set.screenSpec) {
+            delete set.screens;
+            continue;
+          }
+          const spec = set.screenSpec;
+          const kinds = this.drums.map((_, i) => spec[i]?.kind ?? this.screens[i]);
+          for (const kind of kinds) {
+            if (!SCREENS.includes(
+              /** @type {any} */
+              kind
+            )) throw new Error(`riso: unknown screen "${kind}"`);
+            if (kind === "grain") this.state.blue ??= blueNoiseTexture(p);
+            if (kind === "elliptical") this.state.elliptical ??= ellipticalTexture(p);
+            if (kind === "bayer") this.state.bayer ??= bayerTexture(p);
+          }
+          set.screens = {
+            kinds,
+            cells: this.drums.map((d, i) => this.display.ppi * pd / (spec[i]?.lpi ?? d.screen.lpi)),
+            angles: this.drums.map((d, i) => (spec[i]?.angle ?? d.screen.angle) * Math.PI / 180)
+          };
+        }
+        for (const set of this.runs?.sets ?? []) {
           if (!set.registration) {
             delete set.misregister;
             continue;
@@ -1891,7 +1945,7 @@ ${runs ? `  // Ink stays on its own paper: a drum read only where the shifted sp
         this.state.view,
         this.state.sheet,
         this.state.P,
-        this.runs?.sets?.map((s) => [s.P, s.boxes]),
+        this.runs?.sets?.map((s) => [s.P, s.boxes, s.screens, s.misregister]),
         this.state.fx,
         this.state.fields,
         this.state.pins,
@@ -2119,6 +2173,6 @@ ${runs ? `  // Ink stays on its own paper: a drum read only where the shifted sp
   var DOT = "dot";
   var LINE = "line";
   var SOLID = "solid";
-  var VERSION = "0.3.0-runs.6";
+  var VERSION = "0.3.0-runs.7";
   return __toCommonJS(index_exports);
 })();

@@ -8,7 +8,7 @@
 import * as E from "./make-card-edit.mjs";
 import * as C from "./make-card-controls.mjs";
 import { newPress, applyPress, fontsOf, CARD, printFaces } from "./make-print.mjs";
-import { LIMITS, linkOk, cardInks } from "./deck.mjs?v=0.2";
+import { LIMITS, linkOk, cardInks, cardScreens, cardPress } from "./deck.mjs?v=0.3";
 import { reorderable, justDragged } from "./make-reorder.mjs";
 import { renameOnCard, wordRuns } from "./make-word.mjs";
 import { plainCard } from "./make-store.mjs";
@@ -80,7 +80,7 @@ function go(target) {
   st.hooks.at?.(target);
   st.target = target;
   st.cur = structuredClone(st.hooks.cardOf(target));
-  if (st.press) applyPress(st.press, pressNow()); // this card's inks
+  if (st.press) usePress(pressNow()); // this card's inks and screens
   st.sel = []; st.scope = null; st.hidden = new WeakSet();
   if (!st.history.has(target)) st.history.set(target, { undo: [], redo: [] });
   $("editor").classList.toggle("ins", isIns());
@@ -103,7 +103,8 @@ function step(d) {
 
 /** The inks the open card prints in: a value's own over the deck's (deck.mjs cardInks), else the deck's. */
 const inksNow = () => cardInks(st.hooks.deck, st.target && st.hooks.valueOf(st.target));
-const pressNow = () => ({ ...st.hooks.deck.press, inks: inksNow() });
+/** The press the open card prints on: a value's own inks and screens over the deck's (deck.mjs cardPress). */
+const pressNow = () => cardPress(st.hooks.deck, st.target && st.hooks.valueOf(st.target));
 
 /** The editor's own live press, its sheet the whole stage, set to the deck's press. */
 async function ensurePress() {
@@ -111,22 +112,28 @@ async function ensurePress() {
   const W = Math.round(Math.min(1600, Math.max(400, box.width))), H = Math.round(Math.min(1200, Math.max(360, box.height)));
   if (!st.sk) await new Promise((ok) => new p5((sk) => { sk.setup = () => { sk.createCanvas(W, H, sk.WEBGL); sk.noLoop(); st.sk = sk; ok(); }; }, host));
   else if (st.W !== W || st.H !== H) st.sk.resizeCanvas(W, H);
-  const p = pressNow();
-  if (!st.press || st.W !== W || st.H !== H || st.screens !== p.screens.join()) {
-    st.art?.remove(); st.press?.remove();
+  st.W = W; st.H = H;
+  usePress(pressNow());
+  st.fit = (Math.min(W, H) * 0.84) / CARD;
+  const ov = $("e-over");
+  ov.setAttribute("width", W); ov.setAttribute("height", H); ov.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  $("e-sheet").style.width = W + "px"; $("e-sheet").style.height = H + "px";
+}
+/** Sets the editor's press to `p`: a new one when its size or screen kinds changed (the card in it
+ *  placed again), else its settings. */
+function usePress(p) {
+  const { W, H } = st;
+  if (!st.press || st.pw !== W || st.ph !== H || st.screens !== p.screens.join()) {
+    st.art?.remove(); st.press?.remove(); st.pw = W; st.ph = H;
     st.press = newPress(st.sk, p, W, H);
     st.art = riso.artwork(st.press, { atlasSize: 4096, defaultFont: "Space Grotesk", fonts: printFaces });
     st.screens = p.screens.join();
     const paper = riso.artwork.parse({ schema: "riso-artwork", version: 1, units: "px", items: [{ type: "rect", x: 0, y: 0, w: W, h: H, swatch: "paper", knockout: true }] }).artwork;
     st.paper = st.art.place(paper, { x: 0, y: 0, pinned: true });
     st.placed = null;
+    if (st.cur) show();
   }
   applyPress(st.press, p);
-  st.W = W; st.H = H;
-  st.fit = (Math.min(W, H) * 0.84) / CARD;
-  const ov = $("e-over");
-  ov.setAttribute("width", W); ov.setAttribute("height", H); ov.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  $("e-sheet").style.width = W + "px"; $("e-sheet").style.height = H + "px";
 }
 
 /** The whole card, in the middle of the stage. */
@@ -995,6 +1002,32 @@ function styleTab() {
 // Renaming starts each time from the word and card as they were when the field was focused, so typing
 // through a short word on the way to a long one doesn't lose a split word's cut.
 let renaming = null; // { word, card } while the word field has focus
+/** A value's screen on drum i: its kind (or the deck's), and its ruling and angle (empty: the deck's). */
+function screenRow(value, i) {
+  const deck = st.hooks.deck, own = value.screens?.[i] ?? {}, d = cardScreens(deck, null)[i];
+  const set = (part, x) => {
+    const all = (value.screens ?? deck.press.screens.map(() => null)).map((s) => (s ? { ...s } : {}));
+    if (x === null || x === "") delete all[i][part]; else all[i][part] = x;
+    st.hooks.setScreens(st.target, all);
+    value = st.hooks.valueOf(st.target);
+    usePress(pressNow()); st.press.print(); paint();
+  };
+  const row = el("div", "eselect efont einks escreen");
+  const btn = el("button", "efont-btn", own.kind ?? "deck's");
+  if (!own.kind) btn.title = `the deck's: ${d.kind}`;
+  dropList(row, btn, `pass ${i + 1} screen`, [[null, [["", `deck's (${d.kind})`], ...SCREEN_KINDS.map((k) => [k, k])]]], own.kind ?? "",
+    (k) => { set("kind", k || null); renderPanel(); });
+  const field = (part, lo, hi, label) => {
+    const n = el("input", "enum"); n.type = "number"; n.min = lo; n.max = hi; n.step = 1;
+    n.value = own[part] ?? ""; n.placeholder = String(d[part]); n.title = `${label} (empty: the deck's, ${d[part]})`;
+    n.setAttribute("aria-label", `pass ${i + 1} ${label}`);
+    n.onchange = () => { const x = n.value === "" ? null : Math.min(hi, Math.max(lo, Math.round(+n.value))); if (x !== null) n.value = x; set(part, x); };
+    return n;
+  };
+  row.append(el("span", null, "screen"), btn, field("lpi", 6, 80, "lines per inch"), el("span", "eunit", "lpi"), field("angle", -180, 180, "angle"), el("span", "eunit", "°"));
+  return row;
+}
+const SCREEN_KINDS = ["dot", "square", "elliptical", "line", "grain", "bayer", "solid"];
 const INK_NAMES = Object.keys(riso.inks).sort((a, b) => riso.inks[a].name.localeCompare(riso.inks[b].name));
 function valueSection(value) {
   const word = el("input", "eword"), meaning = el("textarea", "emeaning"), note = el("div", "hint");
@@ -1032,7 +1065,7 @@ function valueSection(value) {
   hide.title = "A hidden value stays in the deck but doesn't show up in play";
   // Its inks, drum by drum: the deck's, or one of its own.
   const deckInks = st.hooks.deck.press.inks, own = value.inks ?? deckInks.map(() => null);
-  const reprint = (inks) => { applyPress(st.press, { ...pressNow(), inks }); st.press.print(); paint(); };
+  const reprint = (inks) => { usePress({ ...pressNow(), inks }); st.press.print(); paint(); };
   const inkRows = deckInks.map((deckInk, i) => {
     const row = el("div", "eselect efont edrum einks"), name = (k) => riso.inks[k]?.name ?? k;
     const btn = el("button", "efont-btn", own[i] ? name(own[i]) : `deck's (${name(deckInk)})`), dot = el("span", "dot");
@@ -1043,7 +1076,7 @@ function valueSection(value) {
       (k) => { const next = [...own]; next[i] = k || null; st.hooks.setInks(st.target, next); reprint(pressNow().inks); renderPanel(); },
       (o, k) => { const d = el("span", "dot"); d.style.background = riso.inks[k || deckInk]?.hex ?? "#000"; o.prepend(d); },
       (k) => { const inks = [...pressNow().inks]; if (k !== null) inks[i] = k || deckInk; reprint(inks); });
-    return row;
+    return [row, screenRow(value, i)];
   });
   // Deleting the card: a second press says so. Only the deck's creator removes cards.
   const del = st.hooks.canRemove?.(st.target) && smallButton("delete card", "delete this value and its card from the deck", () => {
@@ -1054,7 +1087,7 @@ function valueSection(value) {
     st.history.delete(t);
     if (next) deckChange(() => next); else close(); // the last value: back to the deck
   });
-  return section("value", el("div", "sub", "word"), word, note, el("div", "sub", "meaning"), meaning, el("div", "sub", "inks"), inkRows, hide, del && (() => { const row = el("div", "erow"); row.append(del); return row; })());
+  return section("value", el("div", "sub", "word"), word, note, el("div", "sub", "meaning"), meaning, el("div", "sub", "inks and screens"), inkRows.flat(), hide, del && (() => { const row = el("div", "erow"); row.append(del); return row; })());
 }
 
 const chips = (options, onpick) => {

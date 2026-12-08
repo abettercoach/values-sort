@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
-import { parseDeck, newDeck, dealt, cardInks, LIMITS } from "../public/deck.mjs";
+import { parseDeck, newDeck, dealt, cardInks, cardScreens, cardPress, LIMITS } from "../public/deck.mjs";
 
 const pub = new URL("../public/", import.meta.url);
 const read = (f) => readFileSync(new URL(f, pub), "utf8");
@@ -78,6 +78,27 @@ test("a value's own inks: drum by drum over the deck's, names checked, left out 
   e.values[0].inks = [null, "glitter", null, null];
   e.values[1].inks = ["blue"];
   assert.deepEqual(paths(parseDeck(e, env)), ["values[0].inks[1]", "values[1].inks"]);
+});
+
+test("a value's own screens: drum by drum and part by part over the deck's, checked, left out when none", () => {
+  const d = def();
+  d.values[0].screens = [{ kind: "line", lpi: 30 }, null, { angle: 200 }, {}];
+  d.values[1].screens = [null, null, {}, null];
+  const r = parseDeck(d, env);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.deck.values[0].screens, [{ kind: "line", lpi: 30 }, null, { angle: 180 }, null]);
+  assert.ok(!("screens" in r.deck.values[1]));
+  const p = r.deck.press, sc = cardScreens(r.deck, r.deck.values[0]);
+  assert.deepEqual(sc[0], { kind: "line", lpi: 30, angle: p.drums[0].angle });
+  assert.deepEqual(sc[1], { kind: p.screens[1], lpi: p.drums[1].lpi, angle: p.drums[1].angle });
+  assert.equal(sc[2].angle, 180);
+  const cp = cardPress(r.deck, r.deck.values[0]);
+  assert.equal(cp.screens[0], "line"); assert.equal(cp.drums[0].lpi, 30); assert.equal(cp.drums[0].density, p.drums[0].density);
+  assert.deepEqual(cardPress(r.deck, r.deck.values[1]), { ...p, inks: p.inks, screens: p.screens, drums: p.drums });
+  const e = def();
+  e.values[0].screens = [{ kind: "zigzag" }, "dot", null, null];
+  e.values[1].screens = [null];
+  assert.deepEqual(paths(parseDeck(e, env)), ["values[0].screens[0].kind", "values[0].screens[1]", "values[1].screens"]);
 });
 
 test("a value needs a word; hidden values are kept but not dealt", () => {

@@ -7,7 +7,7 @@
 // Cards are stills from the one hidden press (make-print.mjs), kept per card and press, so a drag or
 // a selection never reprints; a change to the press reprints them all.
 
-import { parseDeck, LIMITS, linkOk, cardInks } from "./deck.mjs?v=0.2";
+import { parseDeck, LIMITS, linkOk, cardPress } from "./deck.mjs?v=0.3";
 import { env, findMine, loadMine, updateMine, addMine, removeMine, plainCard, plainCover, isPlainCover } from "./make-store.mjs";
 import { setPress, printCard, enqueue, TILE } from "./make-print.mjs";
 import { openEditor, wireEditor, refreshStrip } from "./make-editor.mjs";
@@ -285,8 +285,8 @@ function cardOf(v) {
   return plainCards.get(v.word);
 }
 const pressSig = () => JSON.stringify(ed.deck.press);
-/** What a value's still was printed for: the deck's press and the card's own inks. */
-const faceSig = (v, sig = pressSig()) => sig + (v.inks ? JSON.stringify(v.inks) : "");
+/** What a value's still was printed for: the deck's press and the card's own inks and screens. */
+const faceSig = (v, sig = pressSig()) => sig + (v.inks ? JSON.stringify(v.inks) : "") + (v.screens ? JSON.stringify(v.screens) : "");
 /** An instruction card's still is kept by what it says, where it is, and the press. */
 const insKey = (c, i) => `${i}|${JSON.stringify(c)}|${pressSig()}`;
 /** The fonts an instruction card is measured in (its lines wrap by them), loaded first. */
@@ -381,7 +381,7 @@ function printAll() {
       if (g !== ed.gen) return;
       const art = cardOf(v), had = ed.faces.get(art), vs = faceSig(v, sig);
       if (had?.sig === vs) continue;
-      setPress(v.inks ? { ...press, inks: cardInks(deck, v) } : press); // the card's own inks, if any
+      setPress(v.inks || v.screens ? cardPress(deck, v) : press); // the card's own inks and screens, if any
       const canvas = await printCard(art, TILE);
       ed.faces.set(art, { sig: vs, canvas });
       if (g === ed.gen) put(ed.tiles.get(v.id), canvas);
@@ -627,11 +627,18 @@ const editorHooks = {
   /** A copy of card `t` (a value or an instruction card), just after it. Returns the copy's target. */
   duplicate: (t) => (insIndex(t) >= 0 ? duplicateInstruction(insIndex(t)) : t === "cover" ? null : duplicateValue(valueOf(t)) ?? null),
   /** A value's word, meaning and hidden switch (the editor's card tab, with nothing picked on the card). */
-  valueOf: (t) => { const v = valueOf(t); return v && { word: v.word, meaning: v.meaning, hidden: !!v.hidden, ...(v.inks && { inks: [...v.inks] }) }; },
+  valueOf: (t) => { const v = valueOf(t); return v && { word: v.word, meaning: v.meaning, hidden: !!v.hidden, ...(v.inks && { inks: [...v.inks] }), ...(v.screens && { screens: structuredClone(v.screens) }) }; },
   /** A value's own inks, drum by drum (null: the deck's); all null clears them. */
   setInks: (t, inks) => {
     const v = valueOf(t); if (!v || lockedForMe(v)) return;
     if (inks.some((x) => x)) v.inks = inks.map((x) => x || null); else delete v.inks;
+    printAll(); changed();
+  },
+  /** A value's own screens, drum by drum ({ kind, lpi, angle }, parts left out for the deck's; null: the deck's). */
+  setScreens: (t, screens) => {
+    const v = valueOf(t); if (!v || lockedForMe(v)) return;
+    const clean = screens.map((x) => (x && Object.keys(x).length ? { ...x } : null));
+    if (clean.some((x) => x)) v.screens = clean; else delete v.screens;
     printAll(); changed();
   },
   setHidden: (t, h) => { const v = valueOf(t); if (!v || lockedForMe(v)) return; v.hidden = h; renderGrid(); changed(); },
