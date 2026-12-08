@@ -481,22 +481,36 @@ function cornerArt(i) {
 /** A card's back: its word, and its definition if it has one; on an editors' board, "edit card" (faded
  *  while someone else has the card open). */
 const BACKS = new Map();
-const backKey = (i) => `${i}:${EDIT_KEY ? editLockedBy(i) ?? "edit" : ""}:${i18n.lang ?? ""}`;
+const backFontIn = () => document.fonts.check('italic 700 34px "Zorzal"'); // the word's font: until it's in, a back isn't kept (backWord measures with it)
+const backKey = (i) => `${i}:${EDIT_KEY ? editLockedBy(i) ?? "edit" : ""}:${i18n.lang ?? ""}:${backFontIn() ? "" : "early"}`;
 function backArt(i) {
   const k = backKey(i);
   let a = BACKS.get(k);
   if (a) return a;
   a = riso.artwork.parse(cardArt(backSrc(i))).artwork; // with the paper margin round it, as the front has
-  BACKS.set(k, a);
+  // Kept once its word's font is in: measured before, its lines could be wrong (backWord).
+  if (backFontIn()) BACKS.set(k, a);
   return a;
 }
 // "edit card" on a card's back, in card units: its box (also where a press opens the card in the maker).
 const EDIT_SPOT = { x: 28, y: CARD - 64, w: 150, h: 36 };
+/** The word on a card's back, as printed: as many lines as it takes (smaller type past two), and where
+ *  the meaning starts under it. */
+function backWord(word) {
+  const lines = (size) => {
+    const t = { type: "text", x: 0, y: 0, w: CARD - 56, h: 60, text: word, font: "Zorzal", weight: 700, italic: true, size, inset: 0 };
+    try { return AB.art?.layoutText(t)?.length || 1; } catch { return 1; }
+  };
+  let size = 34, n = lines(size);
+  while (n > 2 && size > 20) n = lines((size -= 2));
+  const h = n * size * 1.25;
+  return { size, h, below: 34 + h + (96 - 34 - 34 * 1.25) }; // one line of 34: the meaning at 96, as before
+}
 function backSrc(i) {
-  const v = AB.values[i], items = [
+  const v = AB.values[i], w = backWord(v.word), items = [
     { type: "rect", x: 0, y: 0, w: CARD, h: CARD, swatch: "paper", knockout: true },
-    { type: "text", x: 28, y: 34, w: CARD - 56, h: 60, text: v.word, font: "Zorzal", weight: 700, italic: true, size: 34, inset: 0, inks: { 0: 1 } },
-    { type: "text", x: 28, y: 96, w: CARD - 56, h: CARD - (EDIT_KEY ? 170 : 130), text: v.meaning, font: "Sato", weight: 400, size: 20, inset: 0, inks: { 0: 1 } },
+    { type: "text", x: 28, y: 34, w: CARD - 56, h: w.h, text: v.word, font: "Zorzal", weight: 700, italic: true, size: w.size, inset: 0, inks: { 0: 1 } },
+    { type: "text", x: 28, y: w.below, w: CARD - 56, h: CARD - (EDIT_KEY ? 170 : 130) - (w.below - 96), text: v.meaning, font: "Sato", weight: 400, size: 20, inset: 0, inks: { 0: 1 } },
   ];
   if (EDIT_KEY) {
     const a = editLockedBy(i) ? 0.3 : 1, s = EDIT_SPOT;
