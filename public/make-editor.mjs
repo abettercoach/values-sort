@@ -378,9 +378,19 @@ const selBox = () => { const bs = selObjs().map(visualBox).filter(Boolean); retu
 /** A group or several objects: they scale together, from one box around them. */
 const together = () => st.sel.length > 1 || (st.sel.length === 1 && E.at(st.cur, st.sel[0])?.type === "group");
 const boxOfCorners = (cs) => { const xs = cs.map((c) => c[0]), ys = cs.map((c) => c[1]); return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }; };
+// The overlay is drawn aside and put in only when it differs: the press draws frames for a while after
+// a change (type into the atlas, tiles at a new zoom), and the same handles, rebuilt each time, would
+// come and go under the pointer.
+let overlayWas = null;
 function overlay() {
-  const ov = $("e-over");
-  ov.replaceChildren();
+  const out = $("e-over"), ov = document.createElementNS("http://www.w3.org/2000/svg", "g");
+  drawOverlay(ov);
+  const now = ov.innerHTML;
+  if (now === overlayWas) return;
+  overlayWas = now;
+  out.replaceChildren(...ov.childNodes);
+}
+function drawOverlay(ov) {
   if (!st.placed) return;
   const poly = (cs, cls) => ov.append(svg("polygon", { points: cs.map((c) => c.join(",")).join(" "), class: cls }));
   if (isIns()) { // the heading or block the panel's toolbar acts on
