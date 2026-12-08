@@ -1939,8 +1939,10 @@ function adopt(st) {
     const at = deckIndex(), seen = new Set();
     order = st.order.map((id) => at.get(id)).filter((i) => i !== undefined && !seen.has(i) && seen.add(i));
     for (const [id, p] of Object.entries(st.placed || {})) if (at.has(id) && p && typeof p === "object") placed[at.get(id)] = { ...p };
+    // A deck dealt in order keeps its pile in the deck's order, so a card moved in the deck moves in the
+    // pile too.
     const added = G2.deck.map((_, i) => i).filter((i) => !seen.has(i));
-    if (added.length) {
+    if (added.length || inOrder()) {
       const pile = dealOrder([...order.filter((i) => !(i in placed)), ...added]);
       order = [...order.filter((i) => i in placed), ...pile];
     }
