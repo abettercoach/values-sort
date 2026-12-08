@@ -534,6 +534,16 @@ function duplicateValue(v) {
   delete copy.locked; // a copy is a new card: open to edit
   ed.deck.values.splice(ed.deck.values.indexOf(v) + 1, 0, copy);
   renderGrid(); changed(); printAll(); hold(v.id);
+  return copy.id;
+}
+/** A copy of instruction card `i`, just after it. Returns its target. */
+function duplicateInstruction(i) {
+  const list = ed.deck.instructions;
+  if (!list[i]) return null;
+  if (list.length >= LIMITS.instructions) { ed.ui.notice("This deck is full.", `A deck holds up to ${LIMITS.instructions} instruction cards.`); return null; }
+  list.splice(i + 1, 0, structuredClone(list[i]));
+  changed(); renderBand(); printAll();
+  return "ins:" + (i + 1);
 }
 /** A new value: its card opens in the editor, its word ready to type. */
 function newValue() {
@@ -578,6 +588,8 @@ const editorHooks = {
     changed(); reprintSoon();
   },
   addValue: () => addValue(),
+  /** A copy of card `t` (a value or an instruction card), just after it. Returns the copy's target. */
+  duplicate: (t) => (insIndex(t) >= 0 ? duplicateInstruction(insIndex(t)) : t === "cover" ? null : duplicateValue(valueOf(t)) ?? null),
   /** A value's word, meaning and hidden switch (the editor's card tab, with nothing picked on the card). */
   valueOf: (t) => { const v = valueOf(t); return v && { word: v.word, meaning: v.meaning, hidden: !!v.hidden }; },
   setHidden: (t, h) => { const v = valueOf(t); if (!v || lockedForMe(v)) return; v.hidden = h; renderGrid(); changed(); },

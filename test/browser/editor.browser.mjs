@@ -69,6 +69,41 @@ test("every text setting saves, and a box drawn after them shows on the card", a
   assert.deepEqual(page.errors, []);
 });
 
+test("duplicate the card open from the strip: a copy just after it, opened, its edits included", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  await editValue(page, ADAPTABILITY);
+  const n = (await savedDeck(page)).values.length;
+  // An edit first: the copy has it.
+  const p = await cardPoint(page, 250, 190);
+  await drag(page, p, { x: p.x - 20, y: p.y + 10 });
+  await page.click(".ecard.add:has-text('duplicate')");
+  await saved(page);
+  const deck = await savedDeck(page);
+  assert.equal(deck.values.length, n + 1);
+  const [orig, copy] = deck.values.slice(ADAPTABILITY, ADAPTABILITY + 2);
+  assert.deepEqual(copy.card, orig.card, "the same card, the edit too");
+  assert.equal(copy.word, orig.word);
+  assert.notEqual(copy.id, orig.id);
+  assert.equal(await page.getAttribute("#e-cards .ecard.on", "data-t"), copy.id, "the copy is open");
+  // The cover has no duplicate: there's one cover.
+  await page.click("#e-back");
+  await page.waitForSelector("#editor", { state: "hidden" });
+  await page.dblclick("[data-face=cover]");
+  await page.waitForSelector("#editor:not([hidden])");
+  assert.equal((await page.$$(".ecard.add:has-text('duplicate')")).length, 0);
+  // An instruction card: its copy just after it.
+  const m = (await savedDeck(page)).instructions.length;
+  await page.click("#e-cards .ecard[data-t='ins:0']");
+  await page.click(".ecard.add:has-text('duplicate')");
+  await saved(page);
+  const ins = (await savedDeck(page)).instructions;
+  assert.equal(ins.length, m + 1);
+  assert.deepEqual(ins[1], ins[0]);
+  assert.equal(await page.getAttribute("#e-cards .ecard.on", "data-t"), "ins:1");
+  assert.deepEqual(page.errors, []);
+});
+
 test("delete: from the layers, and with the Delete key", async () => {
   const page = await newPage(app.browser);
   await openDefaultDeck(page, app.url);

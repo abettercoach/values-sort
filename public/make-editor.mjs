@@ -878,6 +878,14 @@ function renderStrip() {
     ? () => deckChange(() => st.hooks.addInstruction(groupTargets().length - 2))
     : () => { const id = st.hooks.addValue(); if (id) { go(id); renderStrip(); } };
   row.append(add);
+  // A copy of the card open now, just after it, opened in its place. Not the cover: there's one.
+  if (st.target !== "cover") {
+    const dup = el("button", "ecard add");
+    dup.innerHTML = "<b>⧉</b><span>duplicate</span>";
+    dup.title = "a copy of this card, just after it";
+    dup.onclick = () => deckChange(() => st.hooks.duplicate(st.target));
+    row.append(dup);
+  }
   row.querySelector(".on")?.scrollIntoView({ inline: "nearest", block: "nearest" });
 }
 
