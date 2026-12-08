@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Renderer comparison</title>
+<style>
+  /* A development page: the room's renderer and riso.artwork side by side, panned and zoomed together. */
+  :root { --bg: #f5f0e4; --fg: #2e2a25; --muted: #6b655c; --line: #d8d1c2; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
+  body { display: grid; grid-template-rows: auto 1fr; }
+  header { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+  header p { margin: 0; color: var(--muted); }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); min-height: 0; }
+  figure { margin: 0; display: grid; grid-template-rows: auto 1fr; background: var(--bg); min-height: 0; }
+  figcaption { padding: 6px 12px; font-weight: 600; }
+  iframe { width: 100%; height: 100%; border: 0; display: block; }
+  @media (max-width: 700px) { main { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <strong>Renderer comparison</strong>
+  <p>Pan, zoom or move a card on either side; the other follows. Nothing here is saved or shared.</p>
+  <label><input type="checkbox" id="boil"> Boil</label>
+</header>
+<main>
+  <figure><figcaption>Room renderer (today)</figcaption><iframe id="room" title="Room renderer"></iframe></figure>
+  <figure><figcaption>riso.artwork (?art=1)</figcaption><iframe id="art" title="riso.artwork renderer"></iframe></figure>
+</main>
+<script>
+  const room = document.getElementById("room"), art = document.getElementById("art"), boil = document.getElementById("boil");
+  const load = () => {
+    const b = boil.checked ? "subtle" : "off";
+    room.src = `./?compare&art=0&boil=${b}`;
+    art.src = `./?compare&art=1&boil=${b}`;
+  };
+  boil.onchange = load;
+  load();
+  // Each side reports its camera and cards; pass them to the other.
+  addEventListener("message", (e) => {
+    if (e.origin !== location.origin || !e.data?.compare) return;
+    const other = e.source === room.contentWindow ? art : e.source === art.contentWindow ? room : null;
+    other?.contentWindow.postMessage(e.data, location.origin);
+  });
+</script>
+</body>
+</html>

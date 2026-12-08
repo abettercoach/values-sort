@@ -24,9 +24,10 @@ How we work: `docs/process/working-agreement.md`
    (#11). Any server-side storage, saving, or new way to share results needs a privacy discussion
    with the owner first.
 4. **No real client data** in the repo, issues, commits, or PRs. Test data is made up.
-5. **Licenses before public.** The repo stays private until the Exploriso spectra are out of
-   `riso-strands.js` and the font licenses are confirmed for a public repo (M0). Never add
-   third-party data, fonts, or assets without a stated license that allows it.
+5. **Licenses before public.** The repo stays private until the font licenses are confirmed for
+   a public repo (M0). Keep `riso-strands-NOTICE.md` next to every copy of `riso-strands.js` (the
+   Exploriso ink spectra ship by permission, MIT; riso-colors is MIT). Never add third-party data,
+   fonts, or assets without a stated license that allows it.
 6. **Never read the Keychain or print tokens.** `GH_TOKEN` comes from the owner's shell.
    No secrets in the repo, issues, commits, or PRs.
 7. **Ask before deciding** anything in the working agreement's "Owner decides" list
@@ -60,7 +61,7 @@ Every command is a `just` recipe (`justfile`). Tools come from mise (`mise.toml`
 | `just setup` | Install dependencies from `package-lock.json` |
 | `just dev` | Run the server (`server/index.js`) at http://localhost:8000 |
 | `just check` | Lint + typecheck + all tests. **Run before calling anything done.** |
-| `just test` / `just lint` / `just typecheck` | The parts of `check`. Lint (`tools/check.mjs`): JSON parses, JS and `index.html` scripts compile, Node pins match. No typecheck yet. |
+| `just test` / `just test-browser` / `just lint` / `just typecheck` | The parts of `check`. `test-browser` runs the maker in headless Chromium (`test/browser/`), locally only: CI runs `just check-ci` (everything else). Lint (`tools/check.mjs`): JSON parses, JS and `index.html` scripts compile, Node pins match. No typecheck yet. |
 | `just labels` | Create or update the GitHub labels |
 
 New dependencies: pin exact versions, and only versions published at least 7 days ago.
@@ -68,16 +69,27 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 ## Repo map
 | Path | What |
 |---|---|
-| `server/index.js` | The Node server: serves `public/` and `/healthz`. Logs no requests. |
-| `server/room.js` | The shared room: WebSocket relay at `/room`, protocol at the top of the file. Memory only, logs nothing. |
+| `server/index.js` | The Node server: serves `public/`, each deck's board at `/play/<deck>`, and `/healthz`. Logs no requests. |
+| `server/room.js` | The shared rooms, one per deck: WebSocket relay at `/room/<deck>`, protocol at the top of the file. Memory only, logs nothing. |
+| `server/decks.js` | The decks the server knows: the files in `public/decks/`, and published decks (prototype: in memory). API at the top of the file. |
 | `public/` | The site: static files, no build |
 | `public/index.html` | Riso Room (canvas + press) in "play" mode |
 | `public/play.js` | The game: pile, dragging, halos, cursors, popups, finish, saving, `playConnect()` |
-| `public/riso-strands.js` | The riso press (vendored build; to be replaced by the riso.strands beta) |
+| `public/riso-strands.js` | The riso press: riso.strands 0.2.0-beta.5, vendored from its release zip (credits in `riso-strands-NOTICE.md`: its NOTICE.md and ARTWORK-NOTICE.md) |
+| `public/p5.min.js` | p5.js 2.4.0, vendored unmodified (LGPL-2.1: `p5-LICENSE.txt`, `p5-NOTICE.md`); `p5-quiet.js` keeps it from fetching translations from its CDN |
+| `public/print-fonts.js` | The fonts the press shapes and prints glyph by glyph (`riso.artwork`'s `fonts`): cards.json's own and the Latin files in `fonts-ofl/` |
 | `public/cards.json` / `public/scenes.json` | Card designs, swatches, press settings / landing, pile, help, end card |
-| `public/fonts/` | Zorzal and Sato (commercial web licenses) |
+| `public/fonts/` | Zorzal, Sato and TAN Meringue (commercial web licenses) |
+| `public/fonts-ofl/` | Free fonts the cards use, self-hosted (SIL OFL; licenses in each folder) |
+| `public/instruction-art.js` | Instruction cards as artwork (heading, blocks with their size, alignment, spacing and bold and italic words, underlined tips; made smaller when there is too much): one file for the board and the maker, so they print the same |
+| `public/riso-strands-artwork.js` | riso.strands' artwork package, vendored with the press |
+| `public/built-in-cards.json` | The instruction cards every deck ends with, as a deck file; edited in the maker at `/make#built-in`, then saved as a file here |
+| `public/deck.mjs` / `public/decks/` | The deck file format and checker (browser and Node) / decks, the stand-in default |
+| `public/make.html` / `public/make*.mjs` | The deck maker (`/make`): home (`make.mjs`), the deck screen (`make-deck.mjs`), its press (`make-print.mjs`), your decks in the browser (`make-store.mjs`), the card editor (`make-editor.mjs`, its changes to a card in `make-card-edit.mjs`), the word on a card (`make-word.mjs`), drag to reorder (`make-reorder.mjs`), bold and italic words on instruction cards (`make-marks.mjs`) |
+| `public/compare.html` | Development page: the room's renderer and riso.artwork side by side |
+| `test/` | Tests for `public/` modules (`node --test`); `test/browser/` drives the maker in a real browser (playwright-core) |
 | `reference/` | The full Riso Room editor, UI sketches, and the 117-card deck board (not deployed) |
-| `tools/` | Dev scripts (`check.mjs` for `just lint`) |
+| `tools/` | Dev scripts (`check.mjs` for `just lint`; `convert-artwork.mjs`, `build-deck.mjs` build the decks) |
 | `HANDOFF.md` | How the prototype works and what comes next |
 | `docs/architecture.md` | Current design (living; updated with each accepted ADR) |
 | `docs/decisions/` | ADRs (numbered, short; accepted ADRs are not edited, only superseded) |

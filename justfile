@@ -8,17 +8,25 @@ default:
 # Install all dependencies from the lockfiles (run once, and after pulling)
 setup:
     npm ci --no-fund --no-audit
+    npx playwright-core install chromium-headless-shell
 
 # Run the app in dev mode
 dev:
     node server/index.js
 
 # Lint, typecheck, and test: run before every PR
-check: lint typecheck test
+check: lint typecheck test test-browser
+
+# What CI runs: `check` without the browser tests (those run locally only)
+check-ci: lint typecheck test
 
 # Run all tests
 test:
-    node --test
+    node --test "test/*.test.js" "server/*.test.js"
+
+# Browser tests: the maker in headless Chromium (test/browser/*.browser.mjs; the browser comes from `just setup`)
+test-browser:
+    node --test --test-concurrency=1 test/browser/*.browser.mjs
 
 # Lint: JSON parses, JS and index.html scripts compile, Node pins match (tools/check.mjs)
 lint:

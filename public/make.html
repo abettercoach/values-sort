@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pressing values | deck maker</title>
+<link rel="stylesheet" href="fonts-ofl/fonts.css">
+<style>
+  /* The maker. Home is the one plain page; a deck opens on its own paper with black around it.
+     Only the cards are printed (make-print.mjs). */
+  :root { --page: #e6e5e1; --ink: #23211e; --quiet: #77736c; --black: #1d1c1a; --paper: #f5f0e4; --square: 200px; --tile: 150px; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.4 "Fraunces", serif; }
+  body.in-deck { overflow: hidden; }
+  button { font: inherit; }
+  main { max-width: 1240px; margin: 0 auto; padding: 24px 32px 80px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1.5px solid var(--quiet); padding-bottom: 20px; }
+  h1 { margin: 0; font: italic 900 30px/1.1 "Fraunces", serif; }
+  h2 { margin: 36px 0 22px; font: 600 13px/1 "IBM Plex Mono", monospace; letter-spacing: 1.5px; text-transform: uppercase; }
+  button.plain { font: 400 20px/1 "Fraunces", serif; color: var(--ink); background: transparent; border: 1.5px solid var(--ink); border-radius: 6px; padding: 12px 22px; cursor: pointer; }
+  button.plain:hover, button.plain.solid { background: var(--ink); color: var(--page); }
+  button.plain.solid:hover { background: #000; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, var(--square)); gap: 40px 48px; }
+  .deck { display: block; width: var(--square); color: inherit; text-decoration: none; border-radius: 4px; }
+  .deck:focus-visible { outline: 2px solid var(--ink); outline-offset: 6px; }
+  .square { position: relative; width: var(--square); height: var(--square); }
+  .square canvas { position: absolute; display: block; opacity: 0; transition: opacity 0.25s ease-out; }
+  .square.printed canvas { opacity: 1; }
+  .square .base { inset: 0; width: 100%; height: 100%; }
+  /* The cover is its own still, so it can lift off its backs: clipped to the card, bleed and all. */
+  .square .cover { left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(-3deg); transition: transform 0.2s ease-out, opacity 0.25s ease-out; }
+  @media (hover: hover) { .deck:hover .cover { transform: translate(-50%, calc(-50% - 14px)) rotate(-7deg); } }
+  .deck.lost .square { filter: grayscale(1); opacity: 0.5; }
+  .name { margin-top: 10px; text-align: center; font-size: 18px; }
+  .status { text-align: center; font: 400 11px/1.4 "IBM Plex Mono", monospace; color: var(--quiet); overflow-wrap: anywhere; }
+  .empty { font: 400 13px/1.4 "IBM Plex Mono", monospace; color: var(--quiet); }
+
+  /* New deck: hover (or a first tap on touch) shows Blank or Default. */
+  .new { position: relative; width: var(--square); height: var(--square); border: 1.5px solid var(--ink); border-radius: 3px; background: transparent; cursor: pointer; padding: 0; color: var(--ink); }
+  .new .plus { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; transition: opacity 0.15s; }
+  .new .plus b, .vnew b { font: 300 64px/0.8 "Fraunces", serif; }
+  .new .plus span, .new .label, .caps { font: 600 11px/1 "IBM Plex Mono", monospace; letter-spacing: 1.5px; text-transform: uppercase; }
+  .new .label { position: absolute; top: 10px; left: 0; right: 0; text-align: center; color: var(--quiet); opacity: 0; transition: opacity 0.15s; }
+  .new .choices { position: absolute; inset: 34px 8px 8px; display: flex; gap: 8px; opacity: 0; pointer-events: none; transition: opacity 0.15s; }
+  .new .choices button { flex: 1; font: 400 20px/1 "Fraunces", serif; color: var(--ink); background: transparent; border: 1.5px solid var(--ink); border-radius: 4px; cursor: pointer; }
+  .new .choices button:hover, .new .choices button:focus-visible { background: var(--ink); color: var(--page); }
+  .new.open, .new:focus-within { border-width: 3px; }
+  .new.open .plus, .new:focus-within .plus { opacity: 0; }
+  .new.open .label, .new.open .choices, .new:focus-within .label, .new:focus-within .choices { opacity: 1; pointer-events: auto; }
+  @media (hover: hover) {
+    .new:hover { border-width: 3px; }
+    .new:hover .plus { opacity: 0; }
+    .new:hover .label, .new:hover .choices { opacity: 1; pointer-events: auto; }
+  }
+
+  /* ---- home: the deck screen's frame, a black bar over paper, the decks printed on it ---- */
+  #home { position: fixed; inset: 0; display: grid; grid-template-rows: 72px 1fr; max-width: none; margin: 0; padding: 0; background: var(--black); }
+  #home[hidden] { display: none; }
+  #home .bar h1 { flex: 1; padding-left: 14px; font: italic 900 26px/1.1 "Fraunces", serif; color: var(--paper); }
+  #home-body { overflow-y: auto; background: var(--paper); padding: 22px 32px 60px; }
+  #home-body h2 { margin: 0 0 26px; color: var(--ink); }
+  #home-body .grid + h2 { margin-top: 52px; }
+
+  /* ---- a deck: black top bar and band, values on the deck's paper ---- */
+  #deck { position: fixed; inset: 0; display: grid; grid-template: 72px auto 1fr / 220px 1fr; }
+  #deck[hidden] { display: none; }
+  .bar { grid-column: 1 / -1; background: var(--black); color: var(--paper); display: flex; align-items: center; gap: 14px; padding: 0 24px 0 10px; position: relative; }
+  .bar a.back { color: var(--paper); text-decoration: none; font: 400 15px/1 "IBM Plex Mono", monospace; padding: 10px; }
+  .bar .title { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+  #deck-name, .bar input.rename { font: italic 900 26px/1.1 "Fraunces", serif; color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar input.rename { background: transparent; border: 0; border-bottom: 1.5px solid var(--paper); outline: 0; width: min(520px, 100%); padding: 0; }
+  .bar .more { background: none; border: 0; color: var(--paper); font-size: 24px; cursor: pointer; padding: 2px 10px; border-radius: 4px; }
+  .bar .more:hover { background: #ffffff22; }
+  .bar button.t { font: 400 19px/1 "Fraunces", serif; color: var(--paper); background: transparent; border: 1.5px solid var(--paper); border-radius: 6px; padding: 11px 20px; cursor: pointer; white-space: nowrap; }
+  .bar button.t:hover, .bar button.t.on, .bar button.t.solid { background: var(--paper); color: var(--black); }
+  #deck-menu { position: absolute; left: 120px; top: 64px; z-index: 5; width: 260px; background: var(--paper); color: var(--ink); border: 2px solid var(--ink); border-radius: 6px; box-shadow: 7px 7px 0 var(--quiet); padding: 4px 0; }
+  #deck-menu button { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid #0002; padding: 12px 18px; font-size: 19px; color: var(--ink); cursor: pointer; }
+  #deck-menu button:last-child { border-bottom: 0; }
+  #deck-menu button:hover { background: #0000000d; }
+  #deck-menu button[hidden] { display: none; }
+
+  #copybar { grid-column: 2; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 24px 10px 32px; background: var(--paper); border-bottom: 1.5px solid var(--ink); font-size: 18px; }
+  #copybar[hidden] { display: none; }
+  #copybar.changed { background: #f6e3a1; }
+  #copybar button { font-size: 18px; padding: 9px 20px; }
+
+  .band { grid-column: 1; grid-row: 2 / 4; background: var(--black); color: var(--paper); padding: 14px 20px; overflow-y: auto; }
+  .band .caps { margin-bottom: 26px; }
+  .cover-tile { position: relative; width: var(--tile); height: var(--tile); margin: 0 auto 26px; transform: rotate(-2deg); }
+  .ins { display: grid; grid-template-columns: 70px 70px; gap: 22px 10px; justify-content: center; }
+  .ins-card { position: relative; width: 70px; height: 70px; background: var(--paper); color: var(--ink); border-radius: 4px; display: flex; align-items: center; justify-content: center; font: italic 900 20px/1 "Fraunces", serif; cursor: default; }
+  .ins-card canvas { position: absolute; left: -2.8px; top: -2.8px; width: 75.6px; height: 75.6px; clip-path: inset(2.8px round 4px); opacity: 0; transition: opacity 0.25s ease-out; }
+  .ins-card.printed canvas { opacity: 1; }
+  .ins-card.add { border: 1.5px dashed #f4efe388; background: none; color: var(--paper); font: 300 28px/1 "Fraunces", serif; cursor: pointer; }
+  .ins-card:nth-child(4n+1) { transform: rotate(1.5deg); } .ins-card:nth-child(4n+2) { transform: rotate(-2deg); }
+  .ins-card:nth-child(4n+3) { transform: rotate(2deg); } .ins-card:nth-child(4n) { transform: rotate(-1deg); }
+  /* On hover, the cover and the instruction cards lift, like the values. */
+  .cover-tile, .ins-card { transition: transform 0.15s ease-out; }
+  .cover-tile, .ins-card:not(.add):not(.std) { cursor: pointer; }
+  /* The built-in cards: no lift, and a note that they're built in. */
+  .ins-card.std { cursor: default; }
+  body.built-in #deck-play, body.built-in #deck-public { display: none; }
+  .ins-card.std::after { content: "built in"; position: absolute; left: 0; right: 0; bottom: -15px; text-align: center; font: 400 9px/1 "IBM Plex Mono", monospace; letter-spacing: 0.5px; color: #f4efe399; }
+  @media (hover: hover) {
+    .cover-tile:hover { transform: translateY(-8px) rotate(-4deg); }
+    .ins-card:not(.add):not(.std):hover { transform: translateY(-6px) rotate(-3deg); }
+    .ins-card.add:hover { border-color: var(--paper); }
+  }
+  .ins-card .del { position: absolute; right: -8px; top: -8px; z-index: 1; width: 22px; height: 22px; border-radius: 50%; border: 0; background: var(--paper); color: var(--black); font: 400 15px/22px "IBM Plex Mono", monospace; padding: 0; cursor: pointer; box-shadow: 0 0 0 1.5px var(--black); opacity: 0; transition: opacity 0.12s; }
+  .ins-card:hover .del, .ins-card .del:focus-visible { opacity: 1; }
+  .ins-card .del:hover { background: #c8452f; color: var(--paper); }
+
+  #values { grid-column: 2; grid-row: 3; overflow-y: auto; padding: 22px 32px 60px; transition: padding 0.2s; }
+  #values.with-panel { padding-right: 512px; }
+  #values .caps { color: var(--ink); margin-bottom: 26px; }
+  #grid { position: relative; display: grid; grid-template-columns: repeat(auto-fill, var(--tile)); gap: 40px; padding-top: 10px; }
+  /* A card is its still, clipped to the card (the bleed is cut off). */
+  .vcard, .cover-tile { border-radius: 3px; }
+  .vcard canvas, .cover-tile canvas, .vfloat canvas { position: absolute; left: -6px; top: -6px; width: calc(var(--tile) + 12px); height: calc(var(--tile) + 12px); clip-path: inset(6px round 3px); }
+  .vcard canvas, .cover-tile canvas { opacity: 0; transition: opacity 0.25s ease-out; }
+  .vcard.printed canvas, .cover-tile.printed canvas { opacity: 1; }
+  .vcard { position: relative; width: var(--tile); height: var(--tile); cursor: grab; touch-action: none; transition: transform 0.15s ease-out; outline-offset: -1px; }
+  .vcard:focus-visible { outline: 2px dashed var(--ink); outline-offset: 4px; }
+  @media (hover: hover) { .vcard:not(.ghost):hover { transform: translateY(-10px) rotate(-3deg); outline: 3px solid var(--ink); } }
+  .vcard.sel { outline: 3px solid var(--ink); }
+  .vcard.hidden canvas { opacity: 0.35; }
+  .vcard .hid { position: absolute; top: calc(100% + 6px); left: 0; right: 0; text-align: center; font: 600 10px/1 "IBM Plex Mono", monospace; letter-spacing: 1.5px; text-transform: uppercase; color: var(--quiet); }
+  .vcard.ghost { outline: 1.5px solid #0004; transform: none; }
+  .vcard.ghost canvas, .vcard.ghost .hid { visibility: hidden; }
+  /* A value tile's buttons, on its top edge on hover; the instruction cards' × in the same style. */
+  .vcard.held { transform: translateY(-10px) rotate(-3deg); outline: 3px solid var(--ink); transition: none; }
+  .vcard.held .tbtns { opacity: 1; pointer-events: auto; }
+  .vcard .tbtns { position: absolute; top: -12px; right: -10px; z-index: 2; display: flex; gap: 5px; opacity: 0; transition: opacity 0.12s; pointer-events: none; }
+  .vcard:hover .tbtns, .vcard:focus-within .tbtns { opacity: 1; pointer-events: auto; }
+  .vcard.ghost .tbtns, .vfloat .tbtns { display: none; }
+  .tbtn { width: 26px; height: 26px; border-radius: 50%; border: 0; padding: 0; background: var(--paper); color: var(--black); box-shadow: 0 0 0 1.5px var(--black); cursor: pointer; display: grid; place-items: center; }
+  .tbtn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .tbtn:hover { background: var(--black); color: var(--paper); }
+  .tbtn.remove:hover { background: #c8452f; color: var(--paper); box-shadow: 0 0 0 1.5px #c8452f; }
+  .vfloat { position: fixed; left: 0; top: 0; width: var(--tile); height: var(--tile); z-index: 10; pointer-events: none; outline: 3px solid var(--ink); border-radius: 3px; box-shadow: 0 14px 30px #0003; }
+  #dropbar { position: absolute; width: 4px; background: var(--ink); border-radius: 2px; pointer-events: none; }
+  #dropbar[hidden] { display: none; }
+  .vnew { width: var(--tile); height: var(--tile); border: 1.5px solid var(--ink); border-radius: 5px; background: transparent; color: var(--ink); cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+  .vnew span { font: 600 10px/1 "IBM Plex Mono", monospace; letter-spacing: 1.5px; text-transform: uppercase; }
+  .vnew:hover { border-width: 3px; }
+
+  /* A value selected: the strip along the bottom. */
+  #s-close { position: absolute; right: 18px; top: 8px; background: none; border: 0; color: var(--paper); font-size: 30px; cursor: pointer; }
+
+  /* The press: a black panel over the right side; the cards behind it reprint. */
+  #panel { position: fixed; right: 0; top: 72px; bottom: 0; width: 480px; background: var(--black); color: var(--paper); padding: 12px 24px 24px; overflow-y: auto; z-index: 3; }
+  #panel[hidden] { display: none; }
+  #panel h3 { margin: 0 0 18px; font: italic 900 26px/1.4 "Fraunces", serif; display: flex; justify-content: space-between; }
+  #panel h3 button { background: none; border: 0; color: var(--paper); font-size: 28px; cursor: pointer; }
+  #panel .caps { margin: 22px 0 14px; }
+  .drum { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .drum .dot { width: 26px; height: 26px; border-radius: 50%; border: 1.5px solid var(--paper); flex: none; }
+  .drum .pass { font: 400 14px/1 "IBM Plex Mono", monospace; width: 56px; }
+  .drum select { font: 400 16px/1 "Fraunces", serif; color: var(--paper); background: var(--black); border: 1.5px solid var(--paper); border-radius: 6px; padding: 7px 8px; width: 170px; }
+  .drum .scr { font: 400 12px/1 "IBM Plex Mono", monospace; color: #f5f0e499; }
+  #p-papers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px 10px; }
+  #p-papers .paper { background: none; border: 0; color: var(--paper); cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 6px; font: 400 11px/1 "IBM Plex Mono", monospace; padding: 0; }
+  #p-papers .sw { width: 92px; height: 30px; border-radius: 3px; border: 1.5px solid transparent; }
+  #p-papers .paper.on .sw { outline: 2.5px solid var(--paper); outline-offset: 3px; }
+  .slider { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; font: 400 13px/1 "IBM Plex Mono", monospace; }
+  .slider span { width: 150px; }
+  .slider input { flex: 1; accent-color: var(--paper); }
+  #p-boil { display: flex; gap: 8px; align-items: center; font: 400 13px/1 "IBM Plex Mono", monospace; }
+  #p-boil span { width: 150px; }
+  #p-boil button { font: 400 14px/1 "IBM Plex Mono", monospace; color: var(--paper); background: none; border: 1.5px solid var(--paper); border-radius: 5px; padding: 8px 12px; cursor: pointer; }
+  #p-boil button.on { background: var(--paper); color: var(--black); }
+  #panel .note { margin-top: 28px; font: 400 12px/1.5 "IBM Plex Mono", monospace; color: #f5f0e499; }
+
+  /* Notices and questions */
+  .notice, .popup { position: fixed; z-index: 20; background: var(--page); border: 2px solid var(--ink); border-radius: 6px; box-shadow: 7px 7px 0 var(--quiet); color: var(--ink); }
+  .notice { top: 92px; right: 32px; width: 420px; max-width: calc(100vw - 32px); padding: 18px 20px 16px; }
+  .notice p { margin: 0 0 6px; font-weight: 700; font-size: 20px; }
+  .notice code { display: block; font: 400 13px/1.4 "IBM Plex Mono", monospace; color: var(--quiet); overflow-wrap: anywhere; }
+  .notice div { text-align: right; margin-top: 14px; }
+  .notice button { font-size: 18px; padding: 8px 20px; }
+  .popup { left: 50%; top: 110px; transform: translateX(-50%); width: 560px; max-width: calc(100vw - 32px); padding: 18px 24px 22px; }
+  .popup[hidden], .notice[hidden] { display: none; }
+  .popup h4 { margin: 0 0 14px; font: italic 900 28px/1.2 "Fraunces", serif; }
+  .popup p { margin: 0 0 14px; font-size: 17px; }
+  .popup .link { display: flex; gap: 10px; margin: 0 0 18px; }
+  .popup .link code { flex: 1; border: 1.5px solid var(--ink); border-radius: 8px; padding: 10px 12px; font: 400 15px/1.2 "IBM Plex Mono", monospace; overflow-wrap: anywhere; }
+  .popup .link button { font-size: 18px; padding: 8px 18px; }
+  .popup .buttons { display: flex; gap: 12px; justify-content: flex-end; flex-wrap: wrap; margin-top: 24px; }
+  .popup .buttons button { font-size: 18px; padding: 10px 18px; }
+  .popup .buttons button:first-child { margin-right: auto; }
+  #press { position: absolute; left: -10000px; top: 0; }
+
+  /* ---- the card editor: black around one card printed live on the deck's paper ---- */
+  body.in-editor { overflow: hidden; }
+  #editor { position: fixed; inset: 0; z-index: 12; background: var(--black); color: var(--paper); display: grid; grid-template: 64px 1fr 112px / 64px 1fr 360px; gap: 0; } /* gap: the deck screen's .ins (its instruction cards) would otherwise space the instruction editor */
+  #editor[hidden] { display: none; }
+  #editor .bar { grid-column: 1 / -1; padding-right: 18px; }
+  #e-name { font: italic 900 24px/1.1 "Fraunces", serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #e-count { font: 400 13px/1 "IBM Plex Mono", monospace; color: #f5f0e499; margin-left: 4px; }
+  #e-status { font: 400 12px/1.3 "IBM Plex Mono", monospace; color: #f6c96b; max-width: 360px; }
+  #editor .bar button.t { font-size: 16px; padding: 9px 16px; }
+  #editor .bar button.t:disabled { opacity: 0.35; pointer-events: none; }
+  #e-rail { grid-row: 2 / 4; display: flex; flex-direction: column; align-items: center; gap: 8px; padding-top: 14px; border-right: 1px solid #f5f0e422; }
+  #e-rail button { width: 46px; height: 46px; border-radius: 6px; border: 1.5px solid transparent; background: none; color: var(--paper); cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font: 400 20px/1 "Fraunces", serif; }
+  #e-rail button small { font: 500 8px/1 "IBM Plex Mono", monospace; letter-spacing: 1px; text-transform: uppercase; }
+  #e-rail button:hover { border-color: #f5f0e466; }
+  #e-rail button.on { background: var(--paper); color: var(--black); }
+  #e-stage { grid-column: 2; grid-row: 2; position: relative; min-height: 0; min-width: 0; overflow: hidden; }
+  #e-stage > button { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; width: 44px; height: 64px; border-radius: 6px; background: #1d1c1acc; border: 0; color: var(--paper); cursor: pointer; display: grid; place-items: center; padding: 0; }
+  #e-stage > button svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
+  #e-prev { left: 10px; } #e-next { right: 10px; }
+  #e-stage > button:disabled { opacity: 0.25; cursor: default; }
+  #e-sheet { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); } /* centred, like the arrows, when the stage is bigger than the press */
+  #e-zoom { font: 400 13px/1 "IBM Plex Mono", monospace; color: var(--paper); background: none; border: 1.5px solid #f5f0e444; border-radius: 6px; padding: 9px 10px; cursor: pointer; min-width: 62px; }
+  #e-zoom:hover { border-color: var(--paper); }
+  #e-canvas canvas { display: block; }
+  #e-over { position: absolute; inset: 0; touch-action: none; cursor: default; }
+  #e-over.drawing { cursor: crosshair; }
+  #e-over.pan { cursor: grab; } #e-over.panning { cursor: grabbing; }
+  #e-over .knob { fill: #fff; stroke: #2f7bff; stroke-width: 1.5; cursor: grab; }
+  #e-over .knobline { stroke: #2f7bff; stroke-width: 1; }
+  #e-over .marquee { fill: #2f7bff12; stroke: #2f7bff; stroke-width: 1; }
+  #e-over .anglenote { font: 500 12px "IBM Plex Mono", monospace; fill: #fff; paint-order: stroke; stroke: #1d1c1a; stroke-width: 3; }
+  #e-over polygon { fill: none; vector-effect: non-scaling-stroke; }
+  #e-over .sel { stroke: #2f7bff; stroke-width: 1.5; }
+  #e-tip { position: fixed; z-index: 30; max-width: 280px; padding: 7px 10px; border-radius: 5px; background: var(--paper); color: var(--ink); font: 400 12px/1.4 "IBM Plex Mono", monospace; box-shadow: 3px 3px 0 #0006; pointer-events: none; }
+  #e-tip[hidden] { display: none; }
+  #e-over .hover { stroke: #2f7bff99; stroke-width: 1; }
+  #e-over .selpart { stroke: #2f7bff88; stroke-width: 1; }
+  #e-over .insat { stroke: #2f7bff; stroke-width: 1.5; stroke-dasharray: 5 4; fill: none; }
+  #e-over .scope { stroke: #2f7bff66; stroke-width: 1; stroke-dasharray: 4 3; }
+  #e-over .handle { fill: #fff; stroke: #2f7bff; stroke-width: 1.5; cursor: nwse-resize; }
+  #e-over .guide { stroke: #e8486b; stroke-width: 1; }
+  #e-over .drawing { fill: #2f7bff14; stroke: #2f7bff; stroke-width: 1; stroke-dasharray: 3 3; }
+  #e-side { grid-column: 3; grid-row: 2 / 4; border-left: 1px solid #f5f0e422; display: flex; flex-direction: column; min-height: 0; }
+  #e-tabs { display: flex; border-bottom: 1px solid #f5f0e422; }
+  #e-tabs button { flex: 1; background: none; border: 0; border-bottom: 2.5px solid transparent; color: #f5f0e499; padding: 14px 0 11px; cursor: pointer; font: 600 12px/1 "IBM Plex Mono", monospace; letter-spacing: 1.5px; text-transform: uppercase; }
+  #e-tabs button.on { color: var(--paper); border-bottom-color: var(--paper); }
+  #e-panel { overflow-y: auto; padding: 6px 18px 40px; flex: 1; }
+  #e-panel section { border-bottom: 1px solid #f5f0e41f; padding: 14px 0 10px; }
+  #e-panel .caps { margin-bottom: 12px; }
+  #e-panel .sub { font: 400 11px/1 "IBM Plex Mono", monospace; color: #f5f0e499; margin: 10px 0 7px; }
+  #e-panel .hint { font: 400 12px/1.45 "IBM Plex Mono", monospace; color: #f5f0e4aa; margin: 12px 0; }
+  #e-panel textarea { width: 100%; font: 400 20px/1.25 "Fraunces", serif; color: var(--paper); background: transparent; border: 1.5px solid #f5f0e466; border-radius: 5px; padding: 6px 8px; resize: vertical; margin-bottom: 8px; }
+  .eslider, .eselect, .etoggle, .echips, .erow { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font: 400 12px/1 "IBM Plex Mono", monospace; }
+  .eslider > span, .eselect > span, .echips > span { width: 104px; flex: none; }
+  .eslider input[type=range] { flex: 1; min-width: 0; accent-color: var(--paper); }
+  .eslider input[type=number] { width: 58px; font: 400 12px/1 "IBM Plex Mono", monospace; color: var(--paper); background: transparent; border: 1px solid #f5f0e444; border-radius: 4px; padding: 4px; }
+  .eselect select { flex: 1; font: 400 15px/1 "Fraunces", serif; color: var(--paper); background: var(--black); border: 1.5px solid #f5f0e466; border-radius: 5px; padding: 5px 6px; }
+  .etoggle { cursor: pointer; margin-right: 18px; display: inline-flex; }
+  .etoggle input { accent-color: var(--paper); margin: 0; }
+  .erow { gap: 4px; }
+  .echips { flex-wrap: wrap; gap: 4px; }
+  .echips button, .eicons button, #e-panel button.t { font: 400 12px/1 "IBM Plex Mono", monospace; color: var(--paper); background: none; border: 1.5px solid #f5f0e466; border-radius: 5px; padding: 6px 9px; cursor: pointer; }
+  .echips button.on, .echips button:hover, .eicons button:hover, #e-panel button.t:hover { background: var(--paper); color: var(--black); border-color: var(--paper); }
+  #e-panel button.t:disabled { opacity: 0.35; pointer-events: none; }
+  /* An instruction card has no tools and no layers: its panel is the card's, under a lone "card" tab where the card editor's is. */
+  #editor.ins #e-rail > *, #editor.ins #e-tabs [data-tab=layers] { visibility: hidden; }
+  #editor.ins #e-tabs button { pointer-events: none; }
+  #editor.ins #e-tabs [data-tab=style] { color: var(--paper); border-bottom-color: var(--paper); }
+  #e-panel textarea[data-block], #e-panel textarea[data-tip] { font: 400 15px/1.4 "Space Grotesk", sans-serif; }
+  #e-panel .eblock, #e-panel .etip { margin-bottom: 6px; }
+  #e-panel input.eword { width: 100%; font: 400 22px/1.2 "Fraunces", serif; color: var(--paper); background: transparent; border: 1.5px solid #f5f0e466; border-radius: 5px; padding: 6px 8px; margin-bottom: 4px; }
+  #e-panel textarea.emeaning { font: italic 400 16px/1.35 "Fraunces", serif; }
+  #e-panel .hint[hidden] { display: none; }
+  #e-panel input.eurl { width: 100%; font: 400 14px/1.3 "IBM Plex Mono", monospace; color: var(--paper); background: transparent; border: 1.5px solid #f5f0e466; border-radius: 5px; padding: 6px 8px; margin-bottom: 4px; }
+  #e-panel input.eheading { width: 100%; font: italic 900 22px/1.2 "Fraunces", serif; color: var(--paper); background: transparent; border: 1.5px solid #f5f0e466; border-radius: 5px; padding: 6px 8px; margin-bottom: 12px; }
+  #e-panel input.eheading::placeholder { color: #f5f0e466; }
+  #e-panel .eblockhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+  #e-panel .eblockhead .sub { margin: 0; }
+  #e-panel .eblockbtns { display: flex; gap: 4px; visibility: hidden; }
+  #e-panel .eblock:hover .eblockbtns, #e-panel .eblock.cur .eblockbtns, #e-panel .eblock:focus-within .eblockbtns { visibility: visible; }
+  /* What the toolbar acts on: a bar on its left. */
+  #e-panel .eat { border-left: 3px solid transparent; padding-left: 9px; margin-left: -12px; }
+  #e-panel .eat.cur { border-left-color: #2f7bff; }
+  #e-panel .eat input.eheading { margin-bottom: 6px; }
+  /* The toolbar: stays in view while the blocks scroll under it. */
+  #e-panel .etools { position: sticky; top: -6px; z-index: 1; background: var(--black); padding: 2px 0 6px; margin: 6px 0 10px; border-bottom: 1px solid #f5f0e41f; }
+  #e-panel .etools .sub { margin: 6px 0 8px; color: #2f7bff; }
+  #e-panel .etools .echips { margin-bottom: 6px; }
+  #e-panel .etools .echips > span { width: 92px; }
+  #e-panel .etools button { min-width: 30px; }
+  #e-panel .etools button.m-bold { font-weight: 700; }
+  #e-panel .etools button.m-italic { font-style: italic; font-family: "Fraunces", serif; font-size: 14px; }
+  #e-panel .etools button:disabled { opacity: 0.35; pointer-events: none; }
+  #e-panel .eblockbtns button.t, #e-panel .etip .eblockhead button.t { padding: 3px 7px; }
+  #e-panel .ephrase { font: 400 14px/1.3 "Space Grotesk", sans-serif; text-decoration: underline; text-underline-offset: 3px; }
+  #e-panel .erow { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+  #e-panel button.t.sure { background: #c8452f; border-color: #c8452f; }
+  .echips.icons button { padding: 3px 6px; line-height: 0; }
+  .echips.icons svg { stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; fill: none; }
+  .echips.icons + .echips.icons > span { visibility: hidden; }
+  .eicons { display: flex; gap: 4px; }
+  .eicons button { font-size: 17px; width: 40px; padding: 5px 0; }
+  .edrum .dot { width: 14px; height: 14px; border-radius: 50%; border: 1px solid #f5f0e4aa; flex: none; }
+  .eslider.edrum > span:not(.dot) { width: 82px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .eslider.edrum > span.dot { width: 14px; height: 14px; }
+  .elayers { margin: 4px 0 14px; }
+  .elayer { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 4px; cursor: pointer; font: 400 15px/1.2 "Fraunces", serif; }
+  .elayer:hover { background: #f5f0e414; }
+  .elayer.on { background: #2f7bff40; }
+  .elayer.off .lname { opacity: 0.4; }
+  .elayer .lname { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .elayers.dragging .elayer { cursor: grabbing; }
+  .elayer.drop-above { box-shadow: inset 0 2.5px 0 #2f7bff; }
+  .elayer.drop-below { box-shadow: inset 0 -2.5px 0 #2f7bff; }
+  .elayer input.lrename { flex: 1; min-width: 0; font: 400 15px/1.2 "Fraunces", serif; color: var(--paper); background: var(--black); border: 1px solid #f5f0e466; border-radius: 3px; padding: 2px 4px; }
+  .elayer.maskrow { cursor: default; font: 400 12px/1.2 "IBM Plex Mono", monospace; color: #f5f0e4cc; }
+  .elayer button { background: none; border: 0; color: #f5f0e4aa; cursor: pointer; font-size: 14px; width: 22px; padding: 0; }
+  .elayer .eye { width: 22px; flex: none; }
+  .elayer button.mask { opacity: 0.45; }
+  .elayer button.del { opacity: 0; font-size: 17px; }
+  .elayer:hover button.del, .elayer.on button.del { opacity: 1; }
+  .elayer button.del:hover { color: #e8486b; }
+  .elayer:hover button.mask { opacity: 1; }
+  .elayer button.mask.on { opacity: 1; color: #2f7bff; }
+  #e-strip { grid-column: 2; grid-row: 3; border-top: 1px solid #f5f0e422; display: flex; align-items: center; gap: 12px; padding: 0 16px; min-width: 0; }
+  #e-strip .caps { flex: none; color: #f5f0e499; }
+  #e-cards { display: flex; gap: 10px; overflow-x: auto; padding: 10px 4px; align-items: center; }
+  .ecard { flex: none; width: 72px; height: 72px; padding: 0; border: 0; border-radius: 3px; background: var(--paper); color: var(--ink); cursor: pointer; overflow: hidden; outline-offset: 3px; font: 400 11px/1.1 "Fraunces", serif; }
+  .ecard canvas { width: 100%; height: 100%; display: block; }
+  .ecard.on { outline: 2.5px solid var(--paper); }
+  .ecard:hover { transform: translateY(-3px); }
+  .ecard.dragging, .ins-card.dragging { position: relative; z-index: 5; transition: none; cursor: grabbing; box-shadow: 4px 6px 0 #0007; }
+  .ecard.add { background: none; color: var(--paper); border: 1.5px solid #f5f0e466; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
+  .ecard.add b { font: 300 30px/0.8 "Fraunces", serif; }
+  .ecard.add span { font: 600 8px/1 "IBM Plex Mono", monospace; letter-spacing: 1px; text-transform: uppercase; }
+</style>
+</head>
+<body>
+<main id="home">
+  <div class="bar">
+    <h1>pressing values | deck maker</h1>
+    <button class="t" id="open">open a deck file</button>
+    <input type="file" id="file" accept=".json,application/json" hidden>
+  </div>
+  <div id="home-body">
+    <h2 class="caps">your decks · on this device</h2>
+    <div class="grid" id="yours"></div>
+    <h2 class="caps">public decks · anyone can play them</h2>
+    <div class="grid" id="public"></div>
+  </div>
+</main>
+
+<div id="deck" hidden>
+  <div class="bar">
+    <a class="back" id="deck-back" href="#">‹ decks</a>
+    <div class="title"><span id="deck-name"></span><button class="more" id="deck-more" aria-label="More: rename, save a deck file, delete">…</button></div>
+    <button class="t" id="deck-press">press</button>
+    <button class="t" id="deck-public">public</button>
+    <button class="t solid" id="deck-play">play this deck</button>
+    <div id="deck-menu" hidden>
+      <button id="m-rename" data-mine>rename</button>
+      <button id="m-save">save a deck file</button>
+      <button id="m-delete" data-mine>delete this deck</button>
+    </div>
+  </div>
+  <div id="copybar" hidden>
+    <span>This deck isn't yours. Make a copy to keep your changes.</span>
+    <button class="plain solid" id="copy-make">make my copy</button>
+  </div>
+  <div class="band">
+    <div class="caps">cover + instructions</div>
+    <div id="band-cards"></div>
+  </div>
+  <div id="values">
+    <div class="caps" id="values-head"></div>
+    <div id="grid"><div id="dropbar" hidden></div></div>
+  </div>
+  <div id="panel" hidden>
+    <h3>press <button id="panel-close" aria-label="Close the press">×</button></h3>
+    <div class="caps">drums · one ink each</div>
+    <div id="p-drums"></div>
+    <div class="caps">paper</div>
+    <div id="p-papers"></div>
+    <div class="caps">texture</div>
+    <label class="slider"><span>ragged edges</span><input type="range" id="p-edges" min="0" max="1" step="0.05"></label>
+    <label class="slider"><span>paper tooth</span><input type="range" id="p-tooth" min="0" max="1" step="0.05"></label>
+    <label class="slider"><span>misregistration</span><input type="range" id="p-registration" min="0" max="1" step="0.05"></label>
+    <div id="p-boil"><span>boil</span><button data-boil="off">off</button><button data-boil="subtle">subtle</button><button data-boil="full">full</button></div>
+    <p class="note">Boil moves on the board as people play; these cards are stills.</p>
+  </div>
+</div>
+
+<div id="editor" hidden>
+  <div class="bar">
+    <a class="back" id="e-back" href="#">‹ full deck</a>
+    <div class="title"><span id="e-name"></span><span id="e-count"></span></div>
+    <span id="e-status" role="status"></span>
+    <button id="e-zoom" title="zoom: click to fit the card (⌘0). ⌘ + scroll or pinch to zoom; scroll or space + drag to move around">100%</button>
+    <button class="t" id="e-undo" aria-label="Undo">↶ undo</button>
+    <button class="t" id="e-redo" aria-label="Redo">redo ↷</button>
+  </div>
+  <div id="e-rail" role="toolbar" aria-label="Tools">
+    <button data-tool="select" title="select and move (V)"><span>↖</span><small>select</small></button>
+    <button data-tool="text" title="text (T)"><span>T</span><small>text</small></button>
+    <button data-tool="rect" title="box (B)"><span>▢</span><small>box</small></button>
+    <button data-tool="ellipse" title="oval (O)"><span>◯</span><small>oval</small></button>
+    <button data-tool="line" title="line (L)"><span>╱</span><small>line</small></button>
+  </div>
+  <div id="e-stage">
+    <button id="e-prev" aria-label="Previous card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7"/></svg></button>
+    <div id="e-sheet"><div id="e-canvas"></div><svg id="e-over" xmlns="http://www.w3.org/2000/svg"></svg></div>
+    <button id="e-next" aria-label="Next card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+  </div>
+  <div id="e-side">
+    <div id="e-tabs" role="tablist"><button data-tab="style" class="on">card</button><button data-tab="layers">layers</button></div>
+    <div id="e-panel"></div>
+  </div>
+  <div id="e-strip"><span class="caps">the deck</span><div id="e-cards"></div></div>
+  <div id="e-tip" role="tooltip" hidden></div>
+</div>
+
+<div class="notice" id="notice" role="alertdialog" aria-labelledby="notice-title" hidden>
+  <p id="notice-title"></p><code id="notice-detail"></code>
+  <div><button class="plain" id="notice-ok">ok</button></div>
+</div>
+<div class="popup" id="ask" role="dialog" aria-modal="true" aria-labelledby="ask-title" hidden>
+  <h4 id="ask-title"></h4><div id="ask-body"></div><div class="buttons" id="ask-buttons"></div>
+</div>
+<div id="press" aria-hidden="true"></div>
+<script src="p5-quiet.js"></script>
+<script src="p5.min.js"></script>
+<script src="riso-strands.js"></script>
+<script src="riso-strands-artwork.js"></script>
+<script src="i18n.js"></script>
+<script src="print-fonts.js"></script>
+<script src="instruction-art.js"></script>
+<script type="module" src="make.mjs"></script>
+</body>
+</html>
