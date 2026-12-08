@@ -5533,10 +5533,21 @@ void main() {
   var OWNER = `#version 300 es
 precision highp float;
 in vec2 vUv;
-uniform sampler2D tA; uniform float uRow;
+uniform sampler2D tA; uniform sampler2D tB; uniform float uRow; uniform float uAll; uniform float uDrums;
 out vec4 outColor;
 void main() {
   if (texture(tA, vUv).a < 0.5) discard;
+  // Not a run: it owns the pixel only where it covers every drum (its paper, a knockout), so an
+  // overlay in some inks (a veil, a label, a card's ink edge) leaves the pixel to the card under it.
+  if (uAll > 0.5) {
+    ivec2 sz = textureSize(tB, 0);
+    int state = int(texelFetch(tB, clamp(ivec2(vUv * vec2(sz)), ivec2(0), sz - 1), 0).a * 255.0 + 0.5);
+    for (int k = 0; k < 5; k++) {
+      if (float(k) >= uDrums) break;
+      if (state % 3 == 0) discard;
+      state /= 3;
+    }
+  }
   outColor = vec4(0.0, 0.0, uRow / 255.0, 1.0);
 }`;
   var ROWS = 255;
@@ -6167,12 +6178,14 @@ void main() {
           p2._renderer._applyBlendMode();
           gl.disable(gl.BLEND);
           gl.colorMask(false, false, true, true);
-          plan.forEach(({ pl, lay }, n) => {
-            if (!rowOf[n] && !opaque(pl.artwork)) return;
+          ownerSh.setUniform("uDrums", press.drums.length);
+          plan.forEach(({ lay }, n) => {
             ownerSh.setUniform("uRow", rowOf[n]);
+            ownerSh.setUniform("uAll", rowOf[n] ? 0 : 1);
             for (const t of lay.tiles) {
               if (!t.e) continue;
               ownerSh.setUniform("tA", t.e.a);
+              ownerSh.setUniform("tB", t.e.b);
               const [c0, c1, , c3] = t.cs;
               quad(ownerSh, DW, DH, c0, [c1[0] - c0[0], c1[1] - c0[1]], [c3[0] - c0[0], c3[1] - c0[1]]);
             }
