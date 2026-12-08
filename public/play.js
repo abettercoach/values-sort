@@ -136,11 +136,12 @@ function placeCard(c, x, y, k = 1, rot = 0) {
   if (c.at === at) return;
   c.at = at;
   const s = CARD * k, cx = x + s / 2, cy = y + s / 2, tpl = G2.deck[c.i];
-  refresh(c.frame, { t: "frame", x, y, w: s, h: s, clip: true, noBorder: true, noLabel: true, text: "", r: 8 * k, rot: rot || undefined });
+  const cr = cardCorner(c.i);
+  refresh(c.frame, { t: "frame", x, y, w: s, h: s, clip: true, noBorder: true, noLabel: true, text: "", r: cr * k, rot: rot || undefined });
   const m = BLEED * k;
-  refresh(c.back, { t: "rect", x: x - m, y: y - m, w: s + 2 * m, h: s + 2 * m, r: (8 + BLEED) * k, rot: rot || undefined, sw: "paper", noClip: true });
+  refresh(c.back, { t: "rect", x: x - m, y: y - m, w: s + 2 * m, h: s + 2 * m, r: (cr + BLEED) * k, rot: rot || undefined, sw: "paper", noClip: true });
   tpl.objects.forEach((src, j) => { const o = placeObj(src, k, x, y, rot, cx, cy); if (c.objs[j].g) o.g = c.objs[j].g; refresh(c.objs[j], o); });
-  refresh(c.edge, placeObj({ t: "rect", x: 0, y: 0, w: CARD, h: CARD, st: 2.5, r: 8, sw: "a" }, k, x, y, rot, cx, cy));
+  refresh(c.edge, placeObj({ t: "rect", x: 0, y: 0, w: CARD, h: CARD, st: 2.5, r: cr, sw: "a" }, k, x, y, rot, cx, cy));
   c.box = { cx, cy, s, rot };
 }
 function instance(key, i) {
@@ -234,7 +235,7 @@ function layoutHUD() {
   if (left.length) {
     // The top card knocks out the pile under it with a negative trap: a ring of bare paper.
     const m = shift(L - 1), s = p.s / z, [cx0, cy0] = sw2w(p.cx, p.cy), cx = cx0 + m.dx / z, cy = cy0 + m.dy / z, rot = p.rot + m.drot;
-    keep("cut", { t: "rect", x: cx - s / 2, y: cy - s / 2, w: s, h: s, r: 8 * s / CARD, rot, sw: "paper", trap: (-0.7 * startZoom()) / z, noClip: true }); // the ring as wide on screen at any zoom (as at the start)
+    keep("cut", { t: "rect", x: cx - s / 2, y: cy - s / 2, w: s, h: s, r: cardCorner(left[0]) * s / CARD, rot, sw: "paper", trap: (-0.7 * startZoom()) / z, noClip: true }); // the ring as wide on screen at any zoom (as at the start)
     G2.top = { i: left[0], cx, cy, k: s / CARD, rot };
   } else {
     G2.top = null;
@@ -1799,18 +1800,18 @@ function boilWhenSettled() {
       for (const card of G2.stack) {
         const box = card.box;
         if (!box) continue;
-        const [x, y] = toScreen(box.cx, box.cy), s = box.s * z, bleed = BLEED * (box.s / CARD) * z;
+        const [x, y] = toScreen(box.cx, box.cy), s = box.s * z, bleed = BLEED * (box.s / CARD) * z, r = cardCorner(card.i) * (box.s / CARD) * z;
         h.save(); h.translate(x, y); h.rotate((box.rot || 0) * D2R);
         // Its paper (printed card plus bleed) hides whatever is under it.
         h.globalCompositeOperation = "destination-out";
-        h.beginPath(); h.roundRect(-s / 2 - bleed, -s / 2 - bleed, s + 2 * bleed, s + 2 * bleed, 8 * z + bleed); h.fill();
+        h.beginPath(); h.roundRect(-s / 2 - bleed, -s / 2 - bleed, s + 2 * bleed, s + 2 * bleed, r + bleed); h.fill();
         h.globalCompositeOperation = "source-over";
         const mark = ink.get(card);
         if (mark) {
           // Just outside the paper; full width on a card of 150 px and up, thinner as it shrinks.
           const [color, wide] = mark, f = Math.max(0.2, Math.min(1, s / 150)), pad = bleed + (wide ? 5 : 3) * f;
           h.strokeStyle = color; h.lineWidth = Math.max(0.75, (wide ? 6 : 2.5) * f);
-          h.beginPath(); h.roundRect(-s / 2 - pad, -s / 2 - pad, s + 2 * pad, s + 2 * pad, 8 * z + pad); h.stroke();
+          h.beginPath(); h.roundRect(-s / 2 - pad, -s / 2 - pad, s + 2 * pad, s + 2 * pad, r + pad); h.stroke();
         }
         h.restore();
       }
@@ -1933,10 +1934,14 @@ const AB = { art: null, cards: null, values: null, ready: false, owner: new Weak
 const ARTWORK = { schema: "riso-artwork", version: 1, units: "px" };
 
 /** A card's artwork on its stock: paper a little wider than the printed edge, turned with it. */
+/** A card design's corner radius (card units): its root frame's, so its paper and outlines round with it. */
+function cornerOf(a) { const r = a?.items?.[0]?.corner; return typeof r === "number" && r >= 0 ? r : 8; }
+/** Value i's card corner radius. */
+const cardCorner = (i) => cornerOf(AB.values?.[i]?.card);
 function cardArt(a) {
   const s = CARD + 2 * BLEED;
   return { ...a, items: [{ type: "frame", x: -BLEED, y: -BLEED, w: s, h: s, clip: false, items: [
-    { type: "rect", x: 0, y: 0, w: s, h: s, corner: 8 + BLEED, swatch: "paper", knockout: true },
+    { type: "rect", x: 0, y: 0, w: s, h: s, corner: cornerOf(a) + BLEED, swatch: "paper", knockout: true },
     { ...a.items[0], x: BLEED, y: BLEED },
   ] }] };
 }
