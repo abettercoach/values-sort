@@ -315,7 +315,8 @@
   .edrum .dot { width: 14px; height: 14px; border-radius: 50%; border: 1px solid #f5f0e4aa; flex: none; }
   .eslider.edrum > span:not(.dot) { width: 82px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .eslider.edrum > span.dot { width: 14px; height: 14px; }
-  .elayers { margin: 4px 0 14px; }
+  .elayers { margin: 4px 0 14px; -webkit-user-select: none; user-select: none; } /* shift-click picks layers, not text */
+  .elayers input, .elayers [contenteditable] { -webkit-user-select: text; user-select: text; }
   .elayer { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 4px; cursor: pointer; font: 400 15px/1.2 "Fraunces", serif; }
   .elayer:hover { background: #f5f0e414; }
   .elayer.on { background: #2f7bff40; }
