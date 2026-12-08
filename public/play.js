@@ -1975,7 +1975,8 @@ function roundArt(a) {
 function cardInk(c) {
   if (c === G2.drag?.c || c === G2.pileCard || c === G2.fly?.c || G2.lit.has(c) || G2.flies.some((f) => f.c === c)) return 1;
   const others = c.key?.startsWith("me:") ? 1 : OTHERS_INK; // someone else's card: fainter
-  return Math.round((1 - ease(G2.intro)) * others * 40) / 40;
+  const f = (1 - ease(G2.intro)) * others;
+  return window.RISO_RUNS ? f : Math.round(f * 40) / 40; // the side build tints a placement (any amount); beta.5 makes an artwork per 1/40
 }
 const OTHERS_INK = 0.5; // how much ink other people's cards print at
 /** A stable id per card instance, for its placement (instances are relabelled when a card lands). */
@@ -2007,7 +2008,7 @@ function placeArt(key, artwork, at, srcKey) {
   if (pl && srcKey !== undefined && AB.src.get(key) !== srcKey) { pl.set(riso.artwork.parse(artwork).artwork); AB.src.set(key, srcKey); }
   // Moved only when it moved: the library skips unchanged moves, but this skips the call.
   const { sheet, ...to } = at; // sheet: placed on the sheet (its dots the board's), not pinned to the screen
-  const atKey = `${to.x},${to.y},${to.scale ?? 1},${to.rotate ?? 0}`;
+  const atKey = `${to.x},${to.y},${to.scale ?? 1},${to.rotate ?? 0},${to.run?.tint ?? ""}`;
   if (pl) { if (AB.at.get(key) !== atKey) { pl.move(to); AB.at.set(key, atKey); } return pl; }
   pl = AB.art.place(artwork, { ...to, pinned: !sheet });
   AB.placed.set(key, pl); AB.src.set(key, srcKey); AB.at.set(key, atKey);
@@ -2066,8 +2067,13 @@ function drawArt() {
       else { dip = 1 - 0.14 * Math.sin(Math.PI * t); if (t < 0.5) back = !back; }
     }
     const cut = mine && liftShown() === c.i ? cornerGeom(c.i, liftK()) : null; // its corner lifted: cut away
-    const sd = s * dip, art = cut ? cornered(c.i, back, cut.f / sd) : back ? backArt(c.i) : f >= 1 ? AB.cards[c.i] : fadedCard(c.i, f);
-    order.push(placeArt(key, art, boardAt(b.cx, b.cy, CARD, (b.s / CARD) * dip, b.rot || 0), `${c.i}:${f}:${back ? "back:" + backKey(c.i) : "front"}:${cut ? Math.round(cut.f / sd) : ""}`));
+    // A fade: with the side build (?engine=runs) the card's own artwork printed with less ink (the run's
+    // tint, no new artwork); with beta.5 an artwork per step. Its back and a lifted corner don't fade.
+    const tints = window.RISO_RUNS, sd = s * dip;
+    const art = cut ? cornered(c.i, back, cut.f / sd) : back ? backArt(c.i) : f >= 1 || tints ? AB.cards[c.i] : fadedCard(c.i, f);
+    const at = boardAt(b.cx, b.cy, CARD, (b.s / CARD) * dip, b.rot || 0);
+    if (tints) at.run = { tint: cut || back ? 1 : f };
+    order.push(placeArt(key, art, at, `${c.i}:${tints ? "t" : f}:${back ? "back:" + backKey(c.i) : "front"}:${cut ? Math.round(cut.f / sd) : ""}`));
     // Its flap, just over it (so the notice, the button and the deck stay over both).
     const fold = cut && cornerArt(c.i);
     if (fold) { used.add("corner"); order.push(placeArt("corner", fold, { x: 0, y: 0 }, JSON.stringify(fold))); }

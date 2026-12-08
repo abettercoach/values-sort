@@ -5503,7 +5503,7 @@ void main() {
 precision highp float;
 in vec2 vUv;
 uniform sampler2D tA; uniform sampler2D tB;
-uniform float uSlot; uniform float uPart; uniform float uPinned;
+uniform float uSlot; uniform float uPart; uniform float uPinned; uniform float uRunTint;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outMarks;
 void main() {
@@ -5516,6 +5516,8 @@ void main() {
   int bits = int(texelFetch(tB, clamp(ivec2(vUv * vec2(sz)), ivec2(0), sz - 1), 0).a * 255.0 + 0.5);
   float mine = float((bits >> int(uSlot + 0.5)) & 1);
   vec4 marks = vec4(b.b * mine, uPinned * c, 0.0, c);
+  // Tint: less ink, the coverage (paper) unchanged.
+  v *= uRunTint;
   outColor = uPart < 0.5 ? vec4(v, v, v, c) : marks;
   outMarks = marks;
 }`;
@@ -5900,6 +5902,7 @@ void main() {
             comp.setUniform("uPart", part);
             for (const { pl, lay } of plan) {
               comp.setUniform("uPinned", pl.pinned ? 1 : 0);
+              comp.setUniform("uRunTint", Math.min(1, Math.max(0, pl.run?.tint ?? 1)));
               for (const t of lay.tiles) {
                 if (!t.e) continue;
                 comp.setUniform("tA", t.e.a);
@@ -6531,6 +6534,7 @@ void main() {
     let mask2 = [0, 0];
     const masks = [];
     let pinned = false;
+    let tint = 1;
     let stencil = -1;
     let toCanvas = (x, y) => [x, y];
     function push(...v) {
@@ -6617,6 +6621,7 @@ void main() {
     function begin(pl) {
       const art = pl.artwork;
       pinned = pl.pinned;
+      tint = Math.min(1, Math.max(0, pl.run?.tint ?? 1));
       const { W, H, k, view } = ctx;
       const unitScale = INCHES3[
         /** @type {keyof typeof INCHES} */
@@ -6863,11 +6868,12 @@ void main() {
       for (const [key, v] of Object.entries(src)) {
         const d = /^\d+$/.test(key) ? Number(key) : ctx.drumOf(key);
         if (!(d >= 0 && d < ctx.drums)) continue;
-        if (typeof v === "number") amounts[d] = v;
+        if (typeof v === "number") amounts[d] = v > 0 ? Math.max(v * tint, 2e-6) : v;
         else {
           const peak = Math.max(v.from, v.to);
           amounts[d] = peak > 0 ? 1 : 0;
-          if (peak > 0) grads.set(d, { from: v.from, to: v.to, radial: !!v.radial, angle: v.angle ?? 0 });
+          if (peak > 0)
+            grads.set(d, { from: v.from * tint, to: v.to * tint, radial: !!v.radial, angle: v.angle ?? 0 });
         }
       }
       const base = {
@@ -10937,9 +10943,10 @@ void main() {
       this.rotate = options.rotate ?? 0;
       this.pinned = options.pinned ?? false;
       this.frame = options.frame ?? true;
+      this.run = { ...options.run };
     }
     /**
-     * Moves, scales or turns it.
+     * Moves, scales or turns it, or changes its run (`run` fields given replace those set).
      * @param {PlaceOptions} options
      */
     move(options) {
@@ -10954,6 +10961,16 @@ void main() {
           this[k] = options[k];
           moved = true;
         }
+      }
+      if (options.run) {
+        for (const [k, v] of Object.entries(options.run))
+          if (
+            /** @type {any} */
+            this.run[k] !== v
+          ) {
+            this.run[k] = v;
+            moved = true;
+          }
       }
       if (moved) this.art.changed();
     }
