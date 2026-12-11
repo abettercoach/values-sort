@@ -17,7 +17,6 @@ import { connectLive, editLink, editorsBoard, assign } from "./make-live.mjs?v=0
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const SCREENS = { dot: "dot", square: "square", elliptical: "elliptical", line: "line", grain: "grain", bayer: "bayer", solid: "solid" };
 
 const ed = {
   lid: null, publicId: null, deck: null, mine: false, // what's open: one of yours (lid) or a public deck (publicId)
@@ -96,7 +95,7 @@ async function startLive() {
       whenPutDown(() => { // not under a card in hand: once it's put down
         if (ed.lid !== lid) return;
         if (!$("editor").hidden) refreshStrip(); // the rest redraws when the editor closes
-        else { renderTop(); renderBand(); renderGrid(); printAll(); $("values").style.background = paperCss(); if (!$("panel").hidden) renderPanel(); }
+        else { renderTop(); renderBand(); renderGrid(); printAll(); $("values").style.background = paperCss(); }
       });
     },
     onBase: (base) => updateMine(lid, (x) => { x.base = base; }),
@@ -646,11 +645,14 @@ const editorHooks = {
     if (clean.some((x) => x)) v.screens = clean; else delete v.screens;
     printAll(); changed();
   },
+  /** Changes the deck's press: `fn(press)` edits it. Every card reprints once it settles; `live`: still moving. */
+  setPress: (fn, live) => { fn(ed.deck.press); pressChanged(live); },
   setHidden: (t, h) => { const v = valueOf(t); if (!v || lockedForMe(v)) return; v.hidden = h; renderGrid(); changed(); },
   setWord: (t, w) => { const v = valueOf(t); if (!v) return; v.word = w; ed.tiles.get(t)?.setAttribute("aria-label", w); changed(); },
   setMeaning: (t, m) => { const v = valueOf(t); if (!v) return; v.meaning = m.slice(0, LIMITS.text); changed(); },
   close: (t) => {
     ed.live?.at(null);
+    $("values").style.background = paperCss();
     renderGrid(); printAll();
     renderBand();
     if (t && t !== "cover" && insIndex(t) < 0) ed.tiles.get(t)?.scrollIntoView({ block: "nearest" });
@@ -666,13 +668,10 @@ function editCard(id, opts) {
   openEditor(editorHooks, id, opts);
 }
 
-// ---- top bar: …, press, public, play -----------------------------------------------------------
+// ---- top bar: …, public, play -----------------------------------------------------------
 
 function closePanels() {
   $("deck-menu").hidden = true;
-  $("panel").hidden = true;
-  $("deck-press").classList.remove("on");
-  $("values").classList.remove("with-panel");
 }
 
 $("deck-back").onclick = (e) => { e.preventDefault(); save(); ed.ui.home(); };
@@ -681,7 +680,6 @@ document.addEventListener("pointerdown", (e) => { if (!$("deck-menu").hidden && 
 addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || e.defaultPrevented || $("deck").hidden || !$("editor").hidden || document.querySelector(".popup:not([hidden])")) return;
   if (!$("deck-menu").hidden) $("deck-menu").hidden = true;
-  else if (!$("panel").hidden) togglePress();
 });
 
 $("m-rename").onclick = () => {
@@ -752,53 +750,11 @@ $("m-copy").onclick = () => {
   copyDeck(`${ed.deck.name.slice(0, LIMITS.name - 5)} copy`);
 };
 
-// ---- the press panel ---------------------------------------------------------------------------
+// ---- the deck's press (changed in the card editor's press tab) -------------------------------
 
-const togglePress = () => {
-  const open = $("panel").hidden;
-  $("panel").hidden = !open;
-  $("deck-press").classList.toggle("on", open);
-  $("values").classList.toggle("with-panel", open);
-  if (open) renderPanel();
-};
-$("deck-press").onclick = togglePress;
-$("panel-close").onclick = togglePress;
-
-const INKS = Object.keys(riso.inks).sort((a, b) => riso.inks[a].name.localeCompare(riso.inks[b].name));
-function renderPanel() {
-  const p = ed.deck.press;
-  const drums = $("p-drums");
-  drums.replaceChildren(...p.inks.map((ink, i) => {
-    const row = el("div", "drum");
-    const dot = el("span", "dot"); dot.style.background = riso.inks[ink]?.hex ?? "#000";
-    const sel = el("select");
-    sel.setAttribute("aria-label", `Ink for pass ${i + 1}`);
-    for (const k of INKS) sel.append(new Option(riso.inks[k].name, k, false, k === ink));
-    sel.onchange = () => { p.inks[i] = sel.value; dot.style.background = riso.inks[sel.value].hex; pressChanged(); };
-    row.append(dot, el("span", "pass", `pass ${i + 1}`), sel, el("span", "scr", `${SCREENS[p.screens[i]] ?? p.screens[i]} · ${p.drums[i].lpi} lpi`));
-    return row;
-  }));
-  const papers = $("p-papers");
-  papers.replaceChildren(...env.papers.map((name) => {
-    const b = el("button", "paper" + (name === p.paper ? " on" : ""));
-    const sw = el("span", "sw"); sw.style.background = `rgb(${riso.papers[name].join(",")})`;
-    b.append(sw, el("span", "", name));
-    b.onclick = () => { p.paper = name; renderPanel(); $("values").style.background = paperCss(); pressChanged(); };
-    return b;
-  }));
-  for (const k of ["edges", "tooth", "registration"]) {
-    const r = $(`p-${k}`);
-    r.value = p.texture[k];
-    r.oninput = () => { p.texture[k] = Number(r.value); pressChanged(); };
-  }
-  for (const b of document.querySelectorAll("#p-boil button")) {
-    b.classList.toggle("on", b.dataset.boil === p.texture.boil);
-    b.onclick = () => { p.texture.boil = b.dataset.boil; renderPanel(); changed(); };
-  }
-}
 let pressTimer = 0;
-function pressChanged() {
-  changed();
+function pressChanged(live) {
+  if (!live) changed();
   clearTimeout(pressTimer);
   pressTimer = setTimeout(printAll, 120); // the cards reprint once the slider or menu settles
 }

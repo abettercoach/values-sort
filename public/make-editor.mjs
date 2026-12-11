@@ -84,7 +84,7 @@ function go(target) {
   st.sel = []; st.scope = null; st.hidden = new WeakSet();
   if (!st.history.has(target)) st.history.set(target, { undo: [], redo: [] });
   $("editor").classList.toggle("ins", isIns());
-  if (isIns()) { st.tab = "style"; st.insAt = 0; if (!st.cur.blocks.length) st.cur.blocks.push({ type: "text", text: "" }); }
+  if (isIns()) { if (st.tab === "layers") st.tab = "style"; st.insAt = 0; if (!st.cur.blocks.length) st.cur.blocks.push({ type: "text", text: "" }); }
   setTool("select");
   fitView();
   show(); renderTop(); renderStrip(); renderPanel();
@@ -949,15 +949,12 @@ function renderStrip() {
 
 // ---- the panel ----------------------------------------------------------------------------------
 
-function setTab(t) {
-  st.tab = t;
-  for (const b of document.querySelectorAll("#e-tabs button")) b.classList.toggle("on", b.dataset.tab === t);
-  renderPanel();
-}
+function setTab(t) { st.tab = t; renderPanel(); }
 function renderPanel() {
   const box = $("e-panel");
   if (box.contains(document.activeElement) && document.activeElement.matches("textarea, input[type=number], input.eheading, input.eword, input.eurl") && st.pending != null) return; // mid-typing: leave the fields be
-  box.replaceChildren(...(isIns() ? insPanel() : st.tab === "layers" ? layersTab() : styleTab()));
+  for (const b of document.querySelectorAll("#e-tabs button")) b.classList.toggle("on", b.dataset.tab === st.tab);
+  box.replaceChildren(...(st.tab === "press" ? pressTab() : isIns() ? insPanel() : st.tab === "layers" ? layersTab() : styleTab()));
   nameFirstTab();
   renderTop();
 }
@@ -1109,10 +1106,29 @@ function valueSection(value) {
   box.onchange = () => st.hooks.setHidden(st.target, box.checked);
   hide.append(box, el("span", null, "hidden in play"));
   hide.title = "A hidden value stays in the deck but doesn't show up in play";
-  // Its inks, drum by drum: the deck's, or one of its own.
+  // Deleting the card: a second press says so. Only the deck's creator removes cards.
+  const del = st.hooks.canRemove?.(st.target) && smallButton("delete card", "delete this value and its card from the deck", () => {
+    if (!del.classList.contains("sure")) { del.classList.add("sure"); del.textContent = "delete it?"; return; }
+    const t = st.target;
+    settle();
+    const next = st.hooks.removeValue(t);
+    st.history.delete(t);
+    if (next) deckChange(() => next); else close(); // the last value: back to the deck
+  });
+  return section("value", el("div", "sub", "word"), word, note, el("div", "sub", "meaning"), meaning, hide, del && (() => { const row = el("div", "erow"); row.append(del); return row; })());
+}
+
+
+// ---- the press tab: a value's own inks and screens, and the deck's press ----------------------------
+// A value card: "this card" (its own inks and screens) over "the deck" (paper and texture, which are
+// the deck's whatever card they're changed from). The cover and an instruction card print in the
+// deck's inks: their press tab is the deck's press, every part of it.
+
+/** A value's own inks and screens, drum by drum: the deck's, or one of its own. */
+function ownInkRows(value) {
   const deckInks = st.hooks.deck.press.inks, own = value.inks ?? deckInks.map(() => null);
   const reprint = (inks) => { usePress({ ...pressNow(), inks }); st.press.print(); paint(); };
-  const inkRows = deckInks.map((deckInk, i) => {
+  return deckInks.map((deckInk, i) => {
     const row = el("div", "eselect efont edrum einks"), name = (k) => riso.inks[k]?.name ?? k;
     const btn = el("button", "efont-btn", own[i] ? name(own[i]) : `deck's (${name(deckInk)})`), dot = el("span", "dot");
     dot.style.background = riso.inks[own[i] ?? deckInk]?.hex ?? "#000";
@@ -1123,17 +1139,87 @@ function valueSection(value) {
       (o, k) => { const d = el("span", "dot"); d.style.background = riso.inks[k || deckInk]?.hex ?? "#000"; o.prepend(d); },
       (k) => { const inks = [...pressNow().inks]; if (k !== null) inks[i] = k || deckInk; reprint(inks); });
     return [row, screenRow(value, i)];
-  });
-  // Deleting the card: a second press says so. Only the deck's creator removes cards.
-  const del = st.hooks.canRemove?.(st.target) && smallButton("delete card", "delete this value and its card from the deck", () => {
-    if (!del.classList.contains("sure")) { del.classList.add("sure"); del.textContent = "delete it?"; return; }
-    const t = st.target;
-    settle();
-    const next = st.hooks.removeValue(t);
-    st.history.delete(t);
-    if (next) deckChange(() => next); else close(); // the last value: back to the deck
-  });
-  return section("value", el("div", "sub", "word"), word, note, el("div", "sub", "meaning"), meaning, el("div", "sub", "inks and screens"), inkRows.flat(), hide, del && (() => { const row = el("div", "erow"); row.append(del); return row; })());
+  }).flat();
+}
+
+/** Changes the deck's press (`fn(press)`), then prints the open card on it. */
+function deckPress(fn, live) {
+  st.hooks.setPress(fn, live);
+  usePress(pressNow()); st.press.print(); paint();
+}
+/** A number field for a deck setting. */
+function deckNumber(label, unit, lo, hi, step, get, set) {
+  const n = el("input", "enum"); n.type = "number"; n.min = lo; n.max = hi; n.step = step; n.value = get();
+  n.setAttribute("aria-label", label); n.title = label;
+  n.onchange = () => { const x = Math.min(hi, Math.max(lo, +n.value || 0)); n.value = x; deckPress((p) => set(p, x)); };
+  return [n, el("span", "eunit", unit)];
+}
+/** The deck's passes: ink, screen, ruling, angle and density, each drum. */
+function deckPassRows() {
+  const p = st.hooks.deck.press, name = (k) => riso.inks[k]?.name ?? k;
+  return p.inks.map((ink, i) => {
+    const row = el("div", "eselect efont edrum einks"), btn = el("button", "efont-btn", name(ink)), dot = el("span", "dot");
+    dot.style.background = riso.inks[ink]?.hex ?? "#000";
+    row.append(dot, el("span", null, `pass ${i + 1}`), btn);
+    const preview = (k) => { const inks = [...pressNow().inks]; if (k !== null && !st.hooks.valueOf?.(st.target)?.inks?.[i]) inks[i] = k; usePress({ ...pressNow(), inks }); st.press.print(); paint(); };
+    dropList(row, btn, `pass ${i + 1} ink`, [[null, INK_NAMES.map((k) => [k, name(k)])]], ink,
+      (k) => { deckPress((q) => { q.inks[i] = k; }); renderPanel(); },
+      (o, k) => { const d = el("span", "dot"); d.style.background = riso.inks[k]?.hex ?? "#000"; o.prepend(d); }, preview);
+    const scr = el("div", "eselect efont einks escreen"), kind = el("button", "efont-btn", p.screens[i]);
+    dropList(scr, kind, `pass ${i + 1} screen`, [[null, SCREEN_KINDS.map((k) => [k, k])]], p.screens[i], (k) => { deckPress((q) => { q.screens[i] = k; }); renderPanel(); });
+    scr.append(el("span", null, "screen"), kind,
+      ...deckNumber(`pass ${i + 1} lines per inch`, "lpi", 6, 80, 1, () => p.drums[i].lpi, (q, x) => { q.drums[i].lpi = Math.round(x); }),
+      ...deckNumber(`pass ${i + 1} angle`, "°", -180, 180, 1, () => p.drums[i].angle, (q, x) => { q.drums[i].angle = Math.round(x); }));
+    const dens = el("div", "eselect efont einks escreen");
+    dens.append(el("span", null, "density"), ...deckNumber(`pass ${i + 1} density`, "", 0, 2, 0.05, () => p.drums[i].density, (q, x) => { q.drums[i].density = x; }));
+    return [row, scr, dens];
+  }).flat();
+}
+/** The deck's paper, texture and boil. */
+function deckSheetRows() {
+  const p = st.hooks.deck.press, out = [];
+  const papers = el("div", "epapers");
+  for (const name of Object.keys(riso.papers)) {
+    const b = el("button", name === p.paper ? "on" : ""), sw = el("span", "sw");
+    sw.style.background = `rgb(${riso.papers[name].join(",")})`;
+    b.append(sw, el("span", null, name)); b.title = name;
+    b.onclick = () => { deckPress((q) => { q.paper = name; }); renderPanel(); };
+    papers.append(b);
+  }
+  out.push(el("div", "sub", "paper"), papers, el("div", "sub", "texture"));
+  for (const [k, label] of [["edges", "ragged edges"], ["tooth", "paper tooth"], ["registration", "misregistration"]]) {
+    const row = el("label", "eslider"), range = el("input"), num = el("input");
+    range.type = "range"; num.type = "number";
+    for (const i of [range, num]) Object.assign(i, { min: 0, max: 1, step: 0.05, value: r2(p.texture[k]) });
+    const set = (v, live) => deckPress((q) => { q.texture[k] = Math.min(1, Math.max(0, +v)); }, live);
+    range.oninput = () => { num.value = range.value; set(range.value, true); };
+    range.onchange = () => set(range.value);
+    num.onchange = () => { if (num.value !== "") { range.value = num.value; set(num.value); } };
+    row.append(el("span", null, label), range, num);
+    out.push(row);
+  }
+  const boil = el("div", "echips");
+  boil.append(el("span", null, "boil"));
+  for (const b of ["off", "subtle", "full"]) {
+    const x = el("button", b === p.texture.boil ? "on" : "", b);
+    x.onclick = () => { deckPress((q) => { q.texture.boil = b; }); renderPanel(); };
+    boil.append(x);
+  }
+  out.push(boil, el("p", "hint", "Boil moves the print on the board as people play."));
+  return out;
+}
+function pressTab() {
+  const value = st.hooks.valueOf?.(st.target);
+  if (!value) return [section("the deck · every card",
+    el("p", "hint", "The cover and instruction cards print in the deck's inks, so these are the deck's: changing them changes every card. A value card with inks or screens of its own keeps those."),
+    deckPassRows(), deckSheetRows())];
+  const toCover = el("button", "t", "the deck's inks: on the cover ›");
+  toCover.onclick = () => { st.tab = "press"; go("cover"); };
+  return [
+    section("this card", el("p", "hint", "Only this card. “deck's” prints in the deck's ink or screen for that pass."), ownInkRows(value)),
+    section("the deck · every card", el("p", "hint", "Paper and texture are the deck's: changing them here changes every card."), deckSheetRows(),
+      el("p", "hint", "The deck's own inks and screens are set on the cover or an instruction card."), (() => { const r = el("div", "erow"); r.append(toCover); return r; })()),
+  ];
 }
 
 const chips = (options, onpick) => {

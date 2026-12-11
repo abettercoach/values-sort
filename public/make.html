@@ -115,7 +115,6 @@
   .ins-card .del:hover { background: #c8452f; color: var(--paper); }
 
   #values { grid-column: 2; grid-row: 3; overflow-y: auto; padding: 22px 32px 60px; transition: padding 0.2s; }
-  #values.with-panel { padding-right: 512px; }
   #values .caps { color: var(--ink); margin-bottom: 26px; }
   #values .caps .deal-pick { all: unset; cursor: pointer; opacity: 0.55; }
   #values .caps .deal-pick[aria-pressed="true"] { opacity: 1; text-decoration: underline; text-underline-offset: 3px; cursor: default; }
@@ -163,28 +162,6 @@
   #s-close { position: absolute; right: 18px; top: 8px; background: none; border: 0; color: var(--paper); font-size: 30px; cursor: pointer; }
 
   /* The press: a black panel over the right side; the cards behind it reprint. */
-  #panel { position: fixed; right: 0; top: 72px; bottom: 0; width: 480px; background: var(--black); color: var(--paper); padding: 12px 24px 24px; overflow-y: auto; z-index: 3; }
-  #panel[hidden] { display: none; }
-  #panel h3 { margin: 0 0 18px; font: italic 900 26px/1.4 "Fraunces", serif; display: flex; justify-content: space-between; }
-  #panel h3 button { background: none; border: 0; color: var(--paper); font-size: 28px; cursor: pointer; }
-  #panel .caps { margin: 22px 0 14px; }
-  .drum { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-  .drum .dot { width: 26px; height: 26px; border-radius: 50%; border: 1.5px solid var(--paper); flex: none; }
-  .drum .pass { font: 400 14px/1 "IBM Plex Mono", monospace; width: 56px; }
-  .drum select { font: 400 16px/1 "Fraunces", serif; color: var(--paper); background: var(--black); border: 1.5px solid var(--paper); border-radius: 6px; padding: 7px 8px; width: 170px; }
-  .drum .scr { font: 400 12px/1 "IBM Plex Mono", monospace; color: #f5f0e499; }
-  #p-papers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px 10px; }
-  #p-papers .paper { background: none; border: 0; color: var(--paper); cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 6px; font: 400 11px/1 "IBM Plex Mono", monospace; padding: 0; }
-  #p-papers .sw { width: 92px; height: 30px; border-radius: 3px; border: 1.5px solid transparent; }
-  #p-papers .paper.on .sw { outline: 2.5px solid var(--paper); outline-offset: 3px; }
-  .slider { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; font: 400 13px/1 "IBM Plex Mono", monospace; }
-  .slider span { width: 150px; }
-  .slider input { flex: 1; accent-color: var(--paper); }
-  #p-boil { display: flex; gap: 8px; align-items: center; font: 400 13px/1 "IBM Plex Mono", monospace; }
-  #p-boil span { width: 150px; }
-  #p-boil button { font: 400 14px/1 "IBM Plex Mono", monospace; color: var(--paper); background: none; border: 1.5px solid var(--paper); border-radius: 5px; padding: 8px 12px; cursor: pointer; }
-  #p-boil button.on { background: var(--paper); color: var(--black); }
-  #panel .note { margin-top: 28px; font: 400 12px/1.5 "IBM Plex Mono", monospace; color: #f5f0e499; }
 
   /* Notices and questions */
   .notice, .popup { position: fixed; z-index: 20; background: var(--page); border: 2px solid var(--ink); border-radius: 6px; box-shadow: 7px 7px 0 var(--quiet); color: var(--ink); }
@@ -294,13 +271,15 @@
   #e-panel button.t:disabled { opacity: 0.35; pointer-events: none; }
   /* An instruction card has no tools and no layers: its panel is the card's, under a lone "card" tab where the card editor's is. */
   #editor.ins #e-rail > *, #editor.ins #e-tabs [data-tab=layers] { visibility: hidden; }
-  #editor.ins #e-tabs button { pointer-events: none; }
-  #editor.ins #e-tabs [data-tab=style] { color: var(--paper); border-bottom-color: var(--paper); }
   #e-panel textarea[data-block], #e-panel textarea[data-tip] { font: 400 15px/1.4 "Space Grotesk", sans-serif; }
   #e-panel .eblock, #e-panel .etip { margin-bottom: 6px; }
   #e-panel input.eword { width: 100%; font: 400 22px/1.2 "Fraunces", serif; color: var(--paper); background: transparent; border: 1.5px solid #f5f0e466; border-radius: 5px; padding: 6px 8px; margin-bottom: 4px; }
   #e-panel textarea.emeaning { font: italic 400 16px/1.35 "Fraunces", serif; }
   #e-panel .hint[hidden] { display: none; }
+  .epapers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px 8px; margin-bottom: 8px; }
+  .epapers button { background: none; border: 0; color: var(--paper); cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 5px; font: 400 10px/1 "IBM Plex Mono", monospace; padding: 0; }
+  .epapers .sw { width: 100%; height: 24px; border-radius: 3px; }
+  .epapers button.on .sw { outline: 2px solid var(--paper); outline-offset: 2px; }
   #e-panel input.eurl { width: 100%; font: 400 14px/1.3 "IBM Plex Mono", monospace; color: var(--paper); background: transparent; border: 1.5px solid #f5f0e466; border-radius: 5px; padding: 6px 8px; margin-bottom: 4px; }
   #e-panel input.eheading { width: 100%; font: italic 900 22px/1.2 "Fraunces", serif; color: var(--paper); background: transparent; border: 1.5px solid #f5f0e466; border-radius: 5px; padding: 6px 8px; margin-bottom: 12px; }
   #e-panel input.eheading::placeholder { color: #f5f0e466; }
@@ -387,7 +366,6 @@
   <div class="bar">
     <a class="back" id="deck-back" href="#">‹ decks</a>
     <div class="title"><span id="deck-name"></span><button class="more" id="deck-more" aria-label="More: rename, duplicate, save a deck file, delete">…</button></div>
-    <button class="t" id="deck-press">press</button>
     <span id="deck-people" hidden></span>
     <button class="t" id="deck-public">public</button>
     <button class="t solid" id="deck-play">play this deck</button>
@@ -409,19 +387,6 @@
   <div id="values">
     <div class="caps" id="values-head"></div>
     <div id="grid"><div id="dropbar" hidden></div></div>
-  </div>
-  <div id="panel" hidden>
-    <h3>press <button id="panel-close" aria-label="Close the press">×</button></h3>
-    <div class="caps">drums · one ink each</div>
-    <div id="p-drums"></div>
-    <div class="caps">paper</div>
-    <div id="p-papers"></div>
-    <div class="caps">texture</div>
-    <label class="slider"><span>ragged edges</span><input type="range" id="p-edges" min="0" max="1" step="0.05"></label>
-    <label class="slider"><span>paper tooth</span><input type="range" id="p-tooth" min="0" max="1" step="0.05"></label>
-    <label class="slider"><span>misregistration</span><input type="range" id="p-registration" min="0" max="1" step="0.05"></label>
-    <div id="p-boil"><span>boil</span><button data-boil="off">off</button><button data-boil="subtle">subtle</button><button data-boil="full">full</button></div>
-    <p class="note">Boil moves on the board as people play; these cards are stills.</p>
   </div>
 </div>
 
@@ -447,7 +412,7 @@
     <button id="e-next" aria-label="Next card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
   </div>
   <div id="e-side">
-    <div id="e-tabs" role="tablist"><button data-tab="style" class="on">card</button><button data-tab="layers">layers</button></div>
+    <div id="e-tabs" role="tablist"><button data-tab="style" class="on">card</button><button data-tab="layers">layers</button><button data-tab="press">press</button></div>
     <div id="e-panel"></div>
   </div>
   <div id="e-strip"><span class="caps">the deck</span><div id="e-cards"></div></div>
