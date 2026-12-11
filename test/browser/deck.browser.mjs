@@ -129,7 +129,7 @@ test("the press tab: a value's own inks, the deck's paper from any card; the cov
   await page.waitForSelector("#editor:not([hidden])");
   assert.equal(await page.$("#e-panel .einks"), null, "inks aren't on the card tab");
   await page.click('#e-tabs button[data-tab="press"]');
-  assert.deepEqual(await page.$$eval("#e-panel section > .caps", (s) => s.map((x) => x.textContent)), ["this card", "the deck · every card"]);
+  assert.deepEqual(await page.$$eval("#e-panel section > .caps", (s) => s.map((x) => x.textContent)), ["this card", "the deck · every card", "swatches · the deck"]);
 
   // This card's own ink on pass 2, and back to the deck's.
   await page.click('#e-panel button.efont-btn >> nth=2');
@@ -154,7 +154,7 @@ test("the press tab: a value's own inks, the deck's paper from any card; the cov
   // The cover: one list, the deck's. Its pass 1 ink is the deck's, and back.
   await page.click("#e-panel button.t:has-text('on the cover')");
   await page.waitForFunction(() => document.querySelector("#e-tabs button.on")?.dataset.tab === "press");
-  assert.deepEqual(await page.$$eval("#e-panel section > .caps", (s) => s.map((x) => x.textContent)), ["the deck · every card"]);
+  assert.deepEqual(await page.$$eval("#e-panel section > .caps", (s) => s.map((x) => x.textContent)), ["the deck · every card", "swatches · the deck"]);
   await page.click('#e-panel button.efont-btn >> nth=0');
   await page.click("#e-panel .efont-opt:text-is('Teal')");
   await saved(page);
