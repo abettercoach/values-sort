@@ -102,3 +102,20 @@ test("the card tab: a value's hidden switch, with its word and meaning", async (
   assert.equal(await page.textContent('#e-tabs button[data-tab="style"]'), "style", "with something picked, the tab is its style");
   assert.deepEqual(page.errors, []);
 });
+
+test("duplicate this deck: a new deck of yours, the same cards, named as a copy, opened; the first unchanged", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  const first = await savedDeck(page), hash = await page.evaluate(() => location.hash);
+  await page.click("#deck-more");
+  await page.click("#m-copy");
+  await page.waitForFunction((h) => location.hash !== h && location.hash.startsWith("#deck/"), hash);
+  await saved(page);
+  const decks = await page.evaluate(() => JSON.parse(localStorage["values-sort-maker-1"]).decks.map((m) => m.deck));
+  assert.equal(decks.length, 2);
+  const [copy, orig] = decks;
+  assert.equal(copy.name, `${first.name} copy`);
+  assert.deepEqual(copy.values, first.values);
+  assert.deepEqual(orig, first);
+  assert.equal(await page.textContent("#deck-name"), copy.name);
+});

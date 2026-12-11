@@ -733,10 +733,23 @@ $("deck-play").onclick = () => {
   window.open(ed.mine ? `/play/default?try=${encodeURIComponent(ed.lid)}${runs && "&" + runs}` : `/play/${encodeURIComponent(ed.publicId)}${runs && "?" + runs}`, "_blank");
 };
 
-$("copy-make").onclick = () => {
-  const lid = addMine(structuredClone(ed.deck));
+/** A copy of the deck open now, as a new deck of yours (the deck only: not its key, public link or
+ *  editors), opened in its place. `name`, if given, is the copy's name. */
+function copyDeck(name) {
+  const deck = structuredClone(ed.deck);
+  if (name) {
+    deck.name = name;
+    if (isPlainCover(deck.cover)) deck.cover = plainCover(name, deck.line);
+  }
+  const lid = addMine(deck);
   if (!lid) return ed.ui.notice("The copy couldn't be made.", "This browser's storage is full.");
   location.hash = `#deck/${lid}`;
+}
+$("copy-make").onclick = () => copyDeck();
+$("m-copy").onclick = () => {
+  $("deck-menu").hidden = true;
+  save();
+  copyDeck(`${ed.deck.name.slice(0, LIMITS.name - 5)} copy`);
 };
 
 // ---- the press panel ---------------------------------------------------------------------------
