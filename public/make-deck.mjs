@@ -367,13 +367,13 @@ function printAll() {
       if (g !== ed.gen) return;
       const k = insKey(c, i);
       if (ed.insFaces.size > 120) ed.insFaces.clear(); // stills of earlier wordings
-      if (!ed.insFaces.has(k)) ed.insFaces.set(k, await printCard(instructionCards.art(c, i + 1).art, TILE));
+      if (!ed.insFaces.has(k)) ed.insFaces.set(k, await printCard(instructionCards.art(c, i + 1, deck.press.swatches).art, TILE));
       if (g === ed.gen) put(document.querySelector(`[data-face="ins:${i}"]`), ed.insFaces.get(k));
     }
     for (const [i, c] of ed.builtIn ? [] : instructionCards.STANDARD.entries()) {
       if (g !== ed.gen) return;
       const k = insKey(c, "std" + i);
-      if (!ed.insFaces.has(k)) ed.insFaces.set(k, await printCard(instructionCards.art(c, 0).art, TILE));
+      if (!ed.insFaces.has(k)) ed.insFaces.set(k, await printCard(instructionCards.art(c, 0, deck.press.swatches).art, TILE));
       if (g === ed.gen) put(document.querySelector(`[data-face="std:${i}"]`), ed.insFaces.get(k));
     }
     for (const v of deck.values) {

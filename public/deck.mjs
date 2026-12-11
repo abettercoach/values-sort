@@ -33,6 +33,7 @@ export const LIMITS = {
   listItems: 20,
   tips: 20, // tooltips on one instruction card
   links: 10, // links on one instruction card
+  swatches: 16, // named ink mixes in the deck's press
   url: 500, // characters in a link's address
   marks: 50, // bold, or italic, stretches in one block
   text: 2000, // characters in one text field
@@ -56,8 +57,14 @@ export function defaultPress() {
     inks: ["black", "black", "black", "black"], paper: "natural", screens: ["dot", "line", "grain", "dot"],
     drums: [45, 15, 0, 75].map((angle) => ({ lpi: 28, angle, density: 1 })),
     texture: { edges: 1, tooth: 0.35, registration: 0.25, boil: "subtle" },
+    swatches: structuredClone(SWATCHES),
   };
 }
+
+/** The deck's swatches to start with: what instruction cards printed in before they had swatches. An
+ *  instruction card's heading (and a block in a heading font) prints in "heading", its text in "body". */
+export const SWATCHES = [{ id: "heading", name: "heading", inks: { 0: 1 } }, { id: "body", name: "body", inks: { 1: 1 } }];
+const SWATCH_ID = /^[a-z0-9-]{1,24}$/;
 
 /**
  * Checks a deck and returns a clean copy. Errors name where they are ("values[3].word").
@@ -149,7 +156,28 @@ export function parseDeck(json, env, options = {}) {
     const t = p.texture ?? {};
     for (const k of ["edges", "tooth", "registration"]) out.texture[k] = num(`press.texture.${k}`, t[k], 0, 1, d.texture[k]);
     if (t.boil !== undefined) out.texture.boil = BOILS.includes(t.boil) ? t.boil : fail("press.texture.boil", `one of ${BOILS.join(", ")}`);
+    out.swatches = swatches(p.swatches, d.swatches);
     return out;
+  }
+  // The deck's swatches: [{ id, name, inks: { drum: amount 0–1 } }], ids unique.
+  function swatches(v, dflt) {
+    if (v === undefined) return dflt;
+    if (!Array.isArray(v) || v.length > LIMITS.swatches) return fail("press.swatches", `a list of up to ${LIMITS.swatches}`) ?? [];
+    const seen = new Set();
+    return v.map((s, i) => {
+      const P = `press.swatches[${i}]`;
+      if (!s || typeof s !== "object") return fail(P, "not a swatch");
+      const id = typeof s.id === "string" && SWATCH_ID.test(s.id) && !seen.has(s.id) ? s.id : fail(`${P}.id`, "a-z, 0-9 and - (up to 24), not repeated");
+      seen.add(id);
+      const inks = {};
+      if (!s.inks || typeof s.inks !== "object") fail(`${P}.inks`, "an amount for each drum");
+      else for (const [k, x] of Object.entries(s.inks)) {
+        if (!/^[0-3]$/.test(k)) { fail(`${P}.inks.${k}`, "drums 0 to 3"); continue; }
+        const a = num(`${P}.inks.${k}`, x, 0, 1, 0);
+        if (a > 0) inks[k] = a;
+      }
+      return { id, name: str(`${P}.name`, s.name, LIMITS.name, true), inks };
+    }).filter(Boolean);
   }
 
   const ins = src.instructions ?? [];
@@ -170,6 +198,7 @@ export function parseDeck(json, env, options = {}) {
       ...(heading && { heading }),
       headingSize: look(`${P}.headingSize`, c.headingSize, SIZES),
       headingAlign: look(`${P}.headingAlign`, c.headingAlign, ALIGNS),
+      headingSwatch: swatchRef(`${P}.headingSwatch`, c.headingSwatch),
       place: look(`${P}.place`, c.place, PLACES),
       blocks: blocks.map((b, j) => {
         const B = `${P}.blocks[${j}]`;
@@ -184,6 +213,7 @@ export function parseDeck(json, env, options = {}) {
           ...out,
           size: look(`${B}.size`, b.size, SIZES), align: look(`${B}.align`, b.align, ALIGNS), space: look(`${B}.space`, b.space, SPACES), font: look(`${B}.font`, b.font, FONTS),
           bold: marks(`${B}.bold`, b.bold, len), italic: marks(`${B}.italic`, b.italic, len),
+          swatch: swatchRef(`${B}.swatch`, b.swatch),
         });
       }),
       tips: tips.map((t, j) => ({ phrase: str(`${P}.tips[${j}].phrase`, t?.phrase, LIMITS.name, true), text: str(`${P}.tips[${j}].text`, t?.text, LIMITS.text, true) })),
@@ -193,6 +223,13 @@ export function parseDeck(json, env, options = {}) {
       }) : undefined,
     }));
   });
+
+  // A swatch an instruction card's heading or block prints in, by id; one the deck doesn't have prints
+  // in the default (instruction-art.js), so it isn't an error.
+  function swatchRef(path, v) {
+    if (v === undefined) return undefined;
+    return typeof v === "string" && SWATCH_ID.test(v) ? v : fail(path, "a swatch's id");
+  }
 
   function valueInks(path, v) {
     if (v === undefined) return {};

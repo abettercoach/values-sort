@@ -1145,7 +1145,9 @@ function ownInkRows(value) {
 /** Changes the deck's press (`fn(press)`), then prints the open card on it. */
 function deckPress(fn, live) {
   st.hooks.setPress(fn, live);
-  usePress(pressNow()); st.press.print(); paint();
+  usePress(pressNow());
+  if (isIns()) show(); // its words print in the deck's swatches
+  st.press.print(); paint();
 }
 /** A number field for a deck setting. */
 function deckNumber(label, unit, lo, hi, step, get, set) {
@@ -1208,17 +1210,103 @@ function deckSheetRows() {
   out.push(boil, el("p", "hint", "Boil moves the print on the board as people play."));
   return out;
 }
+// ---- the deck's swatches: named ink mixes, an amount of each pass. Instruction cards' headings and
+// blocks print in them. Each shows a still printed on the deck's press.
+
+const CHIP = 26, swatchStills = new Map(); // key → canvas
+let chipsWanted = new Map(), chipsPrinting = false;
+/** A swatch's still: a square of its inks on the deck's paper, printed on the hidden press. */
+function swatchChip(inks) {
+  const t = el("span", "eswatch"), press = cardPress(st.hooks.deck, null), k = hash(JSON.stringify([inks, press]));
+  t.dataset.k = k;
+  if (swatchStills.has(k)) t.append(copyCanvas(swatchStills.get(k)));
+  else { chipsWanted.set(k, { inks, press }); printChips(); }
+  return t;
+}
+const copyCanvas = (c) => { const d = document.createElement("canvas"); d.width = c.width; d.height = c.height; d.style.cssText = c.style.cssText; d.getContext("2d").drawImage(c, 0, 0); return d; };
+function printChips() {
+  if (chipsPrinting) return;
+  chipsPrinting = true;
+  enqueue(async () => {
+    try {
+      while (chipsWanted.size) {
+        const [k, { inks, press }] = chipsWanted.entries().next().value;
+        chipsWanted.delete(k);
+        if (!swatchStills.has(k)) {
+          setPress(press);
+          if (swatchStills.size > 200) swatchStills.clear();
+          const art = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "rect", x: 0, y: 0, w: CARD, h: CARD, inks }] };
+          swatchStills.set(k, await printLayer(art, { x: 0, y: 0, w: CARD, h: CARD }, CHIP));
+        }
+        for (const t of document.querySelectorAll(`.eswatch[data-k="${k}"]`)) t.replaceChildren(copyCanvas(swatchStills.get(k)));
+      }
+    } finally { chipsPrinting = false; }
+  });
+}
+/** "pass 1 60% · pass 3 100%": what's in a swatch. */
+const swatchSays = (inks) => Object.entries(inks).sort().map(([d, a]) => `pass ${+d + 1} ${Math.round(a * 100)}%`).join(" · ") || "no ink";
+/** The instruction cards (and their parts) that print in swatch `id`. */
+const swatchUses = (id) => st.hooks.deck.instructions.filter((c) => c.headingSwatch === id || c.blocks.some((b) => b.swatch === id)).length;
+let openSwatch = null; // the swatch whose amounts show
+function swatchSection() {
+  const p = st.hooks.deck.press, list = p.swatches ?? [], ink = (i) => riso.inks[p.inks[i]]?.name ?? p.inks[i];
+  const rows = list.map((s, at) => {
+    const box = el("div", "eswatchbox" + (openSwatch === s.id ? " open" : "")), head = el("div", "eswatchrow");
+    const name = el("input", "eswatchname"); name.value = s.name; name.maxLength = LIMITS.name; name.setAttribute("aria-label", "swatch name");
+    name.onchange = () => { const v = name.value.trim(); if (v) deckPress((q) => { q.swatches[at].name = v; }); else name.value = s.name; };
+    const more = el("button", "eswatchmore", openSwatch === s.id ? "▴" : "▾");
+    more.title = more.ariaLabel = openSwatch === s.id ? "hide its amounts" : "its amounts";
+    more.onclick = () => { openSwatch = openSwatch === s.id ? null : s.id; renderPanel(); };
+    head.append(swatchChip(s.inks), name, el("span", "eswatchsays", swatchSays(s.inks)), more);
+    box.append(head);
+    if (openSwatch === s.id) {
+      for (let i = 0; i < p.inks.length; i++) {
+        const row = el("label", "eslider edrum"), dot = el("span", "dot"), range = el("input"), num = el("input");
+        dot.style.background = riso.inks[p.inks[i]]?.hex ?? "#000";
+        range.type = "range"; num.type = "number";
+        for (const x of [range, num]) Object.assign(x, { min: 0, max: 100, step: 5, value: Math.round((s.inks[i] ?? 0) * 100) });
+        range.setAttribute("aria-label", `${s.name}: pass ${i + 1}`);
+        const set = (v, live) => deckPress((q) => { const a = Math.min(100, Math.max(0, +v || 0)) / 100, w = q.swatches[at]; if (a > 0) w.inks[i] = a; else delete w.inks[i]; }, live);
+        range.oninput = () => { num.value = range.value; set(range.value, true); };
+        range.onchange = () => { set(range.value); renderPanel(); };
+        num.onchange = () => { range.value = num.value; set(num.value); renderPanel(); };
+        row.title = `pass ${i + 1}: ${ink(i)}`;
+        row.append(dot, el("span", null, `pass ${i + 1}`), range, num);
+        box.append(row);
+      }
+      const uses = swatchUses(s.id);
+      const del = smallButton("delete swatch", uses ? `${uses} instruction card${uses > 1 ? "s" : ""} print in it: they go back to the default` : "delete this swatch", () => {
+        if (!del.classList.contains("sure")) { del.classList.add("sure"); del.textContent = uses ? `delete it? ${uses} card${uses > 1 ? "s" : ""} go back to the default` : "delete it?"; return; }
+        openSwatch = null;
+        deckPress((q) => { q.swatches.splice(at, 1); });
+        renderPanel();
+      });
+      const r = el("div", "erow"); r.append(del); box.append(r);
+    }
+    return box;
+  });
+  const add = smallButton("+ swatch", "a new swatch", () => {
+    const id = "s" + Date.now().toString(36);
+    openSwatch = id;
+    deckPress((q) => { (q.swatches ??= []).push({ id, name: `swatch ${list.length + 1}`, inks: { 0: 1 } }); });
+    renderPanel();
+  }, list.length >= LIMITS.swatches);
+  const r = el("div", "erow"); r.append(add);
+  return section("swatches · the deck", el("p", "hint", "Named mixes of the deck's inks. Instruction cards' headings and text print in them: a change here changes every card that uses it."), rows, r);
+}
+
 function pressTab() {
   const value = st.hooks.valueOf?.(st.target);
   if (!value) return [section("the deck · every card",
     el("p", "hint", "The cover and instruction cards print in the deck's inks, so these are the deck's: changing them changes every card. A value card with inks or screens of its own keeps those."),
-    deckPassRows(), deckSheetRows())];
+    deckPassRows(), deckSheetRows()), swatchSection()];
   const toCover = el("button", "t", "the deck's inks: on the cover ›");
   toCover.onclick = () => { st.tab = "press"; go("cover"); };
   return [
     section("this card", el("p", "hint", "Only this card. “deck's” prints in the deck's ink or screen for that pass."), ownInkRows(value)),
     section("the deck · every card", el("p", "hint", "Paper and texture are the deck's: changing them here changes every card."), deckSheetRows(),
       el("p", "hint", "The deck's own inks and screens are set on the cover or an instruction card."), (() => { const r = el("div", "erow"); r.append(toCover); return r; })()),
+    swatchSection(),
   ];
 }
 
@@ -1529,8 +1617,8 @@ const PLACE_ICONS = {
 const insArtMemo = { key: "", val: null };
 /** The card's artwork as laid out now, with its blocks' boxes (kept until the card changes). */
 function insArt() {
-  const k = insN() + "|" + JSON.stringify(st.cur);
-  if (insArtMemo.key !== k) Object.assign(insArtMemo, { key: k, val: instructionCards.art(st.cur, insN() + 1) });
+  const sw = st.hooks.deck.press.swatches, k = insN() + "|" + JSON.stringify(st.cur) + JSON.stringify(sw);
+  if (insArtMemo.key !== k) Object.assign(insArtMemo, { key: k, val: instructionCards.art(st.cur, insN() + 1, sw) });
   return insArtMemo.val;
 }
 /** The note that the words don't fit, shown as they're typed. */
@@ -1603,7 +1691,7 @@ function insTools() {
   bar.append(el("div", "sub", head ? "the heading" : `block ${st.insAt + 1}`));
   const sizeRow = row("size", "size", ["normal", "xsmall", "small", "large"], ["M", "XS", "S", "L"]);
   sizeRow.append(...[2, 3, 1, 4].map((i) => sizeRow.children[i])); // XS S M L
-  bar.append(sizeRow, row("align", "align", ["left", "center", "right"], ["left", "centre", "right"], ALIGN_ICONS));
+  bar.append(sizeRow, row("align", "align", ["left", "center", "right"], ["left", "centre", "right"], ALIGN_ICONS), swatchMenu(head, target));
   const own = !head && st.cur.blocks[st.insAt]?.font, zorzal = own === "heading";
   if (!head) bar.append(row("font", "font", ["text", "heading", "display"], ["Sato", "Zorzal", "Meringue"]));
   if (!head) {
@@ -1625,6 +1713,22 @@ function insTools() {
   }
   queueMicrotask(syncTools);
   return bar;
+}
+
+/** The swatch the heading or a block prints in: the deck's swatches, each with its still; none chosen,
+ *  the default ("heading" for the heading and a block in a heading font, "body" for other text). */
+function swatchMenu(head, target) {
+  const sw = st.hooks.deck.press.swatches ?? [], key = head ? "headingSwatch" : "swatch";
+  const o = target(st.cur), dflt = head || o?.font === "heading" ? "heading" : "body";
+  const named = (id) => sw.find((s) => s.id === id);
+  const now = named(o?.[key]) ? o[key] : "", shown = named(now || dflt);
+  const row = el("div", "eselect efont eswatchpick"), btn = el("button", "efont-btn", now ? named(now).name : `default (${shown?.name ?? dflt})`);
+  row.append(el("span", null, "colour"), swatchChip(shown?.inks ?? (dflt === "heading" ? { 0: 1 } : { 1: 1 })), btn);
+  btn.addEventListener("pointerdown", (e) => e.preventDefault()); // the field keeps the cursor
+  dropList(row, btn, head ? "heading colour" : "block colour", [[null, [["", `default (${shown?.name ?? dflt})`], ...sw.map((s) => [s.id, s.name])]]], now,
+    (id) => fromTools((c) => { const t = target(c); if (id) t[key] = id; else delete t[key]; }),
+    (opt, id) => opt.prepend(swatchChip(named(id || dflt)?.inks ?? {})));
+  return row;
 }
 
 function insPanel() {

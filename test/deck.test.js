@@ -214,3 +214,25 @@ test("the notice card: a deck file of its own with one card, that the checker ta
   assert.deepEqual(errors, []);
   assert.equal(deck.instructions.length, 1);
 });
+
+test("swatches: a deck without them gets heading and body; ids are checked, amounts clamped, zeros dropped", () => {
+  const d = def();
+  delete d.press.swatches;
+  assert.deepEqual(parseDeck(d, env).deck.press.swatches, [{ id: "heading", name: "heading", inks: { 0: 1 } }, { id: "body", name: "body", inks: { 1: 1 } }]);
+  d.press.swatches = [{ id: "accent", name: "accent", inks: { 0: 0.6, 2: 3, 3: 0 } }];
+  assert.deepEqual(parseDeck(d, env).deck.press.swatches, [{ id: "accent", name: "accent", inks: { 0: 0.6, 2: 1 } }]);
+  d.press.swatches = [{ id: "Bad id", name: "x", inks: {} }, { id: "a", name: "a", inks: { 7: 1 } }, { id: "a", name: "", inks: {} }];
+  assert.deepEqual(paths(parseDeck(d, env)), ["press.swatches[0].id", "press.swatches[1].inks.7", "press.swatches[2].id", "press.swatches[2].name"]);
+  d.press.swatches = Array.from({ length: LIMITS.swatches + 1 }, (_, i) => ({ id: "s" + i, name: "s", inks: {} }));
+  assert.deepEqual(paths(parseDeck(d, env)), ["press.swatches"]);
+});
+
+test("an instruction card's heading and blocks name a swatch by id; one the deck lacks is kept (it prints in the default)", () => {
+  const d = def();
+  d.instructions = [{ heading: "Hi", headingSwatch: "accent", blocks: [{ type: "text", text: "x", swatch: "body" }], tips: [] }];
+  const c = parseDeck(d, env).deck.instructions[0];
+  assert.equal(c.headingSwatch, "accent");
+  assert.equal(c.blocks[0].swatch, "body");
+  d.instructions[0].headingSwatch = 3;
+  assert.deepEqual(paths(parseDeck(d, env)), ["instructions[0].headingSwatch"]);
+});

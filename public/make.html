@@ -276,6 +276,18 @@
   #e-panel input.eword { width: 100%; font: 400 22px/1.2 "Fraunces", serif; color: var(--paper); background: transparent; border: 1.5px solid #f5f0e466; border-radius: 5px; padding: 6px 8px; margin-bottom: 4px; }
   #e-panel textarea.emeaning { font: italic 400 16px/1.35 "Fraunces", serif; }
   #e-panel .hint[hidden] { display: none; }
+  .eswatch { width: 26px; height: 26px; flex: none; border-radius: 4px; overflow: hidden; background: #f5f0e422; display: inline-block; }
+  .eswatch canvas { width: 100% !important; height: 100% !important; display: block; }
+  .efont-opt .eswatch { width: 18px; height: 18px; margin-right: 8px; vertical-align: middle; }
+  .eswatchbox { border: 1px solid #f5f0e41f; border-radius: 6px; padding: 6px 8px; margin-bottom: 8px; }
+  .eswatchbox.open { border-color: #f5f0e455; }
+  .eswatchrow { display: flex; align-items: center; gap: 8px; font: 400 11px/1.2 "IBM Plex Mono", monospace; }
+  .eswatchname { width: 96px; font: 400 12px/1 "IBM Plex Mono", monospace; color: var(--paper); background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 4px; }
+  .eswatchname:hover, .eswatchname:focus { border-color: #f5f0e444; }
+  .eswatchsays { flex: 1; color: #f5f0e499; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .eswatchmore { background: none; border: 0; color: var(--paper); cursor: pointer; font-size: 12px; padding: 4px 6px; }
+  .eswatchbox .eslider { margin-top: 8px; }
+  .eswatchpick .eswatch { width: 22px; height: 22px; }
   .epapers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px 8px; margin-bottom: 8px; }
   .epapers button { background: none; border: 0; color: var(--paper); cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 5px; font: 400 10px/1 "IBM Plex Mono", monospace; padding: 0; }
   .epapers .sw { width: 100%; height: 24px; border-radius: 3px; }

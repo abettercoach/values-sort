@@ -2144,7 +2144,8 @@ function insStock(a) {
 }
 // Instruction cards and the lines they wrap to: instruction-art.js (shared with the deck maker).
 const wrapLines = (...a) => instructionCards.wrapLines(...a);
-const instructionArt = (c, n) => instructionCards.art(c, n);
+let INS_SWATCHES = null; // the deck's swatches (press.swatches), set when it loads
+const instructionArt = (c, n) => instructionCards.art(c, n, INS_SWATCHES);
 /** The instruction pile on the board: its cards' size (board units, set when the pile is dealt so they
  *  start a little bigger than the deck in the corner) and its home, the middle of the first view. */
 function insGeom() { const z = G2.lcam.z; return { s: G2.insW * z, size: G2.insW, cx: G2.insHome[0], cy: G2.insHome[1] }; }
@@ -2805,6 +2806,7 @@ async function loadDeckFile() {
       ({ deck, errors } = parseDeck(await r.text(), env, { untrusted: DECK_ID !== "default" }));
     }
     // A value with its own inks or screens: all of them, its own over the deck's (deck.mjs cardInks, cardScreens).
+    if (deck) INS_SWATCHES = deck.press.swatches;
     if (deck) AB.values = dealt(deck).map((v) => (v.inks || v.screens ? { ...v, ...(v.inks && { inks: cardInks(deck, v) }), ...(v.screens && { screens: cardScreens(deck, v) }) } : v));
   } catch (e) { errors = [{ path: "", message: String(e.message || e) }]; }
   if (deck) return deck;
