@@ -1332,7 +1332,17 @@ function arrangeSection(objs) {
     row.append(i, el("span", null, "with the card"));
     out.push(row);
   }
-  if (n > 2) out.push(el("div", "sub", "spread out"), chips([["x", "across"], ["y", "down"]], (v) => edit((c) => E.spread(c, st.sel, v === "x", visualBox))));
+  // Spread out evenly: three or more between the outermost two; with the card, across all of it.
+  const withCard = n > 1 && st.withCard;
+  if (n > 2 || withCard) {
+    const spread = el("div", "eicons");
+    for (const [across, glyph, label] of [[true, "↔", "spread out evenly across"], [false, "↕", "spread out evenly down"]]) {
+      const b = el("button", null, glyph); b.title = b.ariaLabel = label + (withCard ? ", over the whole card" : "");
+      b.onclick = () => edit((c) => E.spread(c, st.sel, across, visualBox, withCard));
+      spread.append(b);
+    }
+    out.push(el("div", "sub", withCard ? "spread out evenly over the card" : "spread out evenly"), spread);
+  }
   out.push(el("div", "sub", "order"), chips([["toBack", "to back"], ["back", "back"], ["front", "front"], ["toFront", "to front"]], (v) => order(v)));
   const g = n === 1 && objs[0].type === "group", more = [];
   if (n > 1 && sameList) more.push(["group", "group"]);
@@ -1557,7 +1567,7 @@ function keydown(e) {
   }
   if (arrows[e.key] && !st.sel.length && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { step(e.key === "ArrowLeft" ? -1 : 1); e.preventDefault(); return; }
   if (!mod) {
-    const tool = { v: "select", t: "text", b: "rect", o: "ellipse", l: "line" }[e.key.toLowerCase()];
+    const tool = { v: "select", t: "text", b: "rect", o: "ellipse", y: "triangle", l: "line" }[e.key.toLowerCase()];
     if (tool) { setTool(tool); e.preventDefault(); }
   }
 }

@@ -165,3 +165,21 @@ test("option-resize: a text's type follows its box", () => {
   E.fitText(huge, from);
   assert.equal(huge.size, 400, "no bigger than a card allows");
 });
+
+test("spread over the card: the same space between each and at the card's edges; across, then down", () => {
+  const c = card(box(10, 10), box(40, 200));
+  E.spread(c, [[0, 0], [0, 1]], true, undefined, true);
+  assert.deepEqual(c.items[0].items.map((o) => o.x), [320 / 3 , 2 * 320 / 3 + 20]);
+  E.spread(c, [[0, 0], [0, 1]], false, undefined, true);
+  assert.deepEqual(c.items[0].items.map((o) => o.y), [320 / 3, 2 * 320 / 3 + 20]);
+  const before = structuredClone(c);
+  E.spread(c, [[0, 0], [0, 1]], true, undefined, true);
+  assert.deepEqual(c, before, "spread again: nothing moves");
+  E.spread(c, [[0, 0], [0, 1]], true); // two, not with the card: nothing to spread between
+  assert.deepEqual(c, before);
+});
+
+test("the triangle tool: a triangle in the box dragged, or of the usual size on a click", () => {
+  assert.deepEqual(E.newObject("triangle", 10, 20, 110, 80), { type: "triangle", x: 10, y: 20, w: 100, h: 60, inks: { 0: 1 } });
+  assert.deepEqual(E.newObject("triangle", 10, 20, 11, 21), { type: "triangle", x: 10, y: 20, w: 120, h: 120, inks: { 0: 1 } });
+});

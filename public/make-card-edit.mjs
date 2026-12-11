@@ -168,17 +168,18 @@ export function align(card, paths, how, withCard, measure = boxOf) {
   }
 }
 
-/** Spreads three or more objects out evenly, across or down, between the outermost two. */
-export function spread(card, paths, across, measure = boxOf) {
+/** Spreads objects out evenly, across or down: three or more between the outermost two, the same
+ *  space between each; or, withCard, one or more across the whole card, the same space between
+ *  each and at the card's edges. */
+export function spread(card, paths, across, measure = boxOf, withCard = false) {
   const objs = paths.map((p) => at(card, p)).filter(Boolean);
-  if (objs.length < 3) return;
   const k = across ? "x" : "y", d = across ? "w" : "h";
   const items = objs.map((o) => ({ o, b: measure(o) })).filter((it) => it.b).sort((a, b) => a.b[k] - b.b[k]);
-  if (items.length < 3) return;
-  const first = items[0].b, last = items[items.length - 1].b;
-  const total = items.reduce((s, it) => s + it.b[d], 0);
-  const gap = (last[k] + last[d] - first[k] - total) / (items.length - 1);
-  let pos = first[k];
+  if (items.length < (withCard ? 1 : 3)) return;
+  const first = items[0].b, last = items[items.length - 1].b, total = items.reduce((s, it) => s + it.b[d], 0);
+  const span = withCard ? cardBox(card) : { [k]: first[k], [d]: last[k] + last[d] - first[k] };
+  const gap = (span[d] - total) / (items.length + (withCard ? 1 : -1));
+  let pos = span[k] + (withCard ? gap : 0);
   for (const it of items) {
     const delta = pos - it.b[k];
     moveBy(it.o, across ? delta : 0, across ? 0 : delta);
@@ -306,7 +307,7 @@ export function paste(card, objs, swatches = {}, offset = 0) {
   });
 }
 
-/** A new object from a tool (text, rect, ellipse, line), drawn from (x0, y0) to (x1, y1) in card
+/** A new object from a tool (text, rect, ellipse, triangle, line), drawn from (x0, y0) to (x1, y1) in card
  *  units; a click (no drag) makes one of a usual size there. */
 export function newObject(tool, x0, y0, x1, y1) {
   const r2 = (v) => Math.round(v * 100) / 100;
