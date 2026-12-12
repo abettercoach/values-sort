@@ -1,11 +1,14 @@
 // Instruction cards as artwork: shared by the board (play.js) and the deck maker, so a card prints the
 // same in both. A plain script (no module), like riso-strands.js: it sets globalThis.instructionCards.
-//   instructionCards.art(card, n) → { art, tips, links, boxes, over }: card n's artwork (its heading, or its
+//   instructionCards.art(card, n, swatches?) → { art, tips, links, boxes, over }: card n's artwork (its heading, or its
 //     number if it has none, then its blocks of text and lists, each with its size, alignment, space
 //     above and bold and italic words; all of it at the card's top, middle or bottom) and its tips, each
 //     phrase underlined, with the boxes (card units) it's found by; boxes: the heading's and each
 //     block's (card units); over: true if the words don't fit even made smaller.
 //     links: like tips, { url, phrase, boxes }, their words underlined in full ink.
+//     swatches: the deck's (press.swatches). The heading prints in the card's headingSwatch, a block in
+//     its swatch; one not chosen (or not in the deck) in "heading" (the heading, a block in a heading
+//     font) or "body" (other text); a tip's underline in its block's, lighter.
 //   instructionCards.FACES: the fonts it prints with, to load first.
 //   instructionCards.STANDARD: the instruction cards every deck ends with, built in (built-in-cards.json,
 //     loaded once instructionCards.ready settles): not in deck files, and not edited, moved or deleted in
@@ -14,6 +17,7 @@
 //   instructionCards.wrapLines(text, size, maxW, family, weight?) → { lines: [{ s, start }], width }
 (() => {
   const CARD = 360, UI_FONT = "Space Grotesk";
+  const DEFAULT_SWATCHES = { heading: { inks: { 0: 1 } }, body: { inks: { 1: 1 } } }; // as deck.mjs SWATCHES
   const MEASURE = document.createElement("canvas").getContext("2d");
 
   function wrapLines(text, size, maxW, family, weight = 400) {
@@ -107,7 +111,7 @@
     return out;
   }
 
-  function art(c, n) {
+  function art(c, n, swatches) {
     const W = CARD - 2 * INSET;
     // The heading: as big as fits on a line (down to two thirds of its size), wrapping past that. With
     // none, the card's number; but a card with blocks in the heading's font has its headings there.
@@ -144,13 +148,15 @@
     const free = BOTTOM - TOP - height();
     const off = free <= 0 ? 0 : c.place === "center" ? free / 2 : c.place === "bottom" ? free : 0;
 
-    const items = !head ? [] : [{ type: "text", x: 0, y: TOP - INSET + off, w: CARD, h: headH + 2 * INSET, text: head, font: HEAD_FONT, weight: 700, italic: true, size: hs, leading: 1.1, inks: { 0: 1 }, inset: INSET, ...(c.headingAlign && c.headingAlign !== "left" && { align: c.headingAlign }) }];
+    const inksOf = (id, dflt) => ({ ...((swatches ?? []).find((s) => s.id === id) ?? (swatches ?? []).find((s) => s.id === dflt) ?? DEFAULT_SWATCHES[dflt]).inks });
+    const items = !head ? [] : [{ type: "text", x: 0, y: TOP - INSET + off, w: CARD, h: headH + 2 * INSET, text: head, font: HEAD_FONT, weight: 700, italic: true, size: hs, leading: 1.1, inks: inksOf(c.headingSwatch, "heading"), inset: INSET, ...(c.headingAlign && c.headingAlign !== "left" && { align: c.headingAlign }) }];
     const boxes = { heading: { x: INSET - 6, y: TOP + off - 3, w: W + 12, h: headH + 4 }, blocks: [] };
     const tips = c.tips.map((t) => ({ text: t.text, phrase: t.phrase, boxes: [] }));
     const links = (c.links ?? []).map((l) => ({ url: l.url, phrase: l.phrase, boxes: [] }));
     let y = TOP + off + headH;
     laid.forEach((x, i) => {
       const { text, raw, style, size, lines, pitch, hf } = x, align = x.b.align;
+      const ink = inksOf(x.b.swatch, hf ? "heading" : "body"), light = Object.fromEntries(Object.entries(ink).map(([d, a]) => [d, a * 0.4]));
       y += gapOf(x, i) + (hf?.room ?? 0) * size;
       const lefts = lines.map((l) => {
         const w = measure(text, style, l.start, l.end, size, hf);
@@ -166,14 +172,14 @@
           while (s < e && /\s/.test(text[s])) s++;
           if (s < e) {
             const x0 = lefts[li] + measure(text, style, l.start, s, size, hf), w = measure(text, style, s, e, size, hf);
-            const look = hf ? { font: hf.font, weight: hf.weight, ...(hf.italic && { italic: true }), leading: 1.1, inks: { 0: 1 } } : { font: FONT, weight: style[a] & 1 ? BOLD : 400, ...(style[a] & 2 && { italic: true }), leading: 1.3, inks: { 1: 1 } };
+            const look = hf ? { font: hf.font, weight: hf.weight, ...(hf.italic && { italic: true }), leading: 1.1, inks: { ...ink } } : { font: FONT, weight: style[a] & 1 ? BOLD : 400, ...(style[a] & 2 && { italic: true }), leading: 1.3, inks: { ...ink } };
             items.push({ type: "text", x: x0 - INSET, y: top - INSET, w: w + 2 * INSET + 4, h: pitch + 2 * INSET, text: text.slice(s, e), size, wrap: false, inset: INSET, ...look });
           }
           a = e;
         }
       });
       // A tip's words are underlined lightly, a link's in full ink.
-      for (const [list, line] of [[tips, { weight: 2, inks: { 1: 0.4 } }], [links, { weight: 1.5, inks: { 1: 1 } }]]) for (const m of list) {
+      for (const [list, line] of [[tips, { weight: 2, inks: light }], [links, { weight: 1.5, inks: ink }]]) for (const m of list) {
         const at = raw.indexOf(m.phrase); // the words as typed: the same places as in text
         if (at < 0 || !m.phrase) continue;
         const end = at + m.phrase.length;

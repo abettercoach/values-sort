@@ -77,12 +77,14 @@ New dependencies: pin exact versions, and only versions published at least 7 day
 | `public/` | The site: static files, no build |
 | `public/index.html` | Riso Room (canvas + press) in "play" mode |
 | `public/play.js` | The game: pile, dragging, halos, cursors, popups, finish, saving, `playConnect()` |
-| `public/riso-strands.js` | The riso press: riso.strands 0.2.0-beta.5, vendored from its release zip (credits in `riso-strands-NOTICE.md`: its NOTICE.md and ARTWORK-NOTICE.md) |
+| `public/riso-strands.js` | The older riso press, with `?engine=beta`: riso.strands 0.2.0-beta.5, vendored from its release zip (credits in `riso-strands-NOTICE.md`: its NOTICE.md and ARTWORK-NOTICE.md) |
+| `public/riso-strands-runs/` | riso.strands' side release 0.3.0-runs.10, vendored from its release zip with the same notices: the default on the board and in the maker (`?engine=beta` for 0.2.0-beta.5) (placements kept as separations). Prototype: kept or dropped |
 | `public/p5.min.js` | p5.js 2.4.0, vendored unmodified (LGPL-2.1: `p5-LICENSE.txt`, `p5-NOTICE.md`); `p5-quiet.js` keeps it from fetching translations from its CDN |
 | `public/print-fonts.js` | The fonts the press shapes and prints glyph by glyph (`riso.artwork`'s `fonts`): cards.json's own and the Latin files in `fonts-ofl/` |
 | `public/cards.json` / `public/scenes.json` | Card designs, swatches, press settings / landing, pile, help, end card |
 | `public/fonts/` | Zorzal, Sato and TAN Meringue (commercial web licenses) |
 | `public/fonts-ofl/` | Free fonts the cards use, self-hosted (SIL OFL; licenses in each folder) |
+| `public/boil.js` | The boil levels a deck sets (off, subtle, full): one table for the board and the maker's card editor |
 | `public/instruction-art.js` | Instruction cards as artwork (heading, blocks with their size, alignment, spacing and bold and italic words, underlined tips; made smaller when there is too much): one file for the board and the maker, so they print the same |
 | `public/riso-strands-artwork.js` | riso.strands' artwork package, vendored with the press |
 | `public/built-in-cards.json` | The instruction cards every deck ends with, as a deck file; edited in the maker at `/make#built-in`, then saved as a file here |

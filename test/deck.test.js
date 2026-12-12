@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
-import { parseDeck, newDeck, dealt, LIMITS } from "../public/deck.mjs";
+import { parseDeck, newDeck, dealt, cardInks, cardScreens, cardPress, LIMITS } from "../public/deck.mjs";
 
 const pub = new URL("../public/", import.meta.url);
 const read = (f) => readFileSync(new URL(f, pub), "utf8");
@@ -61,6 +61,44 @@ test("value ids are required, well formed and unique", () => {
   d.values[2].id = "has space";
   delete d.values[3].id;
   assert.deepEqual(paths(parseDeck(d, env)), ["values[1].id", "values[2].id", "values[3].id"]);
+});
+
+test("a value's own inks: drum by drum over the deck's, names checked, left out when none", () => {
+  const d = def();
+  d.press.inks = ["black", "black", "black", "black"];
+  d.values[0].inks = [null, "blue", null, null];
+  d.values[1].inks = [null, null, null, null];
+  const r = parseDeck(d, env);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.deck.values[0].inks, [null, "blue", null, null]);
+  assert.ok(!("inks" in r.deck.values[1]));
+  assert.deepEqual(cardInks(r.deck, r.deck.values[0]), ["black", "blue", "black", "black"]);
+  assert.deepEqual(cardInks(r.deck, r.deck.values[1]), ["black", "black", "black", "black"]);
+  const e = def();
+  e.values[0].inks = [null, "glitter", null, null];
+  e.values[1].inks = ["blue"];
+  assert.deepEqual(paths(parseDeck(e, env)), ["values[0].inks[1]", "values[1].inks"]);
+});
+
+test("a value's own screens: drum by drum and part by part over the deck's, checked, left out when none", () => {
+  const d = def();
+  d.values[0].screens = [{ kind: "line", lpi: 30 }, null, { angle: 200 }, {}];
+  d.values[1].screens = [null, null, {}, null];
+  const r = parseDeck(d, env);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.deck.values[0].screens, [{ kind: "line", lpi: 30 }, null, { angle: 180 }, null]);
+  assert.ok(!("screens" in r.deck.values[1]));
+  const p = r.deck.press, sc = cardScreens(r.deck, r.deck.values[0]);
+  assert.deepEqual(sc[0], { kind: "line", lpi: 30, angle: p.drums[0].angle });
+  assert.deepEqual(sc[1], { kind: p.screens[1], lpi: p.drums[1].lpi, angle: p.drums[1].angle });
+  assert.equal(sc[2].angle, 180);
+  const cp = cardPress(r.deck, r.deck.values[0]);
+  assert.equal(cp.screens[0], "line"); assert.equal(cp.drums[0].lpi, 30); assert.equal(cp.drums[0].density, p.drums[0].density);
+  assert.deepEqual(cardPress(r.deck, r.deck.values[1]), { ...p, inks: p.inks, screens: p.screens, drums: p.drums });
+  const e = def();
+  e.values[0].screens = [{ kind: "zigzag" }, "dot", null, null];
+  e.values[1].screens = [null];
+  assert.deepEqual(paths(parseDeck(e, env)), ["values[0].screens[0].kind", "values[0].screens[1]", "values[1].screens"]);
 });
 
 test("a value needs a word; hidden values are kept but not dealt", () => {
@@ -175,4 +213,26 @@ test("the notice card: a deck file of its own with one card, that the checker ta
   const { deck, errors } = parseDeck(src, env, { untrusted: true });
   assert.deepEqual(errors, []);
   assert.equal(deck.instructions.length, 1);
+});
+
+test("swatches: a deck without them gets heading and body; ids are checked, amounts clamped, zeros dropped", () => {
+  const d = def();
+  delete d.press.swatches;
+  assert.deepEqual(parseDeck(d, env).deck.press.swatches, [{ id: "heading", name: "heading", inks: { 0: 1 } }, { id: "body", name: "body", inks: { 1: 1 } }]);
+  d.press.swatches = [{ id: "accent", name: "accent", inks: { 0: 0.6, 2: 3, 3: 0 } }];
+  assert.deepEqual(parseDeck(d, env).deck.press.swatches, [{ id: "accent", name: "accent", inks: { 0: 0.6, 2: 1 } }]);
+  d.press.swatches = [{ id: "Bad id", name: "x", inks: {} }, { id: "a", name: "a", inks: { 7: 1 } }, { id: "a", name: "", inks: {} }];
+  assert.deepEqual(paths(parseDeck(d, env)), ["press.swatches[0].id", "press.swatches[1].inks.7", "press.swatches[2].id", "press.swatches[2].name"]);
+  d.press.swatches = Array.from({ length: LIMITS.swatches + 1 }, (_, i) => ({ id: "s" + i, name: "s", inks: {} }));
+  assert.deepEqual(paths(parseDeck(d, env)), ["press.swatches"]);
+});
+
+test("an instruction card's heading and blocks name a swatch by id; one the deck lacks is kept (it prints in the default)", () => {
+  const d = def();
+  d.instructions = [{ heading: "Hi", headingSwatch: "accent", blocks: [{ type: "text", text: "x", swatch: "body" }], tips: [] }];
+  const c = parseDeck(d, env).deck.instructions[0];
+  assert.equal(c.headingSwatch, "accent");
+  assert.equal(c.blocks[0].swatch, "body");
+  d.instructions[0].headingSwatch = 3;
+  assert.deepEqual(paths(parseDeck(d, env)), ["instructions[0].headingSwatch"]);
 });

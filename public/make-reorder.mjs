@@ -3,6 +3,17 @@
 // A press without a drag is a plain click (the tile's own click handler): after a drag, justDragged()
 // tells that handler to ignore the click that may follow.
 
+// A tile in hand: a redraw now would take it from under the pointer (the drag would never end, its
+// float left behind). Redraws wait for it to be put down (whenPutDown).
+let held = 0, waiting = null;
+export const dragStarted = () => { held++; };
+export function dragEnded() {
+  if (held === 0 || --held > 0) return;
+  const f = waiting; waiting = null; f?.();
+}
+/** Runs fn now, or once the tile in hand is put down (the latest fn only: each redraws everything). */
+export function whenPutDown(fn) { if (held) waiting = fn; else fn(); }
+
 /** Whether a tile was just dropped (so a click now is the drag's, not a click). */
 export const justDragged = (item) => Date.now() - (+item.dataset.dropped || 0) < 300;
 
@@ -22,6 +33,7 @@ export function reorderable(item, { list, onDrop }) {
         const r = home();
         drag = { from: list().indexOf(item), dx: sx - r.left, dy: sy - r.top };
         item.classList.add("dragging");
+        dragStarted();
       }
       // Over another tile: take its place (the others shift along).
       for (const other of list()) {
@@ -42,7 +54,7 @@ export function reorderable(item, { list, onDrop }) {
       item.classList.remove("dragging");
       item.dataset.dropped = Date.now();
       const to = list().indexOf(item);
-      if (to !== drag.from) onDrop(drag.from, to);
+      try { if (to !== drag.from) onDrop(drag.from, to); } finally { dragEnded(); }
     };
     item.addEventListener("pointermove", move); item.addEventListener("pointerup", up); item.addEventListener("pointercancel", up);
   });

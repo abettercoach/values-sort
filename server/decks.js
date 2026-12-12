@@ -14,6 +14,10 @@
 //                              browser keeps it, and it's the only way to change the deck later
 //   PUT    /decks/<id>       Authorization: Bearer <key>, body: a deck file → 200 { id }
 //   DELETE /decks/<id>       Authorization: Bearer <key> → 204
+//   POST   /decks/<id>/editors  Authorization: Bearer <key> → 200 { editKey }   PROTOTYPE (edit together): a
+//                              second key, for the people editing with the creator (server/edit.js); a new
+//                              one each time, so the old edit links stop working. A deck put back after a
+//                              restart (PUT with the creator's key) takes its edit key in X-Edit-Key.
 // Errors: { errors: [{ path, message }] } with 400 (not a deck), 403 (wrong key or another site),
 // 404, 413 (too big), 429 (too many publishes just now), 507 (the server holds all it will).
 
@@ -70,6 +74,7 @@ export function createDecks(publicDir, options = {}) {
     }
   } catch {} // no folder: no built-in decks
   const published = new Map(); // id -> { json, summary, keyHash }, oldest first
+  const gone = new Set(); // ids taken down since the server started: never put back by an editor
   let bytes = 0;
   let tokens = limits.publishesPerMinute, last = Date.now();
 
@@ -89,7 +94,7 @@ export function createDecks(publicDir, options = {}) {
     get: (id) => published.get(id)?.json ?? null,
     list: () => [...builtIn.values(), ...[...published.values()].map((d) => d.summary).reverse()],
     /** Publishes a new deck: { id, key }, or { status, errors }. */
-    publish(text) {
+    publish(text, again = null) {
       const now = Date.now();
       tokens = Math.min(limits.publishesPerMinute, tokens + ((now - last) / 60_000) * limits.publishesPerMinute);
       last = now;
@@ -98,24 +103,54 @@ export function createDecks(publicDir, options = {}) {
       if (r.errors) return { status: 400, errors: r.errors };
       if (published.size >= limits.decks || bytes + r.json.length > limits.totalBytes) return { status: 507, errors: [{ path: "", message: "the server holds all the decks it will" }] };
       tokens -= 1;
-      let id;
-      do id = newId(); while (builtIn.has(id) || published.has(id));
-      const key = randomBytes(24).toString("base64url");
-      published.set(id, { json: r.json, summary: summary(id, r.deck, false), keyHash: hash(key) });
+      let id = again?.id;
+      if (!id) do id = newId(); while (builtIn.has(id) || published.has(id));
+      const key = again?.key ?? randomBytes(24).toString("base64url");
+      published.set(id, { json: r.json, summary: summary(id, r.deck, false), keyHash: hash(key), editHash: again?.editKey ? hash(again.editKey) : null });
       bytes += r.json.length;
       return { id, key };
     },
-    /** Replaces a published deck, with its key: { id }, or { status, errors }. */
-    update(id, key, text) {
+    /** True when `key` is this published deck's key. */
+    owns,
+    /** A deck file checked as the server checks them: { deck, json } or { errors }. */
+    parse: (text) => check(text),
+    /** Who a key makes you: "owner" (the deck's key), "editor" (its edit key), or null. */
+    role(id, key) {
+      const d = published.get(id);
+      if (!d || typeof key !== "string" || !key) return null;
+      if (owns(id, key)) return "owner";
+      return d.editHash && timingSafeEqual(d.editHash, hash(key)) ? "editor" : null;
+    },
+    /** A new edit key for a deck, with its key: { editKey }, or { status, errors }. */
+    editors(id, key) {
       if (!published.has(id)) return { status: 404, errors: [{ path: "", message: "there's no published deck here" }] };
       if (!owns(id, key)) return { status: 403, errors: [{ path: "", message: "that isn't this deck's key" }] };
+      const editKey = randomBytes(24).toString("base64url");
+      published.get(id).editHash = hash(editKey);
+      return { editKey };
+    },
+    /** Replaces a published deck with a checked deck file (the caller has checked who may): { id } or { status, errors }. */
+    replace(id, text) {
+      const d = published.get(id);
+      if (!d) return { status: 404, errors: [{ path: "", message: "there's no published deck here" }] };
       const r = check(text);
       if (r.errors) return { status: 400, errors: r.errors };
-      const d = published.get(id);
       if (bytes - d.json.length + r.json.length > limits.totalBytes) return { status: 507, errors: [{ path: "", message: "the server holds all the decks it will" }] };
       bytes += r.json.length - d.json.length;
       d.json = r.json; d.summary = summary(id, r.deck, false);
       return { id };
+    },
+    /** Replaces a published deck, with its key: { id }, or { status, errors }. PROTOTYPE (edit together):
+     *  a deck the server no longer has (it restarted) is put back by the first editor who still has it,
+     *  under its old id and key. */
+    update(id, key, text, editKey = null) {
+      if (!published.has(id)) {
+        if (builtIn.has(id) || gone.has(id) || !DECK_ID.test(id) || typeof key !== "string" || key.length < 20) return { status: 404, errors: [{ path: "", message: "there's no published deck here" }] };
+        const r = this.publish(text, { id, key, editKey: typeof editKey === "string" && editKey.length >= 20 ? editKey : null });
+        return r.errors ? r : { id };
+      }
+      if (!owns(id, key)) return { status: 403, errors: [{ path: "", message: "that isn't this deck's key" }] };
+      return this.replace(id, text);
     },
     /** Takes a published deck down, with its key: {}, or { status, errors }. */
     remove(id, key) {
@@ -123,6 +158,7 @@ export function createDecks(publicDir, options = {}) {
       if (!owns(id, key)) return { status: 403, errors: [{ path: "", message: "that isn't this deck's key" }] };
       bytes -= published.get(id).json.length;
       published.delete(id);
+      gone.add(id);
       return {};
     },
   };
@@ -161,6 +197,13 @@ function body(req, max) {
  *   Sends a JSON answer: a value, or JSON text as it is.
  */
 export async function handleDecks(decks, req, res, pathname, json) {
+  const ed = /^\/decks\/([^/]+)\/editors$/.exec(pathname);
+  if (ed) {
+    if (req.method !== "POST") return false;
+    if (!sameOrigin(req)) return json(res, 403, { errors: [{ path: "", message: "decks are published from this site only" }] }), true;
+    const r = decks.editors(ed[1], /^Bearer (.+)$/.exec(req.headers.authorization || "")?.[1]);
+    return json(res, r.errors ? r.status : 200, r.errors ? { errors: r.errors } : r), true;
+  }
   const m = /^\/decks(?:\/([^/]+))?$/.exec(pathname);
   if (!m) return false;
   const name = m[1];
@@ -183,7 +226,7 @@ export async function handleDecks(decks, req, res, pathname, json) {
   }
   const text = await body(req, LIMITS.bodyBytes);
   if (text === null) return fail(413, `bigger than ${LIMITS.bodyBytes} bytes`);
-  const r = req.method === "POST" ? decks.publish(text) : decks.update(name, key, text);
+  const r = req.method === "POST" ? decks.publish(text) : decks.update(name, key, text, req.headers["x-edit-key"] || null);
   if (r.errors) return json(res, r.status, { errors: r.errors }), true;
   return json(res, req.method === "POST" ? 201 : 200, r), true;
 }

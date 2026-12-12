@@ -12,6 +12,7 @@ import { stat } from "node:fs/promises";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { attachRoom } from "./room.js";
+import { attachEdit } from "./edit.js";
 import { createDecks, handleDecks } from "./decks.js";
 
 const ROOT = resolve(fileURLToPath(new URL("../public", import.meta.url)));
@@ -100,7 +101,8 @@ export const server = createServer(async (req, res) => {
   createReadStream(file).pipe(res);
 });
 
-attachRoom(server, { hasDeck: decks.has });
+const room = attachRoom(server, { hasDeck: decks.has });
+attachEdit(server, decks, room.deckChanged);
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   server.listen(PORT, () => console.log(`values-sort listening on port ${PORT}`));

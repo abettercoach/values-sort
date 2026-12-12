@@ -15,6 +15,7 @@
 //   (it was published again while they played) still agree on which card is which.
 //   server → client  { t: "hello", peers: { id: { c, cards, memos, drag, cur } } }   on connect
 //                    { t: "cards", id, c, cards, memos } · { t: "move", id, drag, group, cur } · { t: "leave", id }
+//                    { t: "deck" }   the deck was changed (edited together, server/edit.js): load it again
 
 import { randomBytes } from "node:crypto";
 import { WebSocketServer } from "ws";
@@ -95,6 +96,7 @@ export function attachRoom(server, { hasDeck }) {
 
   server.on("upgrade", (req, socket, head) => {
     const path = new URL(req.url, "http://x").pathname;
+    if (path.startsWith("/edit/")) return; // editing a deck together: server/edit.js
     const deck = path.startsWith("/room/") ? path.slice("/room/".length) : null;
     const full = total >= LIMITS.maxPeersTotal || (rooms.get(deck)?.size ?? 0) >= LIMITS.maxPeers;
     if (deck === null || !hasDeck(deck) || !sameOrigin(req) || full) {
@@ -165,5 +167,7 @@ export function attachRoom(server, { hasDeck }) {
   timer.unref();
   server.on("close", () => clearInterval(timer));
 
-  return { wss, rooms };
+  /** The deck changed (edited together): its boards load it again. */
+  const deckChanged = (deck) => { for (const [w] of rooms.get(deck) ?? []) if (w.readyState === w.OPEN) w.send(JSON.stringify({ t: "deck" })); };
+  return { wss, rooms, deckChanged };
 }

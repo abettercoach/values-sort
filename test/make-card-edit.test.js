@@ -165,3 +165,78 @@ test("option-resize: a text's type follows its box", () => {
   E.fitText(huge, from);
   assert.equal(huge.size, 400, "no bigger than a card allows");
 });
+
+test("spread over the card: the same space between each and at the card's edges; across, then down", () => {
+  const c = card(box(10, 10), box(40, 200));
+  E.spread(c, [[0, 0], [0, 1]], true, undefined, true);
+  assert.deepEqual(c.items[0].items.map((o) => o.x), [320 / 3 , 2 * 320 / 3 + 20]);
+  E.spread(c, [[0, 0], [0, 1]], false, undefined, true);
+  assert.deepEqual(c.items[0].items.map((o) => o.y), [320 / 3, 2 * 320 / 3 + 20]);
+  const before = structuredClone(c);
+  E.spread(c, [[0, 0], [0, 1]], true, undefined, true);
+  assert.deepEqual(c, before, "spread again: nothing moves");
+  E.spread(c, [[0, 0], [0, 1]], true); // two, not with the card: nothing to spread between
+  assert.deepEqual(c, before);
+});
+
+test("the triangle tool: a triangle in the box dragged, or of the usual size on a click", () => {
+  assert.deepEqual(E.newObject("triangle", 10, 20, 110, 80), { type: "triangle", x: 10, y: 20, w: 100, h: 60, inks: { 0: 1 } });
+  assert.deepEqual(E.newObject("triangle", 10, 20, 11, 21), { type: "triangle", x: 10, y: 20, w: 120, h: 120, inks: { 0: 1 } });
+});
+
+test("mirror: across and down, about the selection's middle; twice is where it started", () => {
+  const tri = { type: "triangle", x: 0, y: 0, w: 40, h: 20 };
+  const line = { type: "line", points: [100, 0, 140, 40], weight: 2 };
+  const fade = { type: "rect", x: 60, y: 0, w: 20, h: 20, inks: { 0: { from: 1, to: 0, angle: 30 } }, pattern: { kind: "lines", angle: 45 } };
+  const text = { type: "text", x: 0, y: 50, w: 40, h: 20, text: "hi" };
+  const c = card(tri, line, fade, text);
+  const paths = [[0, 0], [0, 1], [0, 2], [0, 3]], start = structuredClone(c);
+  E.mirror(c, paths, true); // the four span x 0–140: the middle is x 70
+  const [t, l, f, x] = c.items[0].items;
+  assert.deepEqual([t.x, t.points], [100, [120, 0, 100, 20, 140, 20]], "a triangle: its corners mirror");
+  assert.deepEqual(l.points, [40, 0, 0, 40]);
+  assert.deepEqual([f.x, f.inks[0].angle, f.pattern.angle], [60, 150, 135], "a fade's direction and a pattern's lines mirror");
+  assert.deepEqual([x.x, x.text, x.align], [100, "hi", "right"], "text: its place mirrors, and left becomes right");
+  E.mirror(c, paths, true);
+  assert.deepEqual(c, { ...start, items: [{ ...start.items[0], items: [{ ...start.items[0].items[0], points: [20, 0, 40, 20, 0, 20] }, ...start.items[0].items.slice(1)] }] }, "twice across: back where it started (the triangle keeps its corners)");
+  E.mirror(c, paths, false); // y 0–70: the middle is y 35
+  assert.deepEqual(c.items[0].items[0].points, [20, 70, 40, 50, 0, 50], "down: the triangle's point is at the bottom");
+  assert.equal(c.items[0].items[2].inks[0].angle, 330);
+  E.mirror(c, paths, false);
+  assert.deepEqual(c.items[0].items[1], start.items[0].items[1]);
+  assert.equal(c.items[0].items[2].inks[0].angle, 30);
+});
+
+test("mirror one turned object: about its own middle, turned the other way; twice, as it was", () => {
+  const c = card({ type: "rect", x: 10, y: 10, w: 40, h: 20, rotate: 15 }), start = structuredClone(c);
+  E.mirror(c, [[0, 0]], true);
+  assert.deepEqual([c.items[0].items[0].x, c.items[0].items[0].rotate], [10, -15]);
+  E.mirror(c, [[0, 0]], true);
+  assert.deepEqual(c, start);
+});
+
+test("mirror a group: what's in it and its mask, as one", () => {
+  const g = { type: "group", items: [box(0, 0), box(80, 0)], mask: [{ type: "rect", x: 0, y: 0, w: 100, h: 20 }] };
+  const c = card(g);
+  E.mirror(c, [[0, 0]], true);
+  assert.deepEqual(c.items[0].items[0].items.map((o) => o.x), [80, 0]);
+  assert.deepEqual(c.items[0].items[0].mask[0].x, 0);
+});
+
+test("mirror one text: it stays in place", () => {
+  const c = card({ type: "text", x: -40, y: 150, w: 440, h: 90, text: "ACHIEVEMENT", rotate: 4 }), start = structuredClone(c);
+  E.mirror(c, [[0, 0]], true);
+  assert.deepEqual([c.items[0].items[0].x, c.items[0].items[0].y, c.items[0].items[0].align], [-40, 150, "right"]);
+  E.mirror(c, [[0, 0]], true);
+  E.mirror(c, [[0, 0]], false);
+  assert.deepEqual([c.items[0].items[0].x, c.items[0].items[0].y, c.items[0].items[0].rotate], [-40, 150, -4]);
+  E.mirror(c, [[0, 0]], false);
+  assert.deepEqual(structuredClone(c), start, "across twice and down twice: as it was");
+});
+
+test("mirror several that run off the card: about the middle of the part of the card they cover", () => {
+  const bleed = { type: "rect", x: -20, y: -20, w: 400, h: 400 }, dot = box(30, 30);
+  const c = card(bleed, dot);
+  E.mirror(c, [[0, 0], [0, 1]], true);
+  assert.deepEqual(c.items[0].items.map((o) => o.x), [-20, 310], "the bleed stays put, the dot goes to the other side");
+});

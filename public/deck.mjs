@@ -33,6 +33,7 @@ export const LIMITS = {
   listItems: 20,
   tips: 20, // tooltips on one instruction card
   links: 10, // links on one instruction card
+  swatches: 16, // named ink mixes in the deck's press
   url: 500, // characters in a link's address
   marks: 50, // bold, or italic, stretches in one block
   text: 2000, // characters in one text field
@@ -56,8 +57,14 @@ export function defaultPress() {
     inks: ["black", "black", "black", "black"], paper: "natural", screens: ["dot", "line", "grain", "dot"],
     drums: [45, 15, 0, 75].map((angle) => ({ lpi: 28, angle, density: 1 })),
     texture: { edges: 1, tooth: 0.35, registration: 0.25, boil: "subtle" },
+    swatches: structuredClone(SWATCHES),
   };
 }
+
+/** The deck's swatches to start with: what instruction cards printed in before they had swatches. An
+ *  instruction card's heading (and a block in a heading font) prints in "heading", its text in "body". */
+export const SWATCHES = [{ id: "heading", name: "heading", inks: { 0: 1 } }, { id: "body", name: "body", inks: { 1: 1 } }];
+const SWATCH_ID = /^[a-z0-9-]{1,24}$/;
 
 /**
  * Checks a deck and returns a clean copy. Errors name where they are ("values[3].word").
@@ -149,7 +156,28 @@ export function parseDeck(json, env, options = {}) {
     const t = p.texture ?? {};
     for (const k of ["edges", "tooth", "registration"]) out.texture[k] = num(`press.texture.${k}`, t[k], 0, 1, d.texture[k]);
     if (t.boil !== undefined) out.texture.boil = BOILS.includes(t.boil) ? t.boil : fail("press.texture.boil", `one of ${BOILS.join(", ")}`);
+    out.swatches = swatches(p.swatches, d.swatches);
     return out;
+  }
+  // The deck's swatches: [{ id, name, inks: { drum: amount 0–1 } }], ids unique.
+  function swatches(v, dflt) {
+    if (v === undefined) return dflt;
+    if (!Array.isArray(v) || v.length > LIMITS.swatches) return fail("press.swatches", `a list of up to ${LIMITS.swatches}`) ?? [];
+    const seen = new Set();
+    return v.map((s, i) => {
+      const P = `press.swatches[${i}]`;
+      if (!s || typeof s !== "object") return fail(P, "not a swatch");
+      const id = typeof s.id === "string" && SWATCH_ID.test(s.id) && !seen.has(s.id) ? s.id : fail(`${P}.id`, "a-z, 0-9 and - (up to 24), not repeated");
+      seen.add(id);
+      const inks = {};
+      if (!s.inks || typeof s.inks !== "object") fail(`${P}.inks`, "an amount for each drum");
+      else for (const [k, x] of Object.entries(s.inks)) {
+        if (!/^[0-3]$/.test(k)) { fail(`${P}.inks.${k}`, "drums 0 to 3"); continue; }
+        const a = num(`${P}.inks.${k}`, x, 0, 1, 0);
+        if (a > 0) inks[k] = a;
+      }
+      return { id, name: str(`${P}.name`, s.name, LIMITS.name, true), inks };
+    }).filter(Boolean);
   }
 
   const ins = src.instructions ?? [];
@@ -170,6 +198,7 @@ export function parseDeck(json, env, options = {}) {
       ...(heading && { heading }),
       headingSize: look(`${P}.headingSize`, c.headingSize, SIZES),
       headingAlign: look(`${P}.headingAlign`, c.headingAlign, ALIGNS),
+      headingSwatch: swatchRef(`${P}.headingSwatch`, c.headingSwatch),
       place: look(`${P}.place`, c.place, PLACES),
       blocks: blocks.map((b, j) => {
         const B = `${P}.blocks[${j}]`;
@@ -184,6 +213,7 @@ export function parseDeck(json, env, options = {}) {
           ...out,
           size: look(`${B}.size`, b.size, SIZES), align: look(`${B}.align`, b.align, ALIGNS), space: look(`${B}.space`, b.space, SPACES), font: look(`${B}.font`, b.font, FONTS),
           bold: marks(`${B}.bold`, b.bold, len), italic: marks(`${B}.italic`, b.italic, len),
+          swatch: swatchRef(`${B}.swatch`, b.swatch),
         });
       }),
       tips: tips.map((t, j) => ({ phrase: str(`${P}.tips[${j}].phrase`, t?.phrase, LIMITS.name, true), text: str(`${P}.tips[${j}].text`, t?.text, LIMITS.text, true) })),
@@ -193,6 +223,36 @@ export function parseDeck(json, env, options = {}) {
       }) : undefined,
     }));
   });
+
+  // A swatch an instruction card's heading or block prints in, by id; one the deck doesn't have prints
+  // in the default (instruction-art.js), so it isn't an error.
+  function swatchRef(path, v) {
+    if (v === undefined) return undefined;
+    return typeof v === "string" && SWATCH_ID.test(v) ? v : fail(path, "a swatch's id");
+  }
+
+  function valueInks(path, v) {
+    if (v === undefined) return {};
+    if (!Array.isArray(v) || v.length !== DRUMS) return fail(path, `${DRUMS} entries expected (an ink name or null)`) ?? {};
+    const inks = v.map((x, i) => (x === null || env.inks.includes(x) ? x : fail(`${path}[${i}]`, `unknown: ${JSON.stringify(x)}`) ?? null));
+    return inks.some((x) => x !== null) ? { inks } : {};
+  }
+
+  function valueScreens(path, v) {
+    if (v === undefined) return {};
+    if (!Array.isArray(v) || v.length !== DRUMS) return fail(path, `${DRUMS} entries expected (a screen or null)`) ?? {};
+    const screens = v.map((x, i) => {
+      if (x === null) return null;
+      if (!x || typeof x !== "object") return fail(`${path}[${i}]`, "not a screen") ?? null;
+      const out = {};
+      if (x.kind !== undefined) out.kind = SCREENS.includes(x.kind) ? x.kind : fail(`${path}[${i}].kind`, `unknown: ${JSON.stringify(x.kind)}`);
+      if (x.lpi !== undefined) out.lpi = num(`${path}[${i}].lpi`, x.lpi, 6, 80);
+      if (x.angle !== undefined) out.angle = num(`${path}[${i}].angle`, x.angle, -180, 180);
+      for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
+      return Object.keys(out).length ? out : null;
+    });
+    return screens.some((x) => x) ? { screens } : {};
+  }
 
   const vals = src.values ?? [];
   const ids = new Set();
@@ -207,11 +267,34 @@ export function parseDeck(json, env, options = {}) {
     deck.values.push({
       id, word: str(`${P}.word`, v.word, LIMITS.name, true), meaning: str(`${P}.meaning`, v.meaning, LIMITS.text),
       hidden: v.hidden === true, card: artwork(`${P}.card`, v.card),
+      // Its own inks, drum by drum (null: the deck's); left out when it has none.
+      ...valueInks(`${P}.inks`, v.inks),
+      // Its own screens, drum by drum: { kind, lpi, angle }, each part left out for the deck's (null: all the deck's).
+      ...valueScreens(`${P}.screens`, v.screens),
+      // Locked by the deck's creator: the people editing it with them can't change, hide or remove it.
+      ...(v.locked === true ? { locked: true } : {}),
     });
   });
 
   if (!options.untrusted) for (const k of Object.keys(src)) if (!(k in deck)) deck[k] = src[k]; // keep what this version doesn't know
   return errors.length ? { deck: null, errors } : { deck, errors: [] };
+}
+
+/** The inks a value's card prints in: its own where it names one, the deck's elsewhere. */
+export const cardInks = (deck, value) => deck.press.inks.map((ink, i) => value?.inks?.[i] ?? ink);
+
+/** The screens a value's card prints with, drum by drum: { kind, lpi, angle }, its own over the deck's. */
+export const cardScreens = (deck, value) => deck.press.screens.map((kind, i) => ({
+  kind, lpi: deck.press.drums[i].lpi, angle: deck.press.drums[i].angle, ...value?.screens?.[i],
+}));
+
+/** The press a value's card prints on: the deck's, with the card's own inks and screens. */
+export function cardPress(deck, value) {
+  const sc = cardScreens(deck, value);
+  return {
+    ...deck.press, inks: cardInks(deck, value), screens: sc.map((x) => x.kind),
+    drums: deck.press.drums.map((d, i) => ({ ...d, lpi: sc[i].lpi, angle: sc[i].angle })),
+  };
 }
 
 /** The values a player is dealt: the ones not hidden, in deck order. */

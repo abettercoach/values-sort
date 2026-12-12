@@ -27,7 +27,7 @@ test("turn with the knob; shift turns in steps of 15°", async () => {
   await open(page);
   await clickCard(page, 250, 190);
   const a = (await itemsOf(page)).find((o) => o.text === "ability");
-  // It turns about the middle of its letters: the middle of the selection's outline.
+  // It turns about the middle of its frame: the middle of the selection's outline.
   const sheet = await page.locator("#e-sheet").boundingBox();
   const pts = (await page.getAttribute("#e-over polygon.sel", "points")).split(" ").map((p) => p.split(",").map(Number));
   const c = { x: sheet.x + pts.reduce((t, p) => t + p[0], 0) / 4, y: sheet.y + pts.reduce((t, p) => t + p[1], 0) / 4 };
@@ -232,78 +232,234 @@ test("a click anywhere inside a word's letters picks it, between letters too", a
   assert.deepEqual(page.errors, []);
 });
 
-// A text: one box, round its letters, and its corners scale the type.
+// A text's outline is its frame (where its lines wrap), with a handle on each corner and on its left and
+// right sides. The frame is always exactly as tall as its lines. Plain drags resize the frame, the type as it
+// is; option on a corner scales the type with it, stretching it (the height sets the size, the width the
+// stretch across), and option-shift evenly. The opposite corner or side stays.
 const centre = async (h) => { const b = await h.boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
+const zoomOut = async (page) => { await page.keyboard.press("Control+-"); await page.keyboard.press("Control+-"); await page.waitForTimeout(300); };
 const dragTo = async (page, from, to) => {
   await page.mouse.move(from.x, from.y); await page.mouse.down();
   for (let i = 1; i <= 8; i++) await page.mouse.move(from.x + ((to.x - from.x) * i) / 8, from.y + ((to.y - from.y) * i) / 8);
   await page.mouse.up();
 };
-
-test("a text has one box, round its letters, with the corners on it", async () => {
+const ability = async (page) => (await itemsOf(page)).find((o) => /^ability/.test(o.text));
+const handlesOf = async (page) => Promise.all((await page.$$("#e-over .handle")).map(centre));
+const near = (a, b, d = 3) => Math.hypot(a.x - b.x, a.y - b.y) < d;
+/** Opens "ability" and selects it, zoomed out so its whole frame is in view: handles 0–3 its corners (top left,
+ *  top right, bottom right, bottom left), 4 its right side, 5 its left. */
+async function openAbility() {
   const page = await newPage(app.browser);
   await open(page);
   await clickCard(page, 250, 190);
-  assert.equal((await page.$$("#e-over polygon")).length, 1, "one box");
+  await zoomOut(page);
+  return page;
+}
+
+test("a text: its outline is its frame, with a handle on each corner and on its left and right", async () => {
+  const page = await openAbility();
+  assert.equal((await page.$$("#e-over polygon.sel")).length, 1, "one outline: the frame");
   const sheet = await page.locator("#e-sheet").boundingBox();
-  const box = (await page.getAttribute("#e-over polygon.sel", "points")).split(" ").map((p) => p.split(",").map(Number));
-  const hs = await page.$$("#e-over .handle");
-  assert.equal(hs.length, 4);
-  for (const [i, h] of hs.entries()) {
-    const c = await centre(h);
-    assert.ok(Math.hypot(c.x - sheet.x - box[i][0], c.y - sheet.y - box[i][1]) < 1, `corner ${i} is on the box`);
-  }
+  const f = (await page.getAttribute("#e-over polygon.sel", "points")).split(" ").map((p) => p.split(",").map(Number));
+  const mid = (i) => [(f[i][0] + f[(i + 1) % 4][0]) / 2, (f[i][1] + f[(i + 1) % 4][1]) / 2];
+  const at = [...f, mid(1), mid(3)];
+  const hs = await handlesOf(page);
+  assert.equal(hs.length, 6);
+  for (const [i, c] of hs.entries()) assert.ok(Math.hypot(c.x - sheet.x - at[i][0], c.y - sheet.y - at[i][1]) < 1, `handle ${i} is on the frame`);
   assert.deepEqual(page.errors, []);
 });
 
-test("shift-drag a text's corner: the type scales evenly, the opposite corner stays", async () => {
-  const page = await newPage(app.browser);
-  await open(page);
-  await clickCard(page, 250, 190);
-  const a0 = (await itemsOf(page)).find((o) => o.text === "ability");
-  const hs = await page.$$("#e-over .handle");
-  const tl = await centre(hs[0]), br = await centre(hs[2]);
-  await page.keyboard.down("Shift");
-  await dragTo(page, br, { x: (tl.x + br.x) / 2, y: (tl.y + br.y) / 2 }); // to half the size
-  await page.keyboard.up("Shift");
+test("drag a text's corner: the frame resizes, the type as it is, as tall as its lines; the opposite corner stays", async () => {
+  const page = await openAbility();
+  const a0 = await ability(page);
+  let hs = await handlesOf(page);
+  await dragTo(page, hs[2], { x: hs[2].x + 40, y: hs[2].y + 60 }); // the bottom right: wider (and down, which the lines decide)
   await saved(page);
-  const a1 = (await itemsOf(page)).find((o) => o.text === "ability");
-  const k = a1.size / a0.size;
-  assert.ok(k > 0.4 && k < 0.6, `the type about halved (${k})`);
+  const a1 = await ability(page);
+  assert.equal(a1.size, a0.size, "same size");
   assert.equal(a1.stretch, a0.stretch, "not stretched");
-  const tl1 = await centre((await page.$$("#e-over .handle"))[0]);
-  assert.ok(Math.hypot(tl1.x - tl.x, tl1.y - tl.y) < 3, "the top-left corner stayed");
+  assert.ok(a1.w > a0.w, `wider (${a0.w} to ${a1.w})`);
+  const hs1 = await handlesOf(page);
+  assert.ok(near(hs1[0], hs[0]), "the top left stayed");
+  // From a top corner: the bottom edge stays.
+  hs = hs1;
+  await dragTo(page, hs[0], { x: hs[0].x - 30, y: hs[0].y - 50 });
+  await saved(page);
+  const a2 = await ability(page);
+  assert.equal(a2.h, a1.h, "the height is its lines', wherever it's dragged");
+  assert.ok(near((await handlesOf(page))[2], hs[2]), "the bottom right stayed");
+  assert.deepEqual(page.errors, []);
+});
+
+test("drag a text's side: narrower, the type as it is, the other side stays", async () => {
+  const page = await openAbility();
+  const a0 = await ability(page);
+  const hs = await handlesOf(page);
+  await dragTo(page, hs[4], { x: hs[4].x - (hs[4].x - hs[5].x) * 0.25, y: hs[4].y });
+  await saved(page);
+  const a1 = await ability(page);
+  assert.equal(a1.size, a0.size, "same size");
+  assert.ok(a1.w < a0.w * 0.85, `narrower (${a0.w} to ${a1.w})`);
+  assert.ok(near((await handlesOf(page))[5], hs[5]), "the left side stayed");
+  assert.deepEqual(page.errors, []);
+});
+
+test("option-drag a text's corner: the letters stretch with the frame, and back", async () => {
+  const page = await openAbility();
+  const a0 = await ability(page);
+  const hs = await handlesOf(page), wide = hs[1].x - hs[0].x;
+  await page.keyboard.down("Alt");
+  await dragTo(page, hs[3], { x: hs[3].x - wide * 0.3, y: hs[3].y }); // the bottom left: wider only (the frame's right is off the view)
+  await page.keyboard.up("Alt");
+  await saved(page);
+  const a1 = await ability(page);
+  assert.ok(Math.abs(a1.size - a0.size) <= 0.5, `the height, and so the size, as it was (${a0.size} to ${a1.size})`);
+  assert.ok(a1.stretch?.[0] > 1.2, `stretched across (${JSON.stringify(a1.stretch)})`);
+  const hs1 = await handlesOf(page);
+  assert.ok(near(hs1[1], hs[1]), "the top right stayed");
+  // And back: as it was.
+  await page.keyboard.down("Alt");
+  await dragTo(page, hs1[3], { x: hs[3].x, y: hs1[3].y });
+  await page.keyboard.up("Alt");
+  await saved(page);
+  const a2 = await ability(page);
+  assert.ok(!a2.stretch || Math.abs(a2.stretch[0] - 1) < 0.03, `back unstretched (${JSON.stringify(a2.stretch)})`);
+  assert.ok(Math.abs(a2.w - a0.w) < 2, `back to its width (${a0.w}, ${a2.w})`);
   assert.equal(await notice(page), null);
   assert.deepEqual(page.errors, []);
 });
 
-test("drag a text's corner sideways: the letters widen, their size stays", async () => {
-  const page = await newPage(app.browser);
-  await open(page);
-  await clickCard(page, 250, 190);
-  const a0 = (await itemsOf(page)).find((o) => o.text === "ability");
-  const hs = await page.$$("#e-over .handle");
-  const tr = await centre(hs[1]), bl = await centre(hs[3]);
-  await dragTo(page, bl, { x: bl.x - (tr.x - bl.x) * 0.3, y: bl.y }); // 30% wider, to the left
+test("option-shift-drag a text's corner: the type scales evenly, never stretched", async () => {
+  const page = await openAbility();
+  const a0 = await ability(page);
+  const hs = await handlesOf(page);
+  await page.keyboard.down("Alt"); await page.keyboard.down("Shift");
+  await dragTo(page, hs[2], { x: (hs[0].x + hs[2].x) / 2, y: hs[2].y }); // sideways, to half the width
+  await page.keyboard.up("Shift"); await page.keyboard.up("Alt");
   await saved(page);
-  const a1 = (await itemsOf(page)).find((o) => o.text === "ability");
-  assert.ok(Math.abs(a1.size - a0.size) <= 0.5, "same size");
-  assert.ok(a1.stretch?.[0] > 1.2 && a1.stretch[0] < 1.4, `stretched across (${a1.stretch})`);
-  const tr1 = await centre((await page.$$("#e-over .handle"))[1]);
-  assert.ok(Math.hypot(tr1.x - tr.x, tr1.y - tr.y) < 3, "the top-right corner stayed");
+  const a1 = await ability(page);
+  const k = a1.size / a0.size;
+  assert.ok(k > 0.4 && k < 0.6, `the type about halved (${k})`);
+  assert.equal(a1.stretch, a0.stretch, "not stretched");
+  assert.ok(Math.abs(a1.w / a0.w - k) < 0.05, "the frame with it");
+  assert.ok(near((await handlesOf(page))[0], hs[0]), "the top left stayed");
   assert.deepEqual(page.errors, []);
 });
 
-test("a text's width, from the panel: where its lines wrap", async () => {
+test("the frame is as tall as its lines both ways: stretch down from the panel and back", async () => {
+  const page = await openAbility();
+  const field = page.locator("#e-panel .eslider:has-text('stretch down') input[type=number]");
+  const set = async (v) => { await field.fill(String(v)); await field.press("Tab"); await saved(page); return (await ability(page)).h; };
+  await set(1.5); // a change: the frame fits its lines from here
+  const h1 = await set(1), h2 = await set(2), h1again = await set(1);
+  assert.ok(h2 > h1 * 1.5, `taller, stretched (${h1} to ${h2})`);
+  assert.equal(h1again, h1, "and back");
+  assert.deepEqual(page.errors, []);
+});
+
+test("the frame is as tall as its lines both ways: a line typed and taken away", async () => {
+  const page = await openAbility();
+  const typeThen = async (keys) => {
+    await page.keyboard.press("Escape"); await clickCard(page, 250, 190); // selected
+    await page.keyboard.press("Enter"); // typing, everything selected
+    await page.keyboard.press("End");
+    for (const k of keys) await page.keyboard.press(k);
+    await page.keyboard.press("Escape"); await saved(page);
+    return (await ability(page)).h;
+  };
+  const h1 = await typeThen(["Space", "Backspace"]); // the same words: its height as it was
+  const h2 = await typeThen(["Enter", "x"]);
+  const h1again = await typeThen(["Backspace", "Backspace"]);
+  assert.ok(h2 > h1, `a line taller (${h1} to ${h2})`);
+  assert.ok(Math.abs(h1again - h1) < 0.01, `and back (${h1again})`);
+  assert.deepEqual(page.errors, []);
+});
+
+test("draw a shape: it's on the card as you drag; shift: a square or a circle; option: from its middle", async () => {
   const page = await newPage(app.browser);
   await open(page);
-  await clickCard(page, 250, 190);
-  const a0 = (await itemsOf(page)).find((o) => o.text === "ability");
-  const width = page.locator("#e-panel .eslider:has-text('width') input[type=number]");
-  await width.fill("80"); await width.press("Tab");
+  const last = async () => (await itemsOf(page)).at(-1);
+  // A box: on the card, selected, mid-drag.
+  await page.click("[data-tool=rect]");
+  let a = await cardPoint(page, 30, 30), b = await cardPoint(page, 110, 70);
+  await page.mouse.move(a.x, a.y); await page.mouse.down();
+  for (let i = 1; i <= 6; i++) await page.mouse.move(a.x + ((b.x - a.x) * i) / 6, a.y + ((b.y - a.y) * i) / 6);
+  assert.equal((await page.$$("#e-over polygon.sel")).length, 1, "there, and selected, before letting go");
+  await page.keyboard.down("Shift"); await page.mouse.move(b.x, b.y + 1); // shift: a square
+  await page.mouse.up(); await page.keyboard.up("Shift");
   await saved(page);
-  const a1 = (await itemsOf(page)).find((o) => o.text === "ability");
-  assert.deepEqual([a1.w, a1.size], [80, a0.size]);
+  let o = await last();
+  assert.equal(o.type, "rect");
+  assert.ok(Math.abs(o.w - o.h) < 0.01 && Math.abs(o.w - 80) < 3 && Math.abs(o.x - 30) < 3, `a square (${o.w} x ${o.h})`);
+  // An oval, shift and option: a circle round where the drag began.
+  await page.click("[data-tool=ellipse]");
+  a = await cardPoint(page, 200, 120); b = await cardPoint(page, 230, 180);
+  await page.keyboard.down("Shift"); await page.keyboard.down("Alt");
+  await drag(page, a, b);
+  await page.keyboard.up("Alt"); await page.keyboard.up("Shift");
+  await saved(page);
+  o = await last();
+  assert.equal(o.type, "ellipse");
+  assert.ok(Math.abs(o.w - o.h) < 0.01 && Math.abs(o.w - 120) < 4, `a circle (${o.w} x ${o.h})`);
+  assert.ok(Math.abs(o.x + o.w / 2 - 200) < 2 && Math.abs(o.y + o.h / 2 - 120) < 2, "round where it began");
+  // A click with a tool: one its default size.
+  await page.click("[data-tool=rect]");
+  const c = await cardPoint(page, 40, 250);
+  await page.mouse.click(c.x, c.y);
+  await saved(page);
+  o = await last();
+  assert.deepEqual([o.type, o.w, o.h], ["rect", 120, 120]);
+  assert.deepEqual(page.errors, []);
+});
+
+test("type on the card: the word double-clicked, keys, a new line (the frame grows), one undo step", async () => {
+  const page = await newPage(app.browser);
+  await open(page);
+  const a0 = (await itemsOf(page)).find((o) => o.text === "ability");
+  const p = await cardPoint(page, 250, 190);
+  await page.mouse.dblclick(p.x, p.y);
+  await page.waitForSelector(".e-typing");
+  assert.deepEqual(await page.$eval(".e-typing", (t) => [t.value, t.selectionStart, t.selectionEnd, document.activeElement === t]), ["ability", 0, 7, true], "the word selected");
+  await page.keyboard.type("calm");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("and kind");
+  await page.keyboard.press("Shift+ArrowLeft"); await page.keyboard.press("Shift+ArrowLeft"); await page.keyboard.press("Shift+ArrowLeft"); await page.keyboard.press("Shift+ArrowLeft");
+  assert.deepEqual(await page.$eval(".e-typing", (t) => [t.value, t.selectionStart, t.selectionEnd]), ["calm\nand kind", 9, 13]);
+  await page.keyboard.press("Escape");
+  assert.equal((await page.$$(".e-typing")).length, 0, "done typing");
+  await saved(page);
+  const a1 = (await itemsOf(page)).find((o) => o.text === "calm\nand kind");
+  assert.ok(a1, "kept");
+  assert.equal(a1.size, a0.size, "the type as it was");
+  assert.ok(a1.h > a0.h, `the frame grew for the second line (${a0.h} to ${a1.h})`);
+  assert.ok(Math.abs(a1.y - a0.y) < 0.5, "downward, from its top");
+  await page.keyboard.press("Meta+z");
+  await saved(page);
+  assert.ok((await itemsOf(page)).some((o) => o.text === "ability" && o.h === a0.h), "one undo: all of it");
+  // Option-click after typing still makes a copy.
+  const n = (await itemsOf(page)).length;
+  await page.keyboard.down("Alt"); await page.mouse.click(p.x, p.y); await page.keyboard.up("Alt");
+  await saved(page);
+  assert.equal((await itemsOf(page)).length, n + 1, "a copy");
+  assert.deepEqual(page.errors, []);
+});
+
+test("typing, a press elsewhere ends it first; a click on the selected text puts the caret there", async () => {
+  const page = await newPage(app.browser);
+  await open(page);
+  const p = await cardPoint(page, 250, 190);
+  await page.mouse.dblclick(p.x, p.y);
+  await page.waitForSelector(".e-typing");
+  await page.keyboard.press("End"); await page.keyboard.type("x");
+  await clickCard(page, 60, 320); // the weave
+  assert.equal((await page.$$(".e-typing")).length, 0, "done typing");
+  await saved(page);
+  assert.ok((await itemsOf(page)).some((o) => o.text === "abilityx"), "kept");
+  await clickCard(page, 250, 190); // selects it
+  const q = await cardPoint(page, 250, 190);
+  await page.mouse.click(q.x, q.y); // again: typing, the caret there
+  await page.waitForSelector(".e-typing");
+  assert.deepEqual(await page.$eval(".e-typing", (t) => [t.selectionStart === t.selectionEnd, document.activeElement === t]), [true, true]);
   assert.deepEqual(page.errors, []);
 });
 

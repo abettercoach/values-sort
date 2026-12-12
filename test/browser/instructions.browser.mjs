@@ -282,3 +282,35 @@ test("too much text for the card: it's made smaller, and past that the panel say
   assert.equal(await page.isVisible("#e-panel .hint:has-text('more here than fits')"), true, "shown as it's typed");
   assert.deepEqual(page.errors, []);
 });
+
+test("swatches: a new one in the press tab, the heading printed in it, then deleted (the heading goes back to the default)", async () => {
+  const page = await newPage(app.browser);
+  await openCard(page, 0);
+  await page.click('#e-tabs button[data-tab="press"]');
+  assert.deepEqual(await page.$$eval("#e-panel .eswatchname", (xs) => xs.map((x) => x.value)), ["heading", "body"]);
+  await page.click("#e-panel button:text-is('+ swatch')");
+  await page.fill('#e-panel input[aria-label="swatch 3: pass 3"] >> xpath=following-sibling::input', "100");
+  await page.press('#e-panel input[aria-label="swatch 3: pass 3"] >> xpath=following-sibling::input', "Tab");
+  await saved(page);
+  const sw = (await savedDeck(page)).press.swatches[2];
+  assert.deepEqual([sw.name, sw.inks], ["swatch 3", { 0: 1, 2: 1 }]);
+
+  await page.click('#e-tabs button[data-tab="style"]');
+  await page.click("#e-panel input.eheading");
+  await page.click("#e-panel .eswatchpick .efont-btn");
+  assert.ok(await page.isVisible("#e-panel .efont-opt:has-text('swatch 3') .eswatch"), "each option has its still");
+  await page.click("#e-panel .efont-opt:has-text('swatch 3')");
+  await saved(page);
+  assert.equal((await savedDeck(page)).instructions[0].headingSwatch, sw.id);
+
+  await page.click('#e-tabs button[data-tab="press"]');
+  await page.click("#e-panel button:text-is('delete swatch')");
+  assert.match(await page.textContent("#e-panel button.sure"), /1 card/);
+  await page.click("#e-panel button.sure");
+  await saved(page);
+  assert.equal((await savedDeck(page)).press.swatches.length, 2);
+  await page.click('#e-tabs button[data-tab="style"]');
+  await page.click("#e-panel input.eheading");
+  assert.match(await page.textContent("#e-panel .eswatchpick .efont-btn"), /default \(heading\)/);
+  assert.deepEqual(page.errors, []);
+});

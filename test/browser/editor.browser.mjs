@@ -45,7 +45,8 @@ test("every text setting saves, and a box drawn after them shows on the card", a
   for (const label of ["in the middle", "at the top", "in the middle", "align center", "align right"]) await page.click(`#e-panel .echips.icons button[aria-label="${label}"]`);
   await page.check("#e-panel .etoggle:has-text('italic') input");
   await page.check("#e-panel .etoggle:has-text('capitals') input");
-  await page.selectOption("#e-panel .eselect:has-text('font') select", "Zorzal");
+  await page.click("#e-panel .efont-btn");
+  await page.click("#e-panel .efont-opt:text-is('Zorzal')");
   const outline = page.locator("#e-panel .eslider:has-text('outline only') input[type=number]");
   await outline.fill("3"); await outline.press("Tab");
   const size = page.locator("#e-panel .eslider:has-text('size') input[type=number]");
@@ -66,6 +67,96 @@ test("every text setting saves, and a box drawn after them shows on the card", a
   const items = (await savedDeck(page)).values[ADAPTABILITY].card.items[0].items;
   assert.equal(items.at(-1).type, "rect");
   assert.ok(Math.abs(items.at(-1).x - 30) < 3 && Math.abs(items.at(-1).w - 80) < 3);
+  assert.deepEqual(page.errors, []);
+});
+
+test("duplicate the card open from the strip: a copy just after it, opened, its edits included", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  await editValue(page, ADAPTABILITY);
+  const n = (await savedDeck(page)).values.length;
+  // An edit first: the copy has it.
+  const p = await cardPoint(page, 250, 190);
+  await drag(page, p, { x: p.x - 20, y: p.y + 10 });
+  await page.click(".ecard-acts button[aria-label^='duplicate']");
+  await saved(page);
+  const deck = await savedDeck(page);
+  assert.equal(deck.values.length, n + 1);
+  const [orig, copy] = deck.values.slice(ADAPTABILITY, ADAPTABILITY + 2);
+  assert.deepEqual(copy.card, orig.card, "the same card, the edit too");
+  assert.equal(copy.word, orig.word);
+  assert.notEqual(copy.id, orig.id);
+  assert.equal(await page.getAttribute("#e-cards .ecard.on", "data-t"), copy.id, "the copy is open");
+  // The cover has no duplicate: there's one cover.
+  await page.click("#e-back");
+  await page.waitForSelector("#editor", { state: "hidden" });
+  await page.dblclick("[data-face=cover]");
+  await page.waitForSelector("#editor:not([hidden])");
+  assert.equal((await page.$$(".ecard-acts button[aria-label^='duplicate']")).length, 0);
+  // An instruction card: its copy just after it.
+  const m = (await savedDeck(page)).instructions.length;
+  await page.click("#e-cards .ecard[data-t='ins:0']");
+  await page.click(".ecard-acts button[aria-label^='duplicate']");
+  await saved(page);
+  const ins = (await savedDeck(page)).instructions;
+  assert.equal(ins.length, m + 1);
+  assert.deepEqual(ins[1], ins[0]);
+  assert.equal(await page.getAttribute("#e-cards .ecard.on", "data-t"), "ins:1");
+  assert.deepEqual(page.errors, []);
+});
+
+test("the font menu: every font by kind, each in its own face; keys move and pick; the library prints", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  await editValue(page, ADAPTABILITY);
+  const p = await cardPoint(page, 250, 190);
+  await page.mouse.click(p.x, p.y);
+  await page.click("#e-panel .efont-btn");
+  const kinds = await page.$$eval(".efont-list .caps", (n) => n.map((x) => x.textContent));
+  assert.deepEqual(kinds, ["serif", "sans", "handwritten", "display", "mono"]);
+  const faces = await page.$$eval(".efont-opt", (n) => n.map((x) => [x.textContent, getComputedStyle(x).fontFamily]));
+  assert.ok(faces.length >= 40, `${faces.length} fonts`);
+  for (const [name, family] of faces) assert.equal(family.replace(/"/g, ""), name, `${name} shows in its own face`);
+  // The one in use is marked and has the focus; down, and Enter picks the next.
+  const now = await page.$eval(".efont-opt.on", (x) => [x.textContent, document.activeElement === x]);
+  assert.deepEqual(now, [ability(await savedDeck(page)).font ?? "Space Grotesk", true]);
+  await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter");
+  await saved(page);
+  const next = faces[faces.findIndex(([n]) => n === now[0]) + 1][0];
+  assert.equal(ability(await savedDeck(page)).font, next);
+  assert.equal((await page.$$(".efont-list")).length, 0, "closed");
+  // Escape closes it, and doesn't leave the card.
+  await page.click("#e-panel .efont-btn");
+  await page.keyboard.press("Escape");
+  assert.equal((await page.$$(".efont-list")).length, 0);
+  assert.equal(await page.isVisible("#editor"), true);
+  // A handwritten one from the library, by its first letter: picked, and loaded to print.
+  await page.click("#e-panel .efont-btn");
+  await page.keyboard.press("c"); // Cormorant Garamond, Crimson Pro, then Caveat…
+  while ((await page.evaluate(() => document.activeElement.textContent)) !== "Caveat") await page.keyboard.press("c");
+  await page.keyboard.press("Enter");
+  await saved(page);
+  assert.equal(ability(await savedDeck(page)).font, "Caveat");
+  assert.equal(await page.evaluate(() => document.fonts.load('700 20px "Caveat"').then((f) => f.length > 0)), true);
+  assert.deepEqual(page.errors, []);
+});
+
+test("delete a value's card from its editor: asked again, then gone, the next card opens", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  await editValue(page, ADAPTABILITY);
+  const before = (await savedDeck(page)).values;
+  const del = page.locator("#e-panel button[aria-label='delete this value and its card from the deck']");
+  await del.click();
+  assert.equal(await del.textContent(), "delete it?", "asked again first");
+  assert.equal((await savedDeck(page)).values.length, before.length, "not yet");
+  await del.click();
+  await saved(page);
+  const after = (await savedDeck(page)).values;
+  assert.deepEqual(after.map((v) => v.id), before.filter((_, i) => i !== ADAPTABILITY).map((v) => v.id));
+  assert.equal(await page.textContent("#e-name"), before[ADAPTABILITY + 1].word, "the next card is open");
+  assert.equal(await page.isVisible("#editor"), true);
+  assert.equal((await page.$$(`#e-cards .ecard[data-t='${before[ADAPTABILITY].id}']`)).length, 0, "gone from the strip");
   assert.deepEqual(page.errors, []);
 });
 
@@ -115,5 +206,30 @@ test("moving between cards, editing the cover, and back to the deck", async () =
   await saved(page);
   const deck = await savedDeck(page);
   assert.equal(deck.cover.items[0].items.at(-1).text, "made by hand");
+  assert.deepEqual(page.errors, []);
+});
+
+test("beside the open card in the strip: + makes a new card just after it and opens it (a value, or an instruction card after the cover)", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  await editValue(page, 2);
+  const v0 = (await savedDeck(page)).values;
+  assert.equal(await page.$$eval("#e-cards > *", (xs) => xs.findIndex((x) => x.classList.contains("ecard-acts")) - xs.findIndex((x) => x.classList.contains("on"))), 1, "the icons follow the open card");
+  await page.click(".ecard-acts button[aria-label^='a new value']");
+  await saved(page);
+  const vs = (await savedDeck(page)).values;
+  assert.equal(vs.length, v0.length + 1);
+  assert.equal(vs[2].id, v0[2].id);
+  assert.equal(await page.getAttribute("#e-cards .ecard.on", "data-t"), vs[3].id, "the new value, just after, is open");
+
+  await page.click("#e-back");
+  await page.waitForSelector("#editor", { state: "hidden" });
+  await page.dblclick("[data-face=cover]");
+  await page.waitForSelector("#editor:not([hidden])");
+  const n = (await savedDeck(page)).instructions.length;
+  await page.click(".ecard-acts button[aria-label^='a new instruction']");
+  await saved(page);
+  assert.equal((await savedDeck(page)).instructions.length, n + 1);
+  assert.equal(await page.getAttribute("#e-cards .ecard.on", "data-t"), "ins:0", "the new card, first after the cover, is open");
   assert.deepEqual(page.errors, []);
 });

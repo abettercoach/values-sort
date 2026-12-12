@@ -55,7 +55,7 @@ export function applyPress(press, p) {
   press.paper = p.paper; press.order = [0, 1, 2, 3]; press.seed = base.seed;
   press.view.x = 0; press.view.y = 0; press.view.zoom = 1;
   press.effects = { ...base.fx, edges: p.texture.edges, tooth: p.texture.tooth, mottle: base.fx.mottle > 0 ? base.fx.mottle : false };
-  press.boil = {}; // a still: nothing boils
+  press.boil = { rate: 0 }; // a still (an empty boil boils at the press's defaults); the card editor sets its own
   press.updateColors();
 }
 
@@ -64,7 +64,7 @@ export function setPress(p) {
   if (!printer.press || printer.screens !== p.screens.join()) {
     printer.art?.remove(); printer.press?.remove();
     printer.press = newPress(printer.sk, p, SQUARE);
-    printer.art = riso.artwork(printer.press, { defaultFont: "Space Grotesk", fonts: printFaces });
+    printer.art = riso.artwork(printer.press, { atlasSize: 4096, defaultFont: "Space Grotesk", fonts: printFaces });
     printer.screens = p.screens.join();
   }
   applyPress(printer.press, p);
@@ -128,6 +128,16 @@ export async function printCard(artwork, size = TILE) {
   await fontsOf(artwork);
   const c = (SQUARE - size) / 2;
   return print([[riso.artwork.parse(artwork).artwork, { x: c, y: c, scale: size / CARD, rotate: 0 }]], [c - BLEED, c - BLEED, size + 2 * BLEED, size + 2 * BLEED]);
+}
+
+/** One layer of a card, alone (an artwork in card units) and fitted into a square `size` CSS px: `box`
+ *  is where it prints on the card (card units). Something small isn't blown up past 4 times a tile's
+ *  scale, so a thin line stays a line. Set the press first (setPress). */
+export async function printLayer(artwork, box, size) {
+  await fontsOf(artwork);
+  const c = (SQUARE - size) / 2, s = Math.min(size / Math.max(box.w, box.h, 1), (4 * TILE) / CARD);
+  const x = c + (size - box.w * s) / 2 - box.x * s, y = c + (size - box.h * s) / 2 - box.y * s;
+  return print([[riso.artwork.parse(artwork).artwork, { x, y, scale: s, rotate: 0 }]], [c, c, size, size]);
 }
 
 let queue = Promise.resolve();

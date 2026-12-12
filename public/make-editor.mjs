@@ -7,8 +7,8 @@
 
 import * as E from "./make-card-edit.mjs";
 import * as C from "./make-card-controls.mjs";
-import { newPress, applyPress, fontsOf, CARD, printFaces } from "./make-print.mjs";
-import { LIMITS, linkOk } from "./deck.mjs?v=0.1";
+import { newPress, applyPress, fontsOf, CARD, printFaces, printLayer, setPress, enqueue } from "./make-print.mjs";
+import { LIMITS, linkOk, cardInks, cardScreens, cardPress } from "./deck.mjs?v=0.3";
 import { reorderable, justDragged } from "./make-reorder.mjs";
 import { renameOnCard, wordRuns } from "./make-word.mjs";
 import { plainCard } from "./make-store.mjs";
@@ -34,7 +34,7 @@ const KIND = { text: "text", rect: "box", ellipse: "oval", triangle: "triangle",
 const PLAIN = new Set(["Plain card", "Plain cover"]);
 
 const st = {
-  hooks: null, // from the deck screen: { deck, mine, targets(), faceOf(t), labelOf(t), cardOf(t), save(t, card), addValue(), close(t) }
+  hooks: null, // from the deck screen: { deck, mine, targets(), faceOf(t), labelOf(t), cardOf(t), save(t, card), addValue(after), close(t) }
   target: null, // "cover", "ins:<n>" (instruction card n, from 0) or a value's id
   cur: null, // the card being edited (artwork JSON; an instruction card's { blocks, tips })
   sel: [], // selected paths
@@ -64,6 +64,7 @@ export async function openEditor(hooks, target, opts = {}) {
 export const editorOpen = () => !$("editor").hidden;
 
 function close() {
+  stopTyping();
   settle();
   $("editor").hidden = true;
   document.body.classList.remove("in-editor");
@@ -73,13 +74,17 @@ function close() {
 }
 
 function go(target) {
+  if (target !== st.target && st.hooks.locked?.(target)) { if (!st.target) close(); return; } // someone else has it open
+  stopTyping();
   settle();
+  st.hooks.at?.(target);
   st.target = target;
   st.cur = structuredClone(st.hooks.cardOf(target));
+  if (st.press) usePress(pressNow()); // this card's inks and screens
   st.sel = []; st.scope = null; st.hidden = new WeakSet();
   if (!st.history.has(target)) st.history.set(target, { undo: [], redo: [] });
   $("editor").classList.toggle("ins", isIns());
-  if (isIns()) { st.tab = "style"; st.insAt = 0; if (!st.cur.blocks.length) st.cur.blocks.push({ type: "text", text: "" }); }
+  if (isIns()) { if (st.tab === "layers") st.tab = "style"; st.insAt = 0; if (!st.cur.blocks.length) st.cur.blocks.push({ type: "text", text: "" }); }
   setTool("select");
   fitView();
   show(); renderTop(); renderStrip(); renderPanel();
@@ -96,35 +101,82 @@ function step(d) {
 
 // ---- the press and the view ---------------------------------------------------------------------
 
+/** The inks the open card prints in: a value's own over the deck's (deck.mjs cardInks), else the deck's. */
+const inksNow = () => cardInks(st.hooks.deck, st.target && st.hooks.valueOf(st.target));
+/** The press the open card prints on: a value's own inks and screens over the deck's (deck.mjs cardPress). */
+const pressNow = () => cardPress(st.hooks.deck, st.target && st.hooks.valueOf(st.target));
+
 /** The editor's own live press, its sheet the whole stage, set to the deck's press. */
 async function ensurePress() {
   const host = $("e-canvas"), box = $("e-stage").getBoundingClientRect();
   const W = Math.round(Math.min(1600, Math.max(400, box.width))), H = Math.round(Math.min(1200, Math.max(360, box.height)));
   if (!st.sk) await new Promise((ok) => new p5((sk) => { sk.setup = () => { sk.createCanvas(W, H, sk.WEBGL); sk.noLoop(); st.sk = sk; ok(); }; }, host));
   else if (st.W !== W || st.H !== H) st.sk.resizeCanvas(W, H);
-  const p = st.hooks.deck.press;
-  if (!st.press || st.W !== W || st.H !== H || st.screens !== p.screens.join()) {
-    st.art?.remove(); st.press?.remove();
-    st.press = newPress(st.sk, p, W, H);
-    st.art = riso.artwork(st.press, { defaultFont: "Space Grotesk", fonts: printFaces });
-    st.screens = p.screens.join();
-    const paper = riso.artwork.parse({ schema: "riso-artwork", version: 1, units: "px", items: [{ type: "rect", x: 0, y: 0, w: W, h: H, swatch: "paper", knockout: true }] }).artwork;
-    st.paper = st.art.place(paper, { x: 0, y: 0, pinned: true });
-    st.placed = null;
-  }
-  applyPress(st.press, p);
   st.W = W; st.H = H;
+  usePress(pressNow());
   st.fit = (Math.min(W, H) * 0.84) / CARD;
   const ov = $("e-over");
   ov.setAttribute("width", W); ov.setAttribute("height", H); ov.setAttribute("viewBox", `0 0 ${W} ${H}`);
   $("e-sheet").style.width = W + "px"; $("e-sheet").style.height = H + "px";
 }
+/** Sets the editor's press to `p`: a new one when its size or screen kinds changed (the card in it
+ *  placed again), else its settings. */
+function usePress(p) {
+  const { W, H } = st;
+  if (!st.press || st.pw !== W || st.ph !== H || st.screens !== p.screens.join()) {
+    st.art?.remove(); st.press?.remove(); st.pw = W; st.ph = H;
+    st.press = newPress(st.sk, p, W, H);
+    st.art = riso.artwork(st.press, { atlasSize: 4096, defaultFont: "Space Grotesk", fonts: printFaces });
+    st.screens = p.screens.join();
+    const paper = riso.artwork.parse({ schema: "riso-artwork", version: 1, units: "px", items: [{ type: "rect", x: 0, y: 0, w: W, h: H, swatch: "paper", knockout: true }] }).artwork;
+    st.paper = st.art.place(paper, { x: 0, y: 0, pinned: false });
+    st.placed = null;
+    if (st.cur) show();
+  }
+  applyPress(st.press, p);
+  // The deck's boil, as on the board (boil.js): a new pull several times a second while the editor's open.
+  st.press.boil = (window.RISO_BOIL[st.hooks.deck.press.texture?.boil] ?? window.RISO_BOIL.off)(st.press);
+  pressView();
+  boilLoop();
+}
+let boiling = false;
+/** Prints a new pull at the boil's rate while the editor is open and the deck boils. */
+function boilLoop() {
+  if (boiling) return;
+  const rate = () => (editorOpen() && st.press?.boil?.rate) || 0;
+  if (!rate()) return;
+  boiling = true;
+  const tick = () => {
+    if (!rate()) { boiling = false; return; }
+    if (st.art && !st.art.stats.pending) st.press.print(); // a new pull (drawing still under way: paint() prints)
+    setTimeout(tick, 1000 / rate());
+  };
+  tick();
+}
 
 /** The whole card, in the middle of the stage. */
 function fitView() { setView(1, (st.W - CARD * st.fit) / 2, (st.H - CARD * st.fit) / 2); }
+// As on the board: the card lies still on the press's sheet and the view moves over it, so its dots
+// and grain go with it as it's panned and zoomed (they aren't held on the screen).
+/** Where the card lies on the sheet (the press's units, mm): its corner at the sheet's origin, at the fit's size. */
+const cardOnSheet = () => ({ x: 0, y: 0, scale: st.fit });
+/** The press's view to the editor's: the sheet point at the canvas's corner, and the zoom. The
+ *  paper follows the view, covering the canvas. */
+function pressView() {
+  if (!st.press) return;
+  const v = st.press.view, mm = 96 / 25.4;
+  v.x = -st.ox / (mm * st.zoom); v.y = -st.oy / (mm * st.zoom); v.zoom = st.zoom;
+  st.press.display.zoomedOut = "coarsen"; // zoomed out: a coarser ruling, as on the board
+  if (window.RISO_RUNS) st.press.display.texture = "canvas"; // the side build: grain held on the screen, as on the board
+  st.paper?.move({ x: v.x, y: v.y, scale: 1 / st.zoom });
+  if (st.placedFit !== st.fit) { st.placedFit = st.fit; st.placed?.move(cardOnSheet()); }
+}
+/** A canvas point (CSS px) on the press's sheet (mm), and back: where hit() and bounds() look and answer. */
+const toSheet = (x, y) => { const v = st.press.view, k = (96 / 25.4) * v.zoom; return [v.x + x / k, v.y + y / k]; };
+const toCanvas = (x, y) => { const v = st.press.view, k = (96 / 25.4) * v.zoom; return [(x - v.x) * k, (y - v.y) * k]; };
 function setView(zoom, ox, oy) {
   st.zoom = zoom; st.k = st.fit * zoom; st.ox = ox; st.oy = oy;
-  st.placed?.move({ x: ox, y: oy, scale: st.k });
+  pressView();
   $("e-zoom").textContent = Math.round(zoom * 100) + "%";
   $("e-sheet").dataset.view = [ox, oy, st.k].join(" "); // where the card is: for the browser tests
   paint();
@@ -156,7 +208,7 @@ function show() {
   if (!r.artwork) { status(`This card can't print: ${r.errors[0]?.message}`); return; }
   if (isIns()) insFonts().then(() => { insArtMemo.key = ""; if (isIns()) st.placed?.set(riso.artwork.parse(viewCard()).artwork); paint(); });
   else fontsOf(st.cur).then(paint);
-  if (!st.placed) st.placed = st.art.place(r.artwork, { x: st.ox, y: st.oy, scale: st.k, pinned: true });
+  if (!st.placed) { st.placed = st.art.place(r.artwork, { ...cardOnSheet(), pinned: false }); st.placedFit = st.fit; }
   else st.placed.set(r.artwork);
   paint();
 }
@@ -188,6 +240,7 @@ function edit(fn, live = false) {
   const before = JSON.stringify(st.cur);
   if (st.pending == null) st.pending = before;
   fn(st.cur);
+  fitChanged(st.cur.items, JSON.parse(before).items); // a text's frame is always as tall as its lines
   const why = problem();
   if (why) {
     st.cur = JSON.parse(before);
@@ -262,7 +315,7 @@ function pick(path) {
  *  few pixels off) picks it, unless something drawn above it is under the pointer. */
 function hitAt(x, y) {
   if (!st.placed) return null;
-  const r = st.art.hit(st.placed, x, y), t = textAt(x, y);
+  const r = st.art.hit(st.placed, ...toSheet(x, y)), t = textAt(x, y);
   if (!t) return r;
   if (!r) return { path: t };
   return above(t, r.path) || covers(E.at(st.cur, r.path)) ? { path: t } : r;
@@ -335,16 +388,26 @@ function corners(path) {
 }
 /** An object's own box as the press measures it (a text: its text box), on the sheet. */
 function pressCorners(path) {
-  try { return st.art.bounds(st.placed, path)?.corners.map((c) => [c[0] ?? c.x, c[1] ?? c.y]) ?? null; } catch { return null; }
+  try { return st.art.bounds(st.placed, path)?.corners.map((c) => toCanvas(c[0] ?? c.x, c[1] ?? c.y)) ?? null; } catch { return null; }
 }
 /** One box around several objects, or a group, card units. */
 const selBox = () => { const bs = selObjs().map(visualBox).filter(Boolean); return bs.length ? E.union(bs) : null; };
 /** A group or several objects: they scale together, from one box around them. */
 const together = () => st.sel.length > 1 || (st.sel.length === 1 && E.at(st.cur, st.sel[0])?.type === "group");
 const boxOfCorners = (cs) => { const xs = cs.map((c) => c[0]), ys = cs.map((c) => c[1]); return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }; };
+// The overlay is drawn aside and put in only when it differs: the press draws frames for a while after
+// a change (type into the atlas, tiles at a new zoom), and the same handles, rebuilt each time, would
+// come and go under the pointer.
+let overlayWas = null;
 function overlay() {
-  const ov = $("e-over");
-  ov.replaceChildren();
+  const out = $("e-over"), ov = document.createElementNS("http://www.w3.org/2000/svg", "g");
+  drawOverlay(ov);
+  const now = ov.innerHTML;
+  if (now === overlayWas) return;
+  overlayWas = now;
+  out.replaceChildren(...ov.childNodes);
+}
+function drawOverlay(ov) {
   if (!st.placed) return;
   const poly = (cs, cls) => ov.append(svg("polygon", { points: cs.map((c) => c.join(",")).join(" "), class: cls }));
   if (isIns()) { // the heading or block the panel's toolbar acts on
@@ -359,7 +422,8 @@ function overlay() {
     const b = selBox();
     if (b) poly(boxCorners(b), "sel");
   } else for (const p of st.sel) {
-    const cs = corners(p);
+    // A text's outline is its frame (where its lines wrap), as in other editors; anything else's, as it prints.
+    const cs = E.at(st.cur, p)?.type === "text" ? pressCorners(p) : corners(p);
     if (cs) poly(cs, "sel");
   }
   const rot = rotateKnob();
@@ -380,15 +444,20 @@ function handles() {
   if (!o) return [];
   if (o.type === "line" && o.points.length === 4) return [0, 1].map((i) => ({ id: "p" + i, x: X(o.points[i * 2]), y: Y(o.points[i * 2 + 1]) }));
   if (!["rect", "ellipse", "triangle", "text"].includes(o.type)) return [];
-  // A text's corners are its letters' (they scale the type); other shapes', their box.
-  const cs = o.type === "text" ? corners(st.sel[0]) : pressCorners(st.sel[0]);
-  return cs ? cs.map((c, i) => ({ id: "c" + i, x: c[0], y: c[1] })) : [];
+  // A shape's corners, on its box; a text's on its frame, and the middle of its left and right sides (its
+  // height is its lines', so there's nothing to drag up or down).
+  const cs = pressCorners(st.sel[0]);
+  if (!cs) return [];
+  const hs = cs.map((c, i) => ({ id: "c" + i, x: c[0], y: c[1] }));
+  if (o.type === "text") for (const i of [1, 3]) { const a = cs[i], b = cs[(i + 1) % 4]; hs.push({ id: "e" + i, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2 }); }
+  return hs;
 }
 /** The turning knob: above the middle of the selection's top edge (one object: its own, turned). */
 function rotateKnob() {
   if (!st.sel.length || st.tool !== "select") return null;
   let cs;
-  if (!together() && E.at(st.cur, st.sel[0])?.type !== "line") cs = corners(st.sel[0]);
+  const one = !together() && E.at(st.cur, st.sel[0]);
+  if (one && one.type !== "line") cs = one.type === "text" ? pressCorners(st.sel[0]) : corners(st.sel[0]); // a text: above its frame
   else { const b = together() ? selBox() : visualBox(E.at(st.cur, st.sel[0])); cs = b && boxCorners(b); }
   if (!cs) return null;
   const top = [(cs[0][0] + cs[1][0]) / 2, (cs[0][1] + cs[1][1]) / 2], mid = [(cs[0][0] + cs[2][0]) / 2, (cs[0][1] + cs[2][1]) / 2];
@@ -404,6 +473,7 @@ let drag = null, space = false;
 function local(e) { const r = $("e-over").getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
 
 function down(e) {
+  if (typing) stopTyping(); // a press elsewhere ends typing first
   const p = local(e);
   if (e.button === 1 || (e.button === 0 && space)) { $("e-over").setPointerCapture(e.pointerId); drag = { kind: "pan", x: p.x, y: p.y }; $("e-over").classList.add("panning"); e.preventDefault(); return; }
   if (e.button !== 0 || isIns()) return;
@@ -412,12 +482,13 @@ function down(e) {
   const h = e.target.dataset?.h;
   if (h === "rotate") { drag = startRotate(p); return; }
   if (h?.[0] === "s") { drag = startScale(+h[1]); return; }
-  if (h) { drag = startResize(h); return; }
+  if (h) { drag = startResize(h, p, e.altKey); return; }
   const r = hitAt(p.x, p.y), deep = (e.metaKey || e.ctrlKey) && r?.path?.length > 1; // ⌘-click: straight to what's inside groups
   if (deep) st.scope = r.path.length > 2 ? r.path.slice(0, -1) : null;
   const path = deep ? r.path : pick(r?.path);
   if (!path) { drag = { kind: "marquee", x0: p.x, y0: p.y, x: p.x, y: p.y, add: e.shiftKey }; return; }
   if (e.shiftKey) { select([path], true); drag = null; return; }
+  const wasSel = st.sel.length === 1 && key(st.sel[0]) === key(path);
   if (!inSel(r.path)) select([path]);
   let dup = false;
   if (e.altKey) { // option: the move takes copies, left where they were
@@ -426,7 +497,7 @@ function down(e) {
     st.scope = null; st.sel = copies; dup = true;
     renderPanel();
   }
-  drag = { kind: "move", x0: p.x, y0: p.y, moved: false, dup, applied: { x: 0, y: 0 }, box: selBox(), targets: snapTargets() };
+  drag = { kind: "move", x0: p.x, y0: p.y, moved: false, dup, wasSel, applied: { x: 0, y: 0 }, box: selBox(), targets: snapTargets() };
 }
 function move(e) {
   const p = local(e);
@@ -435,7 +506,8 @@ function move(e) {
     return;
   }
   if (drag.kind === "pan") { setView(st.zoom, st.ox + p.x - drag.x, st.oy + p.y - drag.y); drag.x = p.x; drag.y = p.y; return; }
-  if (drag.kind === "draw" || drag.kind === "marquee") { drag.x = p.x; drag.y = p.y; drawBox = rectOf(drag); overlay(); return; }
+  if (drag.kind === "draw") { drawTo(drag, p, e.shiftKey, e.altKey); return; }
+  if (drag.kind === "marquee") { drag.x = p.x; drag.y = p.y; drawBox = rectOf(drag); overlay(); return; }
   if (drag.kind === "move") {
     if (!drag.moved && Math.hypot(p.x - drag.x0, p.y - drag.y0) < 3) return;
     drag.moved = true;
@@ -449,25 +521,239 @@ function move(e) {
   }
   if (drag.kind === "rotate") { rotateTo(drag, p, e.shiftKey); return; }
   if (drag.kind === "scale") { scaleTo(drag, p); return; }
-  if (drag.kind === "fit") { fitTo(drag, p, e.shiftKey); return; }
+  if (drag.kind === "side") { sideTo(drag, p); return; }
+  if (drag.kind === "scaleText") { scaleTextTo(drag, p, e.shiftKey); return; }
   if (drag.kind === "resize") resizeTo(drag, p, e.shiftKey);
 }
-function up() {
+function up(e) {
   const d = drag;
   drag = null; guides = []; angleNote = null; drawBox = null;
   $("e-over").classList.remove("panning");
-  if (d?.kind === "draw") { create(d); return; }
+  if (d?.kind === "draw") { d.path ? drawn(d) : create(d); return; }
   if (d?.kind === "marquee") { finishMarquee(d); return; }
   if (d?.kind === "move" && d.dup && !d.moved) edit(() => selObjs().forEach((o) => E.moveBy(o, 10, 10)), true); // option-click: a copy, just beside
+  // A click on a text that was already the one selected: typing in it, the caret at its end.
+  if (d?.kind === "move" && !d.moved && !d.dup && d.wasSel && st.sel.length === 1 && E.at(st.cur, st.sel[0])?.type === "text") { startTyping(st.sel[0], e ? { x: e.clientX, y: e.clientY } : "end"); return; }
   settle(); renderPanel(); overlay();
 }
 function dbl(e) {
+  // Its first click already opened the text for typing: the word there, selected.
+  if (typing) { const a = typing.area, [s0, s1] = wordAt(a.value, caretAt(a, e.clientX, e.clientY)); a.focus(); a.setSelectionRange(s0, s1); return; }
   const p = local(e), r = hitAt(p.x, p.y);
   if (!r) return;
   const path = pick(r.path), o = path && E.at(st.cur, path);
   if (o?.type === "group" && r.path.length > path.length) { st.scope = path; select([r.path.slice(0, path.length + 1)]); return; }
-  if (o?.type === "text") { setTab("style"); const t = $("e-panel").querySelector("textarea"); t?.focus(); t?.select(); }
+  if (o?.type === "text") startTyping(path, { x: e.clientX, y: e.clientY, word: true }); // the word double-clicked, selected
 }
+
+// ---- text boxes -----------------------------------------------------------------------------------
+// As in other design editors (Figma's "auto height", Canva's text boxes): a text has a frame, the box its
+// lines wrap in, and the selection is that frame, with a handle on each corner and side. A side moves that
+// side (the lines wrap again, the type as it is); a corner moves two (shift keeps the frame's shape);
+// option on a corner scales the type and the frame together, evenly. The frame always fits its lines: a
+// new line, or a narrower frame that makes the words wrap, makes it taller (it never cuts lines off).
+//
+// Typing happens on the card: double-click a text (the word there selected), click it again once it's
+// selected (the caret where you click), press Enter, or draw a new one. A real text field lies over the
+// frame, set by the press's own measures (its line pitch, where its baselines fall, its alignment,
+// spacing and stretch), so the caret, arrow keys, selecting, copy and paste and undo are the browser's
+// own. Its letters are invisible: what shows is the card, printed again as you type. Escape, or a click
+// elsewhere, ends it: one undo step for all of it.
+
+const TEXT = { size: 16, weight: 400, leading: 1.25, inset: 0 }; // the press's defaults (riso.artwork)
+
+/** A text's lines as the press sets them, and its line pitch: { lines, pitch }. */
+function textLines(o) {
+  const pitch = (o.size ?? TEXT.size) * (o.leading ?? TEXT.leading) * (o.stretch?.[1] ?? 1);
+  let lines = null;
+  try { lines = st.art?.layoutText?.(o) ?? null; } catch {}
+  return { lines, pitch };
+}
+/** The height a text's frame needs for its lines, or null when the press can't measure it yet. */
+function neededHeight(o) {
+  const { lines, pitch } = textLines(o);
+  return lines ? Math.max(1, lines.length) * pitch + 2 * (o.inset ?? TEXT.inset) : null;
+}
+/** Makes a text's frame exactly as tall as its lines (Figma's "auto height"), taller or shorter. `keep`
+ *  is the edge that stays: "top", "bottom", or "middle"; by default its top, or its middle for lines set
+ *  in the middle. Either way its lines print where they did. */
+function fitHeight(o, keep) {
+  if (o?.type !== "text") return;
+  const need = neededHeight(o);
+  if (need == null || Math.abs(need - (o.h ?? 0)) < 0.01) return;
+  keep ??= o.verticalAlign === "middle" ? "middle" : "top";
+  const grow = need - (o.h ?? 0), a = ((o.rotate ?? 0) * Math.PI) / 180;
+  // The middle moves half the change along the frame's own down (or up, keeping its bottom).
+  const m = keep === "top" ? grow / 2 : keep === "bottom" ? -grow / 2 : 0;
+  const cx = o.x + o.w / 2 - Math.sin(a) * m, cy = o.y + o.h / 2 + Math.cos(a) * m;
+  o.h = r2(need); o.x = r2(cx - o.w / 2); o.y = r2(cy - o.h / 2);
+}
+/** After any change to the card: each text that changed (or is new) fits its lines. Texts nobody touched
+ *  keep their frames as they are. */
+function fitChanged(items, before) {
+  items?.forEach((o, i) => {
+    const was = before?.[i];
+    if (o?.type === "text" && JSON.stringify(o) !== JSON.stringify(was)) fitHeight(o);
+    if (o?.items) fitChanged(o.items, was?.items);
+  });
+}
+
+let typing = null; // { path, area, box: { x, y, w, turn, sx, sy } }
+/** The ink a text prints in, as a colour on screen. */
+function textInk(o) {
+  const amounts = o.inks ?? st.cur.swatches?.[o.swatch]?.inks ?? { 0: 1 };
+  const [drum, a] = Object.entries(amounts).sort((x, y) => y[1] - x[1])[0] ?? ["0", 1];
+  const hex = riso.inks[inksNow()[+drum]]?.hex ?? "#1d1c1a";
+  return a < 1 ? `color-mix(in srgb, ${hex} ${Math.round(a * 100)}%, transparent)` : hex;
+}
+/** Where the font puts a line's baseline in a CSS line box `L` tall (its ascent and descent, measured). */
+const measurer = document.createElement("canvas").getContext("2d");
+function cssBaseline(font, L) {
+  measurer.font = font;
+  const m = measurer.measureText("Hg"), A = m.fontBoundingBoxAscent ?? L * 0.8, D = m.fontBoundingBoxDescent ?? L * 0.2;
+  return (L - (A + D)) / 2 + A;
+}
+/** Lays the text field over its text's frame, as the press sets the text now. */
+function placeField() {
+  const t = typing, o = t && E.at(st.cur, t.path);
+  if (!o) return;
+  const cs = pressCorners(t.path);
+  if (!cs) return;
+  const [a, b, , d] = cs, w = Math.hypot(b[0] - a[0], b[1] - a[1]), h = Math.hypot(d[0] - a[0], d[1] - a[1]);
+  const k = w / (o.w || w), turn = Math.atan2(b[1] - a[1], b[0] - a[0]);
+  const [sx, sy] = o.stretch ?? [1, 1]; // the press stretches the letters: the field too, about its corner
+  const size = (o.size ?? TEXT.size) * k, L = size * (o.leading ?? TEXT.leading); // in the field's own (unstretched) px
+  const font = `${o.italic ? "italic " : ""}${o.weight ?? TEXT.weight} ${size}px "${o.font ?? "Space Grotesk"}", sans-serif`;
+  const inset = (o.inset ?? TEXT.inset) * k, { lines } = textLines(o);
+  // The press's first baseline: 0.8 of a line down from the top of its lines (or of the middle block).
+  const top = o.verticalAlign === "middle" ? (h / sy - lines.length * L) / 2 : inset;
+  const shift = top + 0.8 * L - cssBaseline(font, L); // from the field's own first baseline to the press's
+  const area = t.area;
+  Object.assign(area.style, {
+    left: a[0] + "px", top: a[1] + "px", width: w / sx + "px", height: h / sy + "px",
+    transform: `rotate(${turn}rad) scale(${sx}, ${sy}) translateY(${shift}px)`,
+    font, lineHeight: L + "px", letterSpacing: (o.tracking ?? 0) * k + "px", textTransform: o.caps ? "uppercase" : "none",
+    textAlign: o.align ?? "left", padding: `0 ${inset}px`, color: "transparent", caretColor: textInk(o),
+  });
+  t.box = { x: a[0], y: a[1] + shift * sy, w: w / sx, turn, sx, sy };
+}
+/** Where in the text field a point on the page falls (the field may be turned and stretched): the
+ *  letter's index. Measured on an unturned copy of the field, letter by letter. */
+function caretAt(area, cx, cy) {
+  const r = typing?.box;
+  if (!r) return area.value.length;
+  const sheet = $("e-sheet").getBoundingClientRect(), px = cx - sheet.left - r.x, py = cy - sheet.top - r.y;
+  const c = Math.cos(-r.turn), sn = Math.sin(-r.turn), lx = (px * c - py * sn) / r.sx, ly = (px * sn + py * c) / r.sy;
+  const cs = getComputedStyle(area), m = el("div");
+  for (const k of ["font", "lineHeight", "letterSpacing", "textTransform", "textAlign", "padding", "whiteSpace", "overflowWrap", "boxSizing"]) m.style[k] = cs[k];
+  Object.assign(m.style, { position: "absolute", left: "0", top: "0", width: r.w + "px", visibility: "hidden" });
+  const spans = [...area.value].map((ch) => { const sp = el("span", null, ch); m.append(sp); return sp; });
+  m.append(el("span", null, "​"));
+  $("e-sheet").append(m);
+  const base = m.getBoundingClientRect();
+  let best = ly < 0 ? 0 : area.value.length, bestD = Infinity;
+  spans.forEach((sp, i) => {
+    const q = sp.getBoundingClientRect(), x0 = q.left - base.left, y0 = q.top - base.top;
+    if (ly < y0 || ly > y0 + q.height) return; // another line
+    for (const [x, at] of [[x0, i], [x0 + q.width, i + 1]]) { const dd = Math.abs(lx - x); if (dd < bestD) { bestD = dd; best = at; } }
+  });
+  m.remove();
+  return best;
+}
+/** The word round letter `i`: [start, end]. */
+function wordAt(text, i) {
+  let a = i, b = i;
+  while (a > 0 && /[\p{L}\p{N}'’-]/u.test(text[a - 1])) a--;
+  while (b < text.length && /[\p{L}\p{N}'’-]/u.test(text[b])) b++;
+  return [a, b];
+}
+/** Starts typing in the text at `path`: everything in it selected ("all"), the caret at its end ("end"),
+ *  or where the pointer is ({ x, y } on the page; with word: the word there selected). */
+function startTyping(path, caret = "all") {
+  stopTyping();
+  const o = E.at(st.cur, path);
+  if (o?.type !== "text" || isIns()) return;
+  settle();
+  select([path]);
+  const area = el("textarea", "e-typing");
+  area.value = o.text; area.maxLength = C.TEXT_MAX; area.spellcheck = false;
+  area.setAttribute("aria-label", "Text on the card");
+  area.oninput = () => {
+    edit((c) => { const x = E.at(c, path); if (x) x.text = area.value; }, true);
+    placeField(); overlay();
+  };
+  area.onblur = () => stopTyping();
+  area.addEventListener("pointerdown", (e) => e.stopPropagation()); // a click in the field is the field's
+  area.addEventListener("dblclick", (e) => { const [s0, s1] = wordAt(area.value, caretAt(area, e.clientX, e.clientY)); area.setSelectionRange(s0, s1); });
+  typing = { path, area, box: null };
+  $("e-sheet").append(area);
+  placeField();
+  area.focus();
+  if (caret === "all") area.select();
+  else if (caret === "end") area.setSelectionRange(area.value.length, area.value.length);
+  else {
+    const i = caretAt(area, caret.x, caret.y), [s0, s1] = caret.word ? wordAt(area.value, i) : [i, i];
+    area.setSelectionRange(s0, s1);
+  }
+  overlay();
+}
+/** Done typing: the text is one undo step, and the panel shows it. */
+function stopTyping() {
+  if (!typing) return;
+  const t = typing;
+  typing = null;
+  t.area.onblur = null; t.area.remove();
+  settle(); renderPanel(); overlay();
+}
+
+/** A handle pressed. A shape's corner: its box, from the opposite corner. A text's: its frame, from a corner
+ *  or a side (the lines wrap again, the type as it is); with option, a corner scales the type with the
+ *  frame. A line's end: that end. The handle keeps its distance from the pointer. */
+function startResize(h, p, alt = false) {
+  const path = st.sel[0];
+  if (h[0] === "p") return { kind: "resize", path, end: +h[1] };
+  const o = E.at(st.cur, path), from = structuredClone(o);
+  const cs = pressCorners(path).map((c) => unit({ x: c[0], y: c[1] })), at = unit(p);
+  if (h[0] === "e") return { kind: "side", path, side: +h[1], from, at };
+  const i = (+h[1] + 2) % 4, g = cs[+h[1]], fixed = cs[i], off = { x: g.x - at.x, y: g.y - at.y };
+  const keep = i < 2 ? "top" : "bottom"; // a text's frame keeps the edge its fixed corner is on
+  if (o?.type === "text" && alt) return { kind: "scaleText", path, fixed, corner: g, off, from, keep };
+  return { kind: "resize", path, fixed, off, from, keep };
+}
+/** Dragging one side of a text's frame: that side follows the pointer, the opposite one stays. */
+function sideTo(d, p) {
+  const f = d.from, u = unit(p), a = ((f.rotate ?? 0) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  const dx = u.x - d.at.x, dy = u.y - d.at.y, lx = dx * c + dy * s, ly = -dx * s + dy * c; // the pointer's move, in the frame's axes
+  // side 0 top, 1 right, 2 bottom, 3 left: its new width and height, and which way the frame grows
+  const [w, h, dirx, diry] = [[f.w, f.h - ly, 0, -1], [f.w + lx, f.h, 1, 0], [f.w, f.h + ly, 0, 1], [f.w - lx, f.h, -1, 0]][d.side].map((v, i) => (i < 2 ? Math.max(8, v) : v));
+  const mx = (dirx * (w - f.w)) / 2, my = (diry * (h - f.h)) / 2; // the middle moves half the growth, toward the side dragged
+  const ncx = f.x + f.w / 2 + mx * c - my * s, ncy = f.y + f.h / 2 + mx * s + my * c;
+  edit(() => {
+    const o = E.at(st.cur, d.path);
+    if (!o) return;
+    Object.assign(o, { x: r2(ncx - w / 2), y: r2(ncy - h / 2), w: r2(w), h: r2(h) });
+  }, true);
+}
+/** Option-dragging a text's corner: the type scales with the frame, from the opposite corner. The height sets
+ *  the type size and what the width adds beyond that stretches the letters across; with shift, evenly. */
+function scaleTextTo(d, p, even) {
+  const u = unit(p), to = { x: u.x + d.off.x, y: u.y + d.off.y };
+  edit(() => {
+    const o = E.at(st.cur, d.path);
+    if (!o) return;
+    Object.assign(o, structuredClone(d.from));
+    if (even) { // along the diagonal, however the pointer goes
+      const v = { x: d.corner.x - d.fixed.x, y: d.corner.y - d.fixed.y }, L2 = v.x * v.x + v.y * v.y || 1;
+      const k = Math.max(0.05, ((to.x - d.fixed.x) * v.x + (to.y - d.fixed.y) * v.y) / L2);
+      E.resize(o, d.fixed, { x: d.fixed.x + v.x * k, y: d.fixed.y + v.y * k });
+    } else E.resize(o, d.fixed, to);
+    E.fitText(o, d.from);
+    if (even) { if (d.from.stretch) o.stretch = d.from.stretch.slice(); else delete o.stretch; } // the letters keep their shape
+    fitHeight(o, d.keep);
+  }, true);
+  angleNote = { x: p.x, y: p.y, text: `${E.at(st.cur, d.path)?.size ?? ""} pt` };
+}
+
 /** A marquee picks what it touches in the list you're in; a click on nothing lets go of all. */
 function finishMarquee(d) {
   const m = rectOf(d);
@@ -516,53 +802,19 @@ function snap(b, dx, dy, t) {
 }
 
 // A drag keeps paths, not objects: a refused change swaps the card for a copy.
-function startResize(h) {
-  const path = st.sel[0];
-  if (h[0] === "p") return { kind: "resize", path, end: +h[1] };
-  const o = E.at(st.cur, path), ink = o?.type === "text" && inkRect(o);
-  if (ink) return { kind: "fit", path, i: +h[1], ink, from: structuredClone(o) };
-  const cs = pressCorners(path).map((c) => unit({ x: c[0], y: c[1] }));
-  return { kind: "resize", path, fixed: cs[(+h[1] + 2) % 4], from: structuredClone(E.at(st.cur, path)) };
-}
 /** Resizing one shape; shift keeps its shape. */
 function resizeTo(d, p, keepRatio) {
   const u = unit(p);
+  if (d.off) { u.x += d.off.x; u.y += d.off.y; }
   u.x = r2(u.x); u.y = r2(u.y);
   edit(() => {
     const o = E.at(st.cur, d.path);
     if (!o) return;
     if (d.end != null) { o.points[d.end * 2] = u.x; o.points[d.end * 2 + 1] = u.y; return; }
     E.resize(o, d.fixed, u, keepRatio);
+    if (d.keep) fitHeight(o, d.keep); // a text: as tall as its lines, its fixed corner where it was
   }, true);
 }
-/** Dragging a corner of a text's letters: the type scales so its letters reach the pointer, from the
- *  opposite corner (which stays put); shift keeps their proportions, else they stretch to fit. */
-function fitTo(d, p, keepRatio) {
-  const f = d.from, r = d.ink, u = unit(p);
-  const a = ((f.rotate ?? 0) * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
-  const cx = f.x + f.w / 2, cy = f.y + f.h / 2;
-  const cs = [[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]], g = cs[d.i], fx = cs[(d.i + 2) % 4];
-  // The fixed corner on the card, and the pointer from it in the text's own axes.
-  const px = cx + (fx[0] - f.w / 2) * cos - (fx[1] - f.h / 2) * sin, py = cy + (fx[0] - f.w / 2) * sin + (fx[1] - f.h / 2) * cos;
-  const lx = (u.x - px) * cos + (u.y - py) * sin, ly = -(u.x - px) * sin + (u.y - py) * cos;
-  let kx = Math.max(0.05, lx / (g[0] - fx[0] || 1)), ky = Math.max(0.05, ly / (g[1] - fx[1] || 1));
-  if (keepRatio) kx = ky = Math.max(kx, ky);
-  edit(() => {
-    const o = E.at(st.cur, d.path);
-    if (!o) return;
-    Object.assign(o, structuredClone(f));
-    o.w = f.w * kx; o.h = f.h * ky;
-    E.fitText(o, f);
-    // Keep the opposite corner of the letters where it was: where do they print now?
-    const nr = inkRect(o) ?? { x0: r.x0 * kx, y0: r.y0 * ky, x1: r.x1 * kx, y1: r.y1 * ky };
-    const nf = [[nr.x0, nr.y0], [nr.x1, nr.y0], [nr.x1, nr.y1], [nr.x0, nr.y1]][(d.i + 2) % 4];
-    const nx = nf[0] - o.w / 2, ny = nf[1] - o.h / 2;
-    const ncx = px - (nx * cos - ny * sin), ncy = py - (nx * sin + ny * cos);
-    o.x = r2(ncx - o.w / 2); o.y = r2(ncy - o.h / 2); o.w = r2(o.w); o.h = r2(o.h);
-  }, true);
-  angleNote = { x: p.x, y: p.y, text: `${E.at(st.cur, d.path)?.size ?? ""} pt` };
-}
-/** Scaling a group or several objects, from the corner opposite the handle, keeping their shape. */
 function startScale(i) {
   const b = selBox();
   if (!b || !b.w || !b.h) return null;
@@ -581,10 +833,10 @@ function scaleTo(d, p) {
 }
 /** Turning: about the middle of what's selected; shift turns in steps of 15°. */
 function startRotate(p) {
-  // About the middle of what shows (a text's letters, not its text box).
-  const objs = selObjs(), b = selBox();
-  if (!b) return null;
-  const c = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+  // About the middle of the selection's outline: one text's frame (as the press turns it), else what shows.
+  const objs = selObjs(), one = objs.length === 1 && objs[0].type === "text" ? objs[0] : null, b = one ? null : selBox();
+  if (!one && !b) return null;
+  const c = one ? { x: one.x + one.w / 2, y: one.y + one.h / 2 } : { x: b.x + b.w / 2, y: b.y + b.h / 2 };
   const a0 = Math.atan2(p.y - Y(c.y), p.x - X(c.x));
   return { kind: "rotate", c, a0, applied: 0, start: objs.length === 1 ? objs[0].rotate ?? 0 : 0 };
 }
@@ -601,6 +853,34 @@ function rotateTo(d, p, steps) {
 
 function rectOf(d) { return { x: Math.min(d.x0, d.x), y: Math.min(d.y0, d.y), width: Math.abs(d.x - d.x0), height: Math.abs(d.y - d.y0) }; }
 /** Draws a new object where the pointer went: a click makes one of a usual size. */
+/** Drawing a new shape: it's on the card from the first move, following the pointer, as it will print.
+ *  Shift makes a box or oval a square or circle (a line: in steps of 45°); option draws it from its middle. */
+function drawTo(d, p, shift, alt) {
+  if (!d.path && Math.hypot(p.x - d.x0, p.y - d.y0) < 3) return; // not a drag yet: a click makes one its default size
+  const tool = st.tool, a = unit({ x: d.x0, y: d.y0 }), u = unit(p);
+  let dx = u.x - a.x, dy = u.y - a.y;
+  if (tool === "line") {
+    if (shift) { const t = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4), L = Math.hypot(dx, dy); dx = Math.cos(t) * L; dy = Math.sin(t) * L; }
+  } else if (shift) { const m = Math.max(Math.abs(dx), Math.abs(dy)); dx = Math.sign(dx || 1) * m; dy = Math.sign(dy || 1) * m; }
+  const from = alt && tool !== "line" ? { x: a.x - dx, y: a.y - dy } : a, to = { x: a.x + dx, y: a.y + dy };
+  const shape = tool === "line" ? { points: [from.x, from.y, to.x, to.y].map(r2) }
+    : { x: r2(Math.min(from.x, to.x)), y: r2(Math.min(from.y, to.y)), w: r2(Math.max(1, Math.abs(to.x - from.x))), h: r2(Math.max(1, Math.abs(to.y - from.y))) };
+  edit((c) => {
+    const o = d.path && E.at(c, d.path);
+    if (o) Object.assign(o, shape);
+    else d.path = E.add(c, { ...E.newObject(tool, 0, 0, 0, 0), ...shape });
+  }, true);
+  if (d.path && !inSel(d.path)) { st.scope = null; st.sel = [d.path]; }
+  overlay();
+}
+/** A shape drawn: the select tool again, the new shape selected; a text, typing in it. */
+function drawn(d) {
+  const tool = st.tool;
+  setTool("select");
+  settle();
+  select([d.path]);
+  if (tool === "text") startTyping(d.path);
+}
 function create(d) {
   const tool = st.tool, a = unit({ x: d.x0, y: d.y0 }), b = unit(d), o = E.newObject(tool, a.x, a.y, b.x, b.y);
   let path = null;
@@ -609,7 +889,7 @@ function create(d) {
   setTool("select");
   if (!path) return;
   select([path]);
-  if (tool === "text") { const t = $("e-panel").querySelector("textarea"); t?.focus(); t?.select(); }
+  if (tool === "text") startTyping(path);
 }
 
 function setTool(t) {
@@ -648,28 +928,30 @@ function renderStrip() {
     } else b.append(el("span", null, st.hooks.labelOf(t)));
     b.onclick = () => { if (!justDragged(b)) go(t); };
     if (t !== "cover") { b.dataset.movable = ""; reorderable(b, { list: () => [...row.querySelectorAll(".ecard[data-movable]")], onDrop: (from, to) => reorderStrip(intro, from, to) }); }
-    return b;
-  }));
-  const add = el("button", "ecard add");
-  add.innerHTML = intro ? "<b>+</b><span>instruction</span>" : "<b>+</b><span>new value</span>";
-  add.onclick = intro
-    ? () => deckChange(() => st.hooks.addInstruction(groupTargets().length - 2))
-    : () => { const id = st.hooks.addValue(); if (id) { go(id); renderStrip(); } };
-  row.append(add);
+    return t === st.target ? [b, cardActions(intro)] : b;
+  }).flat());
   row.querySelector(".on")?.scrollIntoView({ inline: "nearest", block: "nearest" });
+}
+/** Beside the card open now, in the strip: a new card just after it, and a copy of it just after it
+ *  (not of the cover: there's one), each opened in its place. */
+function cardActions(intro) {
+  const box = el("span", "ecard-acts"), t = st.target;
+  const b = (glyph, label, fn) => { const x = el("button", null, glyph); x.title = x.ariaLabel = label; x.onclick = fn; box.append(x); };
+  b("+", intro ? "a new instruction card, just after this one" : "a new value, just after this one", intro
+    ? () => deckChange(() => st.hooks.addInstruction(t === "cover" ? -1 : +t.slice(4)))
+    : () => { const id = st.hooks.addValue(t); if (id) { go(id); renderStrip(); } });
+  if (t !== "cover") b("⧉", "duplicate: a copy of this card, just after it", () => deckChange(() => st.hooks.duplicate(t)));
+  return box;
 }
 
 // ---- the panel ----------------------------------------------------------------------------------
 
-function setTab(t) {
-  st.tab = t;
-  for (const b of document.querySelectorAll("#e-tabs button")) b.classList.toggle("on", b.dataset.tab === t);
-  renderPanel();
-}
+function setTab(t) { st.tab = t; renderPanel(); }
 function renderPanel() {
   const box = $("e-panel");
   if (box.contains(document.activeElement) && document.activeElement.matches("textarea, input[type=number], input.eheading, input.eword, input.eurl") && st.pending != null) return; // mid-typing: leave the fields be
-  box.replaceChildren(...(isIns() ? insPanel() : st.tab === "layers" ? layersTab() : styleTab()));
+  for (const b of document.querySelectorAll("#e-tabs button")) b.classList.toggle("on", b.dataset.tab === st.tab);
+  box.replaceChildren(...(st.tab === "press" ? pressTab() : isIns() ? insPanel() : st.tab === "layers" ? layersTab() : styleTab()));
   nameFirstTab();
   renderTop();
 }
@@ -698,6 +980,7 @@ function control(c, paths) {
     if (c.tip) row.title = c.tip;
     return row;
   }
+  if (c.groups) return fontPicker(c, paths, v);
   if (c.kind === "choice" && c.options.length > 4) {
     const row = el("label", "eselect"), sel = el("select");
     for (const [x, text] of c.options) sel.append(new Option(text, x, false, String(x) === String(v)));
@@ -728,7 +1011,7 @@ function control(c, paths) {
   num.onchange = () => { settle(); const now = E.at(st.cur, paths[0]); if (now && c.applies(now, ctxNow())) num.value = r2(c.get(now, ctxNow())); };
   let label = c.label;
   if (c.id.startsWith("ink")) {
-    const d = +c.id.slice(3), ink = st.hooks.deck.press.inks[d], dot = el("span", "dot");
+    const d = +c.id.slice(3), ink = inksNow()[d], dot = el("span", "dot");
     dot.style.background = riso.inks[ink]?.hex ?? "#000";
     label = riso.inks[ink]?.name ?? ink;
     row.classList.add("edrum");
@@ -759,6 +1042,33 @@ function styleTab() {
 // Renaming starts each time from the word and card as they were when the field was focused, so typing
 // through a short word on the way to a long one doesn't lose a split word's cut.
 let renaming = null; // { word, card } while the word field has focus
+/** A value's screen on drum i: its kind (or the deck's), and its ruling and angle (empty: the deck's). */
+function screenRow(value, i) {
+  const deck = st.hooks.deck, own = value.screens?.[i] ?? {}, d = cardScreens(deck, null)[i];
+  const set = (part, x) => {
+    const all = (value.screens ?? deck.press.screens.map(() => null)).map((s) => (s ? { ...s } : {}));
+    if (x === null || x === "") delete all[i][part]; else all[i][part] = x;
+    st.hooks.setScreens(st.target, all);
+    value = st.hooks.valueOf(st.target);
+    usePress(pressNow()); st.press.print(); paint();
+  };
+  const row = el("div", "eselect efont einks escreen");
+  const btn = el("button", "efont-btn", own.kind ?? "deck's");
+  if (!own.kind) btn.title = `the deck's: ${d.kind}`;
+  dropList(row, btn, `pass ${i + 1} screen`, [[null, [["", `deck's (${d.kind})`], ...SCREEN_KINDS.map((k) => [k, k])]]], own.kind ?? "",
+    (k) => { set("kind", k || null); renderPanel(); });
+  const field = (part, lo, hi, label) => {
+    const n = el("input", "enum"); n.type = "number"; n.min = lo; n.max = hi; n.step = 1;
+    n.value = own[part] ?? ""; n.placeholder = String(d[part]); n.title = `${label} (empty: the deck's, ${d[part]})`;
+    n.setAttribute("aria-label", `pass ${i + 1} ${label}`);
+    n.onchange = () => { const x = n.value === "" ? null : Math.min(hi, Math.max(lo, Math.round(+n.value))); if (x !== null) n.value = x; set(part, x); };
+    return n;
+  };
+  row.append(el("span", null, "screen"), btn, field("lpi", 6, 80, "lines per inch"), el("span", "eunit", "lpi"), field("angle", -180, 180, "angle"), el("span", "eunit", "°"));
+  return row;
+}
+const SCREEN_KINDS = ["dot", "square", "elliptical", "line", "grain", "bayer", "solid"];
+const INK_NAMES = Object.keys(riso.inks).sort((a, b) => riso.inks[a].name.localeCompare(riso.inks[b].name));
 function valueSection(value) {
   const word = el("input", "eword"), meaning = el("textarea", "emeaning"), note = el("div", "hint");
   word.type = "text"; word.value = value.word; word.maxLength = LIMITS.name; word.setAttribute("aria-label", "Word");
@@ -793,7 +1103,208 @@ function valueSection(value) {
   box.onchange = () => st.hooks.setHidden(st.target, box.checked);
   hide.append(box, el("span", null, "hidden in play"));
   hide.title = "A hidden value stays in the deck but doesn't show up in play";
-  return section("value", el("div", "sub", "word"), word, note, el("div", "sub", "meaning"), meaning, hide);
+  // Deleting the card: a second press says so. Only the deck's creator removes cards.
+  const del = st.hooks.canRemove?.(st.target) && smallButton("delete card", "delete this value and its card from the deck", () => {
+    if (!del.classList.contains("sure")) { del.classList.add("sure"); del.textContent = "delete it?"; return; }
+    const t = st.target;
+    settle();
+    const next = st.hooks.removeValue(t);
+    st.history.delete(t);
+    if (next) deckChange(() => next); else close(); // the last value: back to the deck
+  });
+  return section("value", el("div", "sub", "word"), word, note, el("div", "sub", "meaning"), meaning, hide, del && (() => { const row = el("div", "erow"); row.append(del); return row; })());
+}
+
+
+// ---- the press tab: a value's own inks and screens, and the deck's press ----------------------------
+// A value card: "this card" (its own inks and screens) over "the deck" (paper and texture, which are
+// the deck's whatever card they're changed from). The cover and an instruction card print in the
+// deck's inks: their press tab is the deck's press, every part of it.
+
+/** A value's own inks and screens, drum by drum: the deck's, or one of its own. */
+function ownInkRows(value) {
+  const deckInks = st.hooks.deck.press.inks, own = value.inks ?? deckInks.map(() => null);
+  const reprint = (inks) => { usePress({ ...pressNow(), inks }); st.press.print(); paint(); };
+  return deckInks.map((deckInk, i) => {
+    const row = el("div", "eselect efont edrum einks"), name = (k) => riso.inks[k]?.name ?? k;
+    const btn = el("button", "efont-btn", own[i] ? name(own[i]) : `deck's (${name(deckInk)})`), dot = el("span", "dot");
+    dot.style.background = riso.inks[own[i] ?? deckInk]?.hex ?? "#000";
+    row.append(dot, el("span", null, `pass ${i + 1}`), btn);
+    // Each ink with its colour; hovered (or arrowed to), the card prints in it until the list closes.
+    dropList(row, btn, `pass ${i + 1} ink`, [[null, [["", `deck's (${name(deckInk)})`], ...INK_NAMES.map((k) => [k, name(k)])]]], own[i] ?? "",
+      (k) => { const next = [...own]; next[i] = k || null; st.hooks.setInks(st.target, next); reprint(pressNow().inks); renderPanel(); },
+      (o, k) => { const d = el("span", "dot"); d.style.background = riso.inks[k || deckInk]?.hex ?? "#000"; o.prepend(d); },
+      (k) => { const inks = [...pressNow().inks]; if (k !== null) inks[i] = k || deckInk; reprint(inks); });
+    return [row, screenRow(value, i)];
+  }).flat();
+}
+
+/** Changes the deck's press (`fn(press)`), then prints the open card on it. */
+function deckPress(fn, live) {
+  st.hooks.setPress(fn, live);
+  usePress(pressNow());
+  if (isIns()) show(); // its words print in the deck's swatches
+  st.press.print(); paint();
+}
+/** A number field for a deck setting. */
+function deckNumber(label, unit, lo, hi, step, get, set) {
+  const n = el("input", "enum"); n.type = "number"; n.min = lo; n.max = hi; n.step = step; n.value = get();
+  n.setAttribute("aria-label", label); n.title = label;
+  n.onchange = () => { const x = Math.min(hi, Math.max(lo, +n.value || 0)); n.value = x; deckPress((p) => set(p, x)); };
+  return [n, el("span", "eunit", unit)];
+}
+/** The deck's passes: ink, screen, ruling, angle and density, each drum. */
+function deckPassRows() {
+  const p = st.hooks.deck.press, name = (k) => riso.inks[k]?.name ?? k;
+  return p.inks.map((ink, i) => {
+    const row = el("div", "eselect efont edrum einks"), btn = el("button", "efont-btn", name(ink)), dot = el("span", "dot");
+    dot.style.background = riso.inks[ink]?.hex ?? "#000";
+    row.append(dot, el("span", null, `pass ${i + 1}`), btn);
+    const preview = (k) => { const inks = [...pressNow().inks]; if (k !== null && !st.hooks.valueOf?.(st.target)?.inks?.[i]) inks[i] = k; usePress({ ...pressNow(), inks }); st.press.print(); paint(); };
+    dropList(row, btn, `pass ${i + 1} ink`, [[null, INK_NAMES.map((k) => [k, name(k)])]], ink,
+      (k) => { deckPress((q) => { q.inks[i] = k; }); renderPanel(); },
+      (o, k) => { const d = el("span", "dot"); d.style.background = riso.inks[k]?.hex ?? "#000"; o.prepend(d); }, preview);
+    const scr = el("div", "eselect efont einks escreen"), kind = el("button", "efont-btn", p.screens[i]);
+    dropList(scr, kind, `pass ${i + 1} screen`, [[null, SCREEN_KINDS.map((k) => [k, k])]], p.screens[i], (k) => { deckPress((q) => { q.screens[i] = k; }); renderPanel(); });
+    scr.append(el("span", null, "screen"), kind,
+      ...deckNumber(`pass ${i + 1} lines per inch`, "lpi", 6, 80, 1, () => p.drums[i].lpi, (q, x) => { q.drums[i].lpi = Math.round(x); }),
+      ...deckNumber(`pass ${i + 1} angle`, "°", -180, 180, 1, () => p.drums[i].angle, (q, x) => { q.drums[i].angle = Math.round(x); }));
+    const dens = el("div", "eselect efont einks escreen");
+    dens.append(el("span", null, "density"), ...deckNumber(`pass ${i + 1} density`, "", 0, 2, 0.05, () => p.drums[i].density, (q, x) => { q.drums[i].density = x; }));
+    return [row, scr, dens];
+  }).flat();
+}
+/** The deck's paper, texture and boil. */
+function deckSheetRows() {
+  const p = st.hooks.deck.press, out = [];
+  const papers = el("div", "epapers");
+  for (const name of Object.keys(riso.papers)) {
+    const b = el("button", name === p.paper ? "on" : ""), sw = el("span", "sw");
+    sw.style.background = `rgb(${riso.papers[name].join(",")})`;
+    b.append(sw, el("span", null, name)); b.title = name;
+    b.onclick = () => { deckPress((q) => { q.paper = name; }); renderPanel(); };
+    papers.append(b);
+  }
+  out.push(el("div", "sub", "paper"), papers, el("div", "sub", "texture"));
+  for (const [k, label] of [["edges", "ragged edges"], ["tooth", "paper tooth"], ["registration", "misregistration"]]) {
+    const row = el("label", "eslider"), range = el("input"), num = el("input");
+    range.type = "range"; num.type = "number";
+    for (const i of [range, num]) Object.assign(i, { min: 0, max: 1, step: 0.05, value: r2(p.texture[k]) });
+    const set = (v, live) => deckPress((q) => { q.texture[k] = Math.min(1, Math.max(0, +v)); }, live);
+    range.oninput = () => { num.value = range.value; set(range.value, true); };
+    range.onchange = () => set(range.value);
+    num.onchange = () => { if (num.value !== "") { range.value = num.value; set(num.value); } };
+    row.append(el("span", null, label), range, num);
+    out.push(row);
+  }
+  const boil = el("div", "echips");
+  boil.append(el("span", null, "boil"));
+  for (const b of ["off", "subtle", "full"]) {
+    const x = el("button", b === p.texture.boil ? "on" : "", b);
+    x.onclick = () => { deckPress((q) => { q.texture.boil = b; }); renderPanel(); };
+    boil.append(x);
+  }
+  out.push(boil, el("p", "hint", "Boil moves the print on the board as people play."));
+  return out;
+}
+// ---- the deck's swatches: named ink mixes, an amount of each pass. Instruction cards' headings and
+// blocks print in them. Each shows a still printed on the deck's press.
+
+const CHIP = 26, swatchStills = new Map(); // key → canvas
+let chipsWanted = new Map(), chipsPrinting = false;
+/** A swatch's still: a square of its inks on the deck's paper, printed on the hidden press. */
+function swatchChip(inks) {
+  const t = el("span", "eswatch"), press = cardPress(st.hooks.deck, null), k = hash(JSON.stringify([inks, press]));
+  t.dataset.k = k;
+  if (swatchStills.has(k)) t.append(copyCanvas(swatchStills.get(k)));
+  else { chipsWanted.set(k, { inks, press }); printChips(); }
+  return t;
+}
+const copyCanvas = (c) => { const d = document.createElement("canvas"); d.width = c.width; d.height = c.height; d.style.cssText = c.style.cssText; d.getContext("2d").drawImage(c, 0, 0); return d; };
+function printChips() {
+  if (chipsPrinting) return;
+  chipsPrinting = true;
+  enqueue(async () => {
+    try {
+      while (chipsWanted.size) {
+        const [k, { inks, press }] = chipsWanted.entries().next().value;
+        chipsWanted.delete(k);
+        if (!swatchStills.has(k)) {
+          setPress(press);
+          if (swatchStills.size > 200) swatchStills.clear();
+          const art = { schema: "riso-artwork", version: 1, units: "px", items: [{ type: "rect", x: 0, y: 0, w: CARD, h: CARD, inks }] };
+          swatchStills.set(k, await printLayer(art, { x: 0, y: 0, w: CARD, h: CARD }, CHIP));
+        }
+        for (const t of document.querySelectorAll(`.eswatch[data-k="${k}"]`)) t.replaceChildren(copyCanvas(swatchStills.get(k)));
+      }
+    } finally { chipsPrinting = false; }
+  });
+}
+/** "pass 1 60% · pass 3 100%": what's in a swatch. */
+const swatchSays = (inks) => Object.entries(inks).sort().map(([d, a]) => `pass ${+d + 1} ${Math.round(a * 100)}%`).join(" · ") || "no ink";
+/** The instruction cards (and their parts) that print in swatch `id`. */
+const swatchUses = (id) => st.hooks.deck.instructions.filter((c) => c.headingSwatch === id || c.blocks.some((b) => b.swatch === id)).length;
+let openSwatch = null; // the swatch whose amounts show
+function swatchSection() {
+  const p = st.hooks.deck.press, list = p.swatches ?? [], ink = (i) => riso.inks[p.inks[i]]?.name ?? p.inks[i];
+  const rows = list.map((s, at) => {
+    const box = el("div", "eswatchbox" + (openSwatch === s.id ? " open" : "")), head = el("div", "eswatchrow");
+    const name = el("input", "eswatchname"); name.value = s.name; name.maxLength = LIMITS.name; name.setAttribute("aria-label", "swatch name");
+    name.onchange = () => { const v = name.value.trim(); if (v) deckPress((q) => { q.swatches[at].name = v; }); else name.value = s.name; };
+    const more = el("button", "eswatchmore", openSwatch === s.id ? "▴" : "▾");
+    more.title = more.ariaLabel = openSwatch === s.id ? "hide its amounts" : "its amounts";
+    more.onclick = () => { openSwatch = openSwatch === s.id ? null : s.id; renderPanel(); };
+    head.append(swatchChip(s.inks), name, el("span", "eswatchsays", swatchSays(s.inks)), more);
+    box.append(head);
+    if (openSwatch === s.id) {
+      for (let i = 0; i < p.inks.length; i++) {
+        const row = el("label", "eslider edrum"), dot = el("span", "dot"), range = el("input"), num = el("input");
+        dot.style.background = riso.inks[p.inks[i]]?.hex ?? "#000";
+        range.type = "range"; num.type = "number";
+        for (const x of [range, num]) Object.assign(x, { min: 0, max: 100, step: 5, value: Math.round((s.inks[i] ?? 0) * 100) });
+        range.setAttribute("aria-label", `${s.name}: pass ${i + 1}`);
+        const set = (v, live) => deckPress((q) => { const a = Math.min(100, Math.max(0, +v || 0)) / 100, w = q.swatches[at]; if (a > 0) w.inks[i] = a; else delete w.inks[i]; }, live);
+        range.oninput = () => { num.value = range.value; set(range.value, true); };
+        range.onchange = () => { set(range.value); renderPanel(); };
+        num.onchange = () => { range.value = num.value; set(num.value); renderPanel(); };
+        row.title = `pass ${i + 1}: ${ink(i)}`;
+        row.append(dot, el("span", null, `pass ${i + 1}`), range, num);
+        box.append(row);
+      }
+      const uses = swatchUses(s.id);
+      const del = smallButton("delete swatch", uses ? `${uses} instruction card${uses > 1 ? "s" : ""} print in it: they go back to the default` : "delete this swatch", () => {
+        if (!del.classList.contains("sure")) { del.classList.add("sure"); del.textContent = uses ? `delete it? ${uses} card${uses > 1 ? "s" : ""} go back to the default` : "delete it?"; return; }
+        openSwatch = null;
+        deckPress((q) => { q.swatches.splice(at, 1); });
+        renderPanel();
+      });
+      const r = el("div", "erow"); r.append(del); box.append(r);
+    }
+    return box;
+  });
+  const add = smallButton("+ swatch", "a new swatch", () => {
+    const id = "s" + Date.now().toString(36);
+    openSwatch = id;
+    deckPress((q) => { (q.swatches ??= []).push({ id, name: `swatch ${list.length + 1}`, inks: { 0: 1 } }); });
+    renderPanel();
+  }, list.length >= LIMITS.swatches);
+  const r = el("div", "erow"); r.append(add);
+  return section("swatches · the deck", el("p", "hint", "Named mixes of the deck's inks. Instruction cards' headings and text print in them: a change here changes every card that uses it."), rows, r);
+}
+
+function pressTab() {
+  const value = st.hooks.valueOf?.(st.target);
+  if (!value) return [section("the deck · every card",
+    el("p", "hint", "The cover and instruction cards print in the deck's inks, so these are the deck's: changing them changes every card. A value card with inks or screens of its own keeps those."),
+    deckPassRows(), deckSheetRows()), swatchSection()];
+  const toCover = el("button", "t", "the deck's inks: on the cover ›");
+  toCover.onclick = () => { st.tab = "press"; go("cover"); };
+  return [
+    section("this card", el("p", "hint", "Only this card. “deck's” prints in the deck's ink or screen for that pass."), ownInkRows(value)),
+    section("the deck · every card", el("p", "hint", "Paper and texture are the deck's: changing them here changes every card."), deckSheetRows(),
+      el("p", "hint", "The deck's own inks and screens are set on the cover or an instruction card."), (() => { const r = el("div", "erow"); r.append(toCover); return r; })()),
+    swatchSection(),
+  ];
 }
 
 const chips = (options, onpick) => {
@@ -818,7 +1329,24 @@ function arrangeSection(objs) {
     row.append(i, el("span", null, "with the card"));
     out.push(row);
   }
-  if (n > 2) out.push(el("div", "sub", "spread out"), chips([["x", "across"], ["y", "down"]], (v) => edit((c) => E.spread(c, st.sel, v === "x", visualBox))));
+  // Spread out evenly: three or more between the outermost two; with the card, across all of it.
+  const withCard = n > 1 && st.withCard;
+  if (n > 2 || withCard) {
+    const spread = el("div", "eicons");
+    for (const [across, glyph, label] of [[true, "↔", "spread out evenly across"], [false, "↕", "spread out evenly down"]]) {
+      const b = el("button", null, glyph); b.title = b.ariaLabel = label + (withCard ? ", over the whole card" : "");
+      b.onclick = () => edit((c) => E.spread(c, st.sel, across, visualBox, withCard));
+      spread.append(b);
+    }
+    out.push(el("div", "sub", withCard ? "spread out evenly over the card" : "spread out evenly"), spread);
+  }
+  const mirror = el("div", "eicons");
+  for (const [across, glyph, label] of [[true, "⇋", "mirror left to right (⇧H)"], [false, "⇵", "mirror top to bottom (⇧V)"]]) {
+    const b = el("button", null, glyph); b.title = b.ariaLabel = label;
+    b.onclick = () => doMirror(across);
+    mirror.append(b);
+  }
+  out.push(el("div", "sub", "mirror"), mirror);
   out.push(el("div", "sub", "order"), chips([["toBack", "to back"], ["back", "back"], ["front", "front"], ["toFront", "to front"]], (v) => order(v)));
   const g = n === 1 && objs[0].type === "group", more = [];
   if (n > 1 && sameList) more.push(["group", "group"]);
@@ -827,11 +1355,74 @@ function arrangeSection(objs) {
   out.push(el("div", "sub", ""), chips(more, (v) => ({ group: doGroup, ungroup: doUngroup, duplicate, delete: doDelete })[v]()));
   return section("arrange", out);
 }
+function doMirror(across) { if (st.sel.length) edit((c) => E.mirror(c, st.sel, across)); }
 function order(where) { let paths; edit((c) => { paths = E.reorder(c, st.sel, where); }); select(paths); }
 function doGroup() { if (st.sel.length < 2) return; let p; edit((c) => { p = E.group(c, st.sel); }); if (p) select([p]); }
 function doUngroup() { if (st.sel.length !== 1) return; let ps; edit((c) => { ps = E.ungroup(c, st.sel[0]); }); select(ps); }
 
+// ---- a layer's thumbnail: the layer alone, printed on the maker's hidden press in the card's inks and
+// screens, fitted to a small square. Kept until the layer (or the press) changes; the missing ones print
+// one after another, and each goes into its row when it's done.
+const THUMB = 36, thumbs = new Map(); // key → canvas
+let thumbsWanted = new Map(); // key → { art, box }: to print
+const hash = (t) => { let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36) + t.length; };
+/** The card with only the layer at `path` in it (and the groups it's in), its own edge left off. */
+function layerAlone(card, path) {
+  const c = structuredClone(card), root = c.items[0];
+  delete root.border;
+  c.items = [root];
+  let node = root;
+  for (const i of path.slice(1)) { const child = node.items[i]; node.items = [child]; node = child; }
+  // Paper (a knockout) prints as nothing on its own: over a faint wash of the first ink, it shows.
+  const paperOnly = (o) => (o.type === "group" ? (o.items ?? []).every(paperOnly) : o.knockout === true || o.swatch === "paper");
+  if (paperOnly(node)) root.items.unshift({ type: "rect", x: -CARD, y: -CARD, w: 3 * CARD, h: 3 * CARD, inks: { 0: 0.35 } });
+  return c;
+}
+/** Where the layer at `path` prints on the card, in card units, or null. A group's: round its layers. */
+function layerBox(path) {
+  const o = E.at(st.cur, path);
+  if (o?.type === "group") {
+    const bs = (o.items ?? []).map((_, i) => layerBox([...path, i])).filter(Boolean);
+    if (!bs.length) return null;
+    const x = Math.min(...bs.map((b) => b.x)), y = Math.min(...bs.map((b) => b.y));
+    return { x, y, w: Math.max(...bs.map((b) => b.x + b.w)) - x, h: Math.max(...bs.map((b) => b.y + b.h)) - y };
+  }
+  let cs;
+  try { cs = st.art.bounds(st.placed, path)?.corners; } catch { return null; }
+  if (!cs) return null;
+  const k = 96 / 25.4 / st.fit, xs = cs.map((q) => (q[0] ?? q.x) * k), ys = cs.map((q) => (q[1] ?? q.y) * k); // the sheet's mm, the card at its corner
+  const x = Math.min(...xs), y = Math.min(...ys);
+  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+}
+function layerThumb(path) {
+  const t = el("span", "lthumb"), box = st.placed && layerBox(path);
+  if (!box) return t;
+  const art = layerAlone(st.cur, path), k = hash(JSON.stringify([art, pressNow(), Object.values(box).map(Math.round)]));
+  t.dataset.k = k;
+  if (thumbs.has(k)) t.append(thumbs.get(k));
+  else { thumbsWanted.set(k, { art, box }); printThumbs(); }
+  return t;
+}
+let thumbsPrinting = false;
+function printThumbs() {
+  if (thumbsPrinting) return;
+  thumbsPrinting = true;
+  enqueue(async () => {
+    try {
+      while (thumbsWanted.size) {
+        const [k, { art, box }] = thumbsWanted.entries().next().value;
+        thumbsWanted.delete(k);
+        if (thumbs.has(k)) continue;
+        setPress(pressNow());
+        if (thumbs.size > 300) thumbs.clear(); // stills of earlier edits
+        thumbs.set(k, await printLayer(art, box, THUMB));
+        $("e-panel").querySelector(`.lthumb[data-k="${k}"]`)?.replaceChildren(thumbs.get(k));
+      }
+    } finally { thumbsPrinting = false; }
+  });
+}
 function layersTab() {
+  thumbsWanted = new Map(); // only this list's: a list redrawn before they printed wants its own
   const list = el("div", "elayers");
   const selKeys = new Set(st.sel.map(key));
   for (const { path, o, depth } of E.layers(st.cur)) {
@@ -844,7 +1435,7 @@ function layersTab() {
     const del = el("button", "del", "×");
     del.title = del.ariaLabel = "delete";
     del.onclick = (e) => { e.stopPropagation(); doDelete([path]); };
-    row.append(eye, name);
+    row.append(eye, layerThumb(path), name);
     const parent = E.at(st.cur, path.slice(0, -1));
     if (E.MASKABLE.has(o.type) && parent?.type === "group") {
       const m = el("button", "mask", "◐");
@@ -965,6 +1556,7 @@ function keydown(e) {
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") { step(e.key === "ArrowLeft" ? -1 : 1); e.preventDefault(); }
     return;
   }
+  if (e.key === "Enter" && st.sel.length === 1 && E.at(st.cur, st.sel[0])?.type === "text") { startTyping(st.sel[0]); e.preventDefault(); return; }
   if (mod && e.key.toLowerCase() === "g") { e.shiftKey ? doUngroup() : doGroup(); e.preventDefault(); return; }
   if (mod && e.key.toLowerCase() === "d" && st.sel.length) { duplicate(); e.preventDefault(); return; }
   if (mod && (e.key.toLowerCase() === "c" || e.key.toLowerCase() === "x") && st.sel.length) { copy(e.key.toLowerCase() === "x"); e.preventDefault(); return; }
@@ -979,8 +1571,9 @@ function keydown(e) {
     e.preventDefault(); return;
   }
   if (arrows[e.key] && !st.sel.length && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { step(e.key === "ArrowLeft" ? -1 : 1); e.preventDefault(); return; }
+  if (!mod && e.shiftKey && st.sel.length && (e.key === "H" || e.key === "V")) { doMirror(e.key === "H"); e.preventDefault(); return; }
   if (!mod) {
-    const tool = { v: "select", t: "text", b: "rect", o: "ellipse", l: "line" }[e.key.toLowerCase()];
+    const tool = { v: "select", t: "text", b: "rect", o: "ellipse", y: "triangle", l: "line" }[e.key.toLowerCase()];
     if (tool) { setTool(tool); e.preventDefault(); }
   }
 }
@@ -1040,8 +1633,8 @@ const PLACE_ICONS = {
 const insArtMemo = { key: "", val: null };
 /** The card's artwork as laid out now, with its blocks' boxes (kept until the card changes). */
 function insArt() {
-  const k = insN() + "|" + JSON.stringify(st.cur);
-  if (insArtMemo.key !== k) Object.assign(insArtMemo, { key: k, val: instructionCards.art(st.cur, insN() + 1) });
+  const sw = st.hooks.deck.press.swatches, k = insN() + "|" + JSON.stringify(st.cur) + JSON.stringify(sw);
+  if (insArtMemo.key !== k) Object.assign(insArtMemo, { key: k, val: instructionCards.art(st.cur, insN() + 1, sw) });
   return insArtMemo.val;
 }
 /** The note that the words don't fit, shown as they're typed. */
@@ -1114,7 +1707,7 @@ function insTools() {
   bar.append(el("div", "sub", head ? "the heading" : `block ${st.insAt + 1}`));
   const sizeRow = row("size", "size", ["normal", "xsmall", "small", "large"], ["M", "XS", "S", "L"]);
   sizeRow.append(...[2, 3, 1, 4].map((i) => sizeRow.children[i])); // XS S M L
-  bar.append(sizeRow, row("align", "align", ["left", "center", "right"], ["left", "centre", "right"], ALIGN_ICONS));
+  bar.append(sizeRow, row("align", "align", ["left", "center", "right"], ["left", "centre", "right"], ALIGN_ICONS), swatchMenu(head, target));
   const own = !head && st.cur.blocks[st.insAt]?.font, zorzal = own === "heading";
   if (!head) bar.append(row("font", "font", ["text", "heading", "display"], ["Sato", "Zorzal", "Meringue"]));
   if (!head) {
@@ -1136,6 +1729,22 @@ function insTools() {
   }
   queueMicrotask(syncTools);
   return bar;
+}
+
+/** The swatch the heading or a block prints in: the deck's swatches, each with its still; none chosen,
+ *  the default ("heading" for the heading and a block in a heading font, "body" for other text). */
+function swatchMenu(head, target) {
+  const sw = st.hooks.deck.press.swatches ?? [], key = head ? "headingSwatch" : "swatch";
+  const o = target(st.cur), dflt = head || o?.font === "heading" ? "heading" : "body";
+  const named = (id) => sw.find((s) => s.id === id);
+  const now = named(o?.[key]) ? o[key] : "", shown = named(now || dflt);
+  const row = el("div", "eselect efont eswatchpick"), btn = el("button", "efont-btn", now ? named(now).name : `default (${shown?.name ?? dflt})`);
+  row.append(el("span", null, "colour"), swatchChip(shown?.inks ?? (dflt === "heading" ? { 0: 1 } : { 1: 1 })), btn);
+  btn.addEventListener("pointerdown", (e) => e.preventDefault()); // the field keeps the cursor
+  dropList(row, btn, head ? "heading colour" : "block colour", [[null, [["", `default (${shown?.name ?? dflt})`], ...sw.map((s) => [s.id, s.name])]]], now,
+    (id) => fromTools((c) => { const t = target(c); if (id) t[key] = id; else delete t[key]; }),
+    (opt, id) => opt.prepend(swatchChip(named(id || dflt)?.inks ?? {})));
+  return row;
 }
 
 function insPanel() {
@@ -1304,6 +1913,71 @@ function deckChange(fn) {
   for (const t of [...st.history.keys()]) if (t.startsWith("ins:")) st.history.delete(t); // their places changed
   if (to) go(to);
   renderStrip();
+}
+
+// ---- the font menu ---------------------------------------------------------------------------------
+
+/** The font menu: a button in the font it names, opening a list of every font, by kind, each in its own
+ *  face. Arrow keys move through it, Enter picks, Escape closes, typing a letter jumps to the fonts
+ *  starting with it. */
+function fontPicker(c, paths, v) {
+  const row = el("div", "eselect efont"), btn = el("button", "efont-btn", v);
+  btn.style.fontFamily = `"${v}"`;
+  row.append(el("span", null, c.label), btn);
+  dropList(row, btn, c.label, c.groups.map(([kind, fonts]) => [kind, fonts.map((f) => [f, f])]), v,
+    (f) => { if (f !== v) setOn(c, paths, f); },
+    (o, f) => { o.style.fontFamily = `"${f}"`; });
+  return row;
+}
+/** A list that drops from `btn` in `row`: groups of [value, text] under a heading (null: none), the
+ *  current one marked. `look(option, value)` dresses an option; `preview(value)` is called as one is
+ *  hovered or arrowed to, and with null when the list closes without a pick. Keys: arrows, a letter,
+ *  Escape. */
+function dropList(row, btn, label, groups, current, pick, look, preview) {
+  btn.type = "button";
+  btn.setAttribute("aria-haspopup", "listbox"); btn.setAttribute("aria-expanded", "false");
+  let list = null;
+  const opts = () => [...list.querySelectorAll("[role=option]")];
+  const shut = (refocus, picked) => {
+    if (!list) return;
+    list.remove(); list = null; btn.setAttribute("aria-expanded", "false");
+    removeEventListener("pointerdown", outside, true);
+    if (!picked) preview?.(null);
+    if (refocus) btn.focus();
+  };
+  const outside = (e) => { if (!row.contains(e.target)) shut(false); };
+  btn.onclick = () => {
+    if (list) return shut(true);
+    list = el("div", "efont-list");
+    list.setAttribute("role", "listbox"); list.setAttribute("aria-label", label);
+    for (const [kind, items] of groups) {
+      if (kind) list.append(el("div", "caps", kind));
+      for (const [value, text] of items) {
+        const o = el("button", "efont-opt" + (value === current ? " on" : ""), text);
+        o.type = "button"; look?.(o, value);
+        o.setAttribute("role", "option"); o.setAttribute("aria-selected", String(value === current));
+        o.onclick = () => { shut(false, true); pick(value); };
+        if (preview) { o.onpointerenter = o.onfocus = () => preview(value); }
+        list.append(o);
+      }
+    }
+    if (preview) list.onpointerleave = () => preview(null);
+    list.onkeydown = (e) => {
+      e.stopPropagation(); // the menu's keys aren't the editor's shortcuts
+      const all = opts(), i = all.indexOf(document.activeElement);
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); all[Math.max(0, Math.min(all.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))]?.focus(); }
+      else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); shut(true); }
+      else if (/^[a-z]$/i.test(e.key)) {
+        const from = all.slice(i + 1).concat(all.slice(0, i + 1));
+        from.find((o) => o.textContent.toLowerCase().startsWith(e.key.toLowerCase()))?.focus();
+      }
+    };
+    row.append(list);
+    btn.setAttribute("aria-expanded", "true");
+    addEventListener("pointerdown", outside, true);
+    const on = list.querySelector(".on") ?? opts()[0];
+    on.scrollIntoView({ block: "center" }); on.focus({ preventScroll: true });
+  };
 }
 
 // ---- tooltips: the editor's own, quicker than the browser's ------------------------------------

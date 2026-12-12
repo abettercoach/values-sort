@@ -29,7 +29,7 @@
       // the notice card's last lines: who else is here (two lines, the corner shows only so much)
       visitors: { zero: "just you,\nfor now", one: "1 visitor\nis present", other: "{n} visitors\nare present" },
       // the end card
-      endAll: "That's all the cards.",
+      endAll: "That's all the cards.\nFinished?", // two lines: all that shows of the end card, tucked in its corner
       endDone: "When you're done,",
       endFinish: "continue to finish",
       endOr: "or ",
@@ -38,6 +38,9 @@
       // a link's label, asked whether to leave; pressing someone else's card
       leaveFor: "leave for {where}? click again",
       notYours: "only its owner can move this card",
+      editCard: "edit card",
+      editLocked: "someone else is editing this card",
+      editLockedCreator: "the deck's creator locked this card",
       // beside the flip button by a selection (a keyboard, or a touch screen)
       flipAll: "click or press space to flip all",
       flipAllTouch: "click to flip all",
@@ -60,7 +63,7 @@
       customDeck: "un mazo personalizado hecho con",
       from: "de",
       visitors: { zero: "solo tú,\npor ahora", one: "1 visitante\npresente", other: "{n} visitantes\npresentes" },
-      endAll: "Esas son todas las tarjetas.",
+      endAll: "Esas son todas las tarjetas.\n¿Terminaste?",
       endDone: "Cuando termines,",
       endFinish: "continúa para terminar",
       endOr: "o ",
@@ -68,6 +71,9 @@
       endResetSure: "¿empezar de nuevo? haz clic otra vez.",
       leaveFor: "¿ir a {where}? haz clic otra vez",
       notYours: "solo quien la puso puede mover esta tarjeta",
+      editCard: "editar tarjeta",
+      editLocked: "alguien más está editando esta tarjeta",
+      editLockedCreator: "quien creó el mazo bloqueó esta tarjeta",
       flipAll: "haz clic o pulsa espacio para voltearlas todas",
       flipAllTouch: "haz clic para voltearlas todas",
       spreadKeep: "mantener",

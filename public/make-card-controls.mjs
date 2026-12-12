@@ -9,7 +9,16 @@
 //   applies(o, ctx), get(o, ctx), set(o, v, ctx) }
 // ctx: { card (the whole artwork, for its swatches), drums (how many inks the press has) }
 
-export const FONTS = ["Fraunces", "Instrument Serif", "DM Serif Display", "Zorzal", "Inter", "Space Grotesk", "Bricolage Grotesque", "Syne", "Sato", "Archivo Black", "Rubik Mono One", "IBM Plex Mono"];
+// The fonts a card's text can be in, by kind: the site's own (Zorzal, Sato), the free ones it uses, and the
+// card font library (fonts-ofl/library.css).
+export const FONT_GROUPS = [
+  ["serif", ["Fraunces", "Instrument Serif", "DM Serif Display", "Zorzal", "Playfair Display", "Libre Baskerville", "Lora", "EB Garamond", "Cormorant Garamond", "Crimson Pro", "Bodoni Moda", "Young Serif", "Gloock", "Abril Fatface"]],
+  ["sans", ["Inter", "Space Grotesk", "Bricolage Grotesque", "Syne", "Sato", "Fredoka", "Unbounded"]],
+  ["handwritten", ["Caveat", "Patrick Hand", "Kalam", "Gochi Hand", "Indie Flower", "Shadows Into Light", "Reenie Beanie", "Dancing Script", "Sacramento"]],
+  ["display", ["Archivo Black", "Anton", "Bebas Neue", "Big Shoulders Display", "Rubik Mono One", "Righteous", "Shrikhand", "Bungee", "Monoton"]],
+  ["mono", ["IBM Plex Mono", "Space Mono"]],
+];
+export const FONTS = FONT_GROUPS.flatMap(([, fs]) => fs);
 export const WEIGHTS = [300, 400, 500, 600, 700, 800, 900];
 export const PATTERNS = ["lines", "crosshatch", "contour", "stipple", "woodgrain", "weave", "topographic", "fingerprint", "brick", "rings", "rays", "ripple", "spiral", "waves"];
 export const TEXT_MAX = 2000; // the press's limit for one text
@@ -79,7 +88,7 @@ function stretch(i) {
 export const CONTROLS = [
   // text
   { id: "text", section: "text", label: "text", kind: "text", applies: isText, get: (o) => o.text, set: (o, v) => { o.text = String(v ?? "").slice(0, TEXT_MAX); } },
-  choice("font", "text", "font", FONTS.map((f) => [f, f]), isText, (o) => o.font ?? "Space Grotesk", (o, v) => { o.font = v; }),
+  { ...choice("font", "text", "font", FONTS.map((f) => [f, f]), isText, (o) => o.font ?? "Space Grotesk", (o, v) => { o.font = v; }), groups: FONT_GROUPS },
   choice("weight", "text", "weight", WEIGHTS.map((w) => [w, String(w)]), isText, (o) => o.weight ?? 400, (o, v) => setOr(o, "weight", v, 400)),
   toggle("italic", "text", "italic", isText, (o) => !!o.italic, (o, v) => setOr(o, "italic", v || null)),
   toggle("caps", "text", "capitals", isText, (o) => !!o.caps, (o, v) => setOr(o, "caps", v || null)),
@@ -87,12 +96,10 @@ export const CONTROLS = [
   { ...choice("align", "text", "align", [["left", "align left"], ["center", "align center"], ["right", "align right"]], isText, (o) => o.align ?? "left", (o, v) => setOr(o, "align", v, "left")), icons: true },
   { ...choice("verticalAlign", "text", "", [["top", "at the top"], ["middle", "in the middle"]], isText, (o) => o.verticalAlign ?? "top", (o, v) => setOr(o, "verticalAlign", v, "top")), icons: true },
   slider("tracking", "text", "letter spacing", -20, 80, 0.5, isText, (o) => o.tracking ?? 0, (o, v) => setOr(o, "tracking", v, 0)),
-  slider("width", "text", "width", 10, 2000, 1, isText, (o) => o.w, (o, v) => { o.w = v; }),
   slider("leading", "text", "line spacing", 0.5, 3, 0.05, isText, (o) => o.leading ?? 1.25, (o, v) => setOr(o, "leading", v, 1.25)),
   slider("stretchX", "text", "stretch across", 0.1, 4, 0.01, isText, (o) => o.stretch?.[0] ?? 1, stretch(0)),
   slider("stretchY", "text", "stretch down", 0.1, 4, 0.01, isText, (o) => o.stretch?.[1] ?? 1, stretch(1)),
   slider("outline", "text", "outline only", 0, 12, 0.25, isText, (o) => o.outline?.width ?? 0, (o, v) => { if (!v) delete o.outline; else o.outline = { ...(o.outline ?? {}), width: v }; }),
-  slider("inset", "text", "inset", 0, 80, 1, isText, (o) => o.inset ?? 0, (o, v) => setOr(o, "inset", v, 0)),
 
   // shape and line
   slider("corner", "shape", "corners", 0, 180, 1, (o) => o.type === "rect", (o) => o.corner ?? 0, (o, v) => setOr(o, "corner", v, 0)),

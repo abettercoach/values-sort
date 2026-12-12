@@ -25,6 +25,10 @@ const DECK_ID = /^\/play\/([a-z0-9][a-z0-9-]{0,39})$/.exec(location.pathname)?.[
 // It's read from the maker's storage and played alone: never in the room, so nobody else sees it.
 const TRY = new URLSearchParams(location.search).get("try");
 // Your sort is kept per deck, in this browser (the default deck's under the key it always had).
+// A deck edited together, opened from its editors' board link (/play/<id>#edit/<key>): a card turned over
+// has "edit card", to its card in the maker. PROTOTYPE, with editing together (server/edit.js). The key
+// is in the address's fragment, so it never reaches the server in a request.
+const EDIT_KEY = !TRY && DECK_ID !== "default" ? /^#edit\/([A-Za-z0-9_-]{20,})$/.exec(location.hash)?.[1] ?? null : null;
 const STORE_KEY = TRY ? "values-sort-1:try:" + TRY : DECK_ID === "default" ? "values-sort-1" : "values-sort-1:" + DECK_ID;
 
 const G2 = {
@@ -54,7 +58,7 @@ const G2 = {
   lift: { i: null, v: 0, at: 0 }, // the corner shown, and how far it's lifted (0 to 1), easing to cornerCard()
   hoverCard: null, tapCard: null, // your card under the mouse; your card last tapped (touch): its corner lifts
   turns: new Map(), // value index -> { from, at }: cards easing into their turn after being put down
-  deckUp: 0, deckUpTo: 0, // how far the deck has risen out of the corner on the landing (0 peeking, 1 up)
+  pileUp: 0, pileOver: false, // the pile (or the end card): how far it is out of its corner (0 tucked), and whether the pointer is on it
   metaShown: new Set(), metaGone: new Set(), metaFade: new Map(), // meta instructions whose moment to show has come, or has passed, and how far each is faded (0 shown, 1 gone)
   note: { out: 0, outTo: 0, j: -1, c: null, glide: null }, // the notice card, top right (noticeDock): how far it's pulled out, its index in AB.ins, its place in the pile once taken
   intro: 1, introTo: 1, introOnce: true,
@@ -131,11 +135,12 @@ function placeCard(c, x, y, k = 1, rot = 0) {
   if (c.at === at) return;
   c.at = at;
   const s = CARD * k, cx = x + s / 2, cy = y + s / 2, tpl = G2.deck[c.i];
-  refresh(c.frame, { t: "frame", x, y, w: s, h: s, clip: true, noBorder: true, noLabel: true, text: "", r: 8 * k, rot: rot || undefined });
+  const cr = cardCorner(c.i);
+  refresh(c.frame, { t: "frame", x, y, w: s, h: s, clip: true, noBorder: true, noLabel: true, text: "", r: cr * k, rot: rot || undefined });
   const m = BLEED * k;
-  refresh(c.back, { t: "rect", x: x - m, y: y - m, w: s + 2 * m, h: s + 2 * m, r: (8 + BLEED) * k, rot: rot || undefined, sw: "paper", noClip: true });
+  refresh(c.back, { t: "rect", x: x - m, y: y - m, w: s + 2 * m, h: s + 2 * m, r: (cr + BLEED) * k, rot: rot || undefined, sw: "paper", noClip: true });
   tpl.objects.forEach((src, j) => { const o = placeObj(src, k, x, y, rot, cx, cy); if (c.objs[j].g) o.g = c.objs[j].g; refresh(c.objs[j], o); });
-  refresh(c.edge, placeObj({ t: "rect", x: 0, y: 0, w: CARD, h: CARD, st: 2.5, r: 8, sw: "a" }, k, x, y, rot, cx, cy));
+  refresh(c.edge, placeObj({ t: "rect", x: 0, y: 0, w: CARD, h: CARD, st: 2.5, r: cr, sw: "a" }, k, x, y, rot, cx, cy));
   c.box = { cx, cy, s, rot };
 }
 function instance(key, i) {
@@ -158,10 +163,14 @@ function pinned(src, u, ax, ay, rx = 0, ry = 0, rot = 0, pcx = 0, pcy = 0) {
 }
 
 const remaining = () => G2.me.order.filter((i) => !(i in G2.me.placed) && !(G2.drag?.fromPile && G2.drag.i === i) && G2.fly?.i !== i);
+/** The pile (and, once it's empty, the end card) sits tucked in its corner, its top edge showing (the
+ *  end card's first two lines), on the landing and on the board; it comes out while the pointer is on
+ *  it (a tap, on a touch screen), a spread waits on it, or a card goes back onto it. */
+const pileEmpty = () => !remaining().length;
+const pileUpTo = () => (!ART || G2.pileOver || G2.spread?.waiting || deckFan().e > 0.01 ? 1 : 0);
 function pileGeom() {
   const u = screenUnit(), s = 344 * u;
-  // On the landing the deck peeks up from the corner; hovering it, or leaving the landing, brings it up.
-  const up = ART ? Math.max(G2.deckUp, 1 - G2.intro) : 1;
+  const up = !ART ? 1 : G2.pileUp;
   return { u, cx: W - 180 * u, cy: H - 178 * u + (1 - up) * s * 0.62 - 0.04 * s * deckFan().e, s, rot: -12.2 };
 }
 /** Which link of the end card is under a screen point. */
@@ -203,7 +212,13 @@ function layoutHUD() {
   const u = screenUnit(), z = S.cam.z, a = ease(G2.intro), sc = G2.scene, out = [];
   const keep = (key, o) => { let t = G2.hudObjs.get(key); if (!t) { t = make(o); G2.hudObjs.set(key, t); } else refresh(t, o); out.push(t); return t; };
   // The pile, bottom right: the cards under the top one, a paper cut with a gap, then the top card.
-  const left = remaining(), p = pileGeom();
+  const left = remaining();
+  if (!left.length !== !!G2.wasEmpty) { // the pile just ran out (it tucks away from where it was), or has cards again
+    if (!left.length) G2.pileOver = false; // the end card tucks away
+    G2.wasEmpty = !left.length;
+  }
+  if (G2.pileUp !== pileUpTo()) animate();
+  const p = pileGeom();
   const pileSrc = sc.pile.slice(0, 4); // stipple, lines, wood, crosshatch, from the sketch
   const under = Math.min(4, Math.max(0, left.length - 1));
   const pc = [1088 + 172, 550 + 172]; // the sketch's pile centre
@@ -219,7 +234,7 @@ function layoutHUD() {
   if (left.length) {
     // The top card knocks out the pile under it with a negative trap: a ring of bare paper.
     const m = shift(L - 1), s = p.s / z, [cx0, cy0] = sw2w(p.cx, p.cy), cx = cx0 + m.dx / z, cy = cy0 + m.dy / z, rot = p.rot + m.drot;
-    keep("cut", { t: "rect", x: cx - s / 2, y: cy - s / 2, w: s, h: s, r: 8 * s / CARD, rot, sw: "paper", trap: (-0.7 * startZoom()) / z, noClip: true }); // the ring as wide on screen at any zoom (as at the start)
+    keep("cut", { t: "rect", x: cx - s / 2, y: cy - s / 2, w: s, h: s, r: cardCorner(left[0]) * s / CARD, rot, sw: "paper", trap: (-0.7 * startZoom()) / z, noClip: true }); // the ring as wide on screen at any zoom (as at the start)
     G2.top = { i: left[0], cx, cy, k: s / CARD, rot };
   } else {
     G2.top = null;
@@ -232,7 +247,7 @@ function layoutHUD() {
     // be kept shows its two choices here instead; kept, they fade out as the end card's lines fade in.
     const sa = spreadWordsK(), inked = (a) => (r) => r.map((v) => Math.round(v * a * 1000) / 1000);
     // (Each line keeps its own key: the spread's two never take over the end card's.)
-    const lines = sa >= 1 ? [] : [[i18n.t("endAll"), 70], [i18n.t("endDone"), 150], [i18n.t("endFinish"), 188, "finish"], [G2.confirmReset ? i18n.t("endResetSure") : i18n.t("endOr") + i18n.t("endReset") + ".", 226, "reset"]].map(([text, y, link = null], j) => [text, y, link, 1 - sa, "end" + j]);
+    const lines = sa >= 1 ? [] : [[i18n.t("endAll"), 36], [i18n.t("endDone"), 150], [i18n.t("endFinish"), 188, "finish"], [G2.confirmReset ? i18n.t("endResetSure") : i18n.t("endOr") + i18n.t("endReset") + ".", 226, "reset"]].map(([text, y, link = null], j) => [text, y, link, 1 - sa, "end" + j]);
     if (sa > 0) lines.push([i18n.t("spreadKeep"), 150, "keep", sa, "spread0"], [i18n.t("spreadBack"), 188, "putBack", sa, "spread1"]);
     const st = textStyle({ font: e.font, size: e.size }), x0 = 36, links = [];
     lines.forEach(([text, y, link, a, id]) => {
@@ -256,9 +271,22 @@ function layoutHUD() {
   G2.hud = out; G2.hudSet = new Set(out);
 }
 G2.hudObjs = new Map();
-// The print's screen and texture stay still on the screen: cards and the board slide under them as
-// you pan, zoom or drag (owner's call, Dec 2026).
-pinScreen = true;
+// The print's screen and texture are the board's: they pan and zoom with it, and coarsen to a wider
+// ruling as you zoom out (trying again, Dec 2026). ?dots=screen keeps them still on the screen as the
+// cards slide under them (the earlier call).
+const DOTS_ON_SCREEN = new URLSearchParams(location.search).get("dots") === "screen";
+// With the side build (?engine=runs): each card and note printed on its own sheet, so its dots travel,
+// turn and scale with it (runs.5 and later: within the GPU's texture units on a five-drum press).
+const OWN_DOTS = window.RISO_RUNS;
+pinScreen = DOTS_ON_SCREEN;
+/** Where a card or note of `size` board units, centred at board (cx, cy) and drawn k times its size, is
+ *  placed: on the sheet, at its board place (the press applies the view, so a pan moves nothing), or
+ *  with ?dots=screen in screen pixels. */
+function boardAt(cx, cy, size, k, rotate, onScreen = DOTS_ON_SCREEN) {
+  if (!onScreen) return { x: (cx + ORIGIN - (size / 2) * k) / MM, y: (cy + ORIGIN - (size / 2) * k) / MM, scale: k, rotate, sheet: true }; // the press's units (mm), as its view
+  const z = S.cam.z;
+  return { x: (cx - S.cam.x) * z - (size / 2) * k * z, y: (cy - S.cam.y) * z - (size / 2) * k * z, scale: k * z, rotate };
+}
 
 /** Puts the board's objects in drawing order: the others' cards, yours, the one being dragged,
  *  then everything pinned to the screen. */
@@ -423,7 +451,10 @@ function cornerGeom(i, k = 1) {
   if (!b) return null;
   const dip = flipDip(i), z = S.cam.z, cx = (b.cx - S.cam.x) * z, cy = (b.cy - S.cam.y) * z, h = (b.s * z * dip) / 2, t = ((b.rot || 0) * Math.PI) / 180;
   const ex = [Math.cos(t), Math.sin(t)], ey = [-Math.sin(t), Math.cos(t)];
-  const f = Math.min(36 * screenUnit(), (b.s * z) / 2 * 0.4) * dip * k; // about a fingertip, less on a small card; shrinks as the card turns
+  // About a fingertip past the corner's rounding (a rounder corner folds further, so the fold still
+  // shows), less on a small card, at most a third of its side; shrinks as the card turns.
+  const r = cardCorner(i) * (b.s * z) / CARD;
+  const f = Math.min(48 * screenUnit() + 0.8 * r, (b.s * z) / 3) * dip * k;
   return { c: [cx + (ex[0] + ey[0]) * h, cy + (ex[1] + ey[1]) * h], ex, ey, f, rot: b.rot || 0, cx, cy, s: 2 * h };
 }
 /** Whether a screen point is in card i's corner (a little more than the fold, to be easy to hit). */
@@ -440,41 +471,130 @@ function cornerZoneAt(sx, sy) {
   const [wx, wy] = toWorld(sx, sy), i = myCardAt(wx, wy);
   return i !== null && !myCardCovered(i) && inCorner(i, sx, sy) ? i : null;
 }
-/** The fold, screen artwork: the corner cut away to the board, the flap turned up over the card. */
+/** The fold, screen artwork: the flap turned up over the card, the card's corner folded back along the
+ *  cut (the corner itself is cut out of the card: cornered()). It's the card's back, so it has the card's
+ *  own edge: its corner's rounding and its border (width and ink), in the card's swatches. */
 function cornerArt(i) {
   const g = cornerGeom(i, liftK());
   if (!g) return null;
-  const { c, ex, ey, f } = g, P = (u, v) => [c[0] - ex[0] * u - ey[0] * v, c[1] - ex[1] * u - ey[1] * v];
-  const tri = (pts) => { const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]), x = Math.min(...xs), y = Math.min(...ys); return { type: "triangle", x, y, w: Math.max(1, Math.max(...xs) - x), h: Math.max(1, Math.max(...ys) - y), points: pts.flat().map((v) => Math.round(v * 10) / 10) }; };
-  const A = P(f, 0), B = P(0, f), C = P(0, 0), D = P(f * 0.92, f * 0.92);
-  return { ...ARTWORK, items: [ // (the corner itself is cut out of the card: cornered())
-    { ...tri([A, B, D]), swatch: "paper", knockout: true },
-    { ...tri([A, B, D]), stroke: 2 * screenUnit(), inks: { 0: 1 } },
-  ] };
+  const { c, ex, ey, f } = g, k = g.s / CARD, card = AB.values[i].card, root = card?.items?.[0] ?? {};
+  // Built square to the card in a frame over the corner (its own x along the card's), and turned with it:
+  // the frame's (0, 0) is the corner folded over, (f, 0) and (0, f) the cut's ends.
+  const mid = [c[0] - (ex[0] + ey[0]) * (f / 2), c[1] - (ex[1] + ey[1]) * (f / 2)];
+  const r = cornerOf(card) * k, bw = root.border?.width > 0 ? root.border.width * k : 0;
+  const edge = { x: 0, y: 0, w: 2 * f, h: 2 * f, corner: Math.min(r, f) }; // its far corners past the cut, so only (0, 0) rounds
+  const ink = root.border?.swatch !== undefined ? { swatch: root.border.swatch } : { inks: { 0: 1 } };
+  return { ...ARTWORK, ...(card?.swatches && { swatches: card.swatches }), items: [{ type: "frame", x: mid[0] - f / 2, y: mid[1] - f / 2, w: f, h: f, rotate: g.rot, clip: false, items: [
+    { type: "group", mask: [{ type: "triangle", x: 0, y: 0, w: f, h: f, points: [0, 0, f, 0, 0, f] }], items: [
+      { type: "rect", ...edge, swatch: "paper", knockout: true },
+      ...(bw ? [{ type: "rect", ...edge, stroke: bw, ...ink }] : []), // drawn as the frame's border is
+      // The fold, inside the flap so its ends stop at its edges: twice as wide, as the mask keeps its inner half.
+      ...(bw ? [{ type: "line", points: [f, 0, 0, f], weight: 2 * bw, ...ink }] : []),
+    ] },
+  ] }] };
 }
-/** A card's back: its word, and its definition if it has one. */
+/** A card's back: its word, and its definition if it has one; on an editors' board, "edit card" (faded
+ *  while someone else has the card open). */
 const BACKS = new Map();
+const backFontIn = () => document.fonts.check('italic 700 34px "Zorzal"') && document.fonts.check('400 20px "Sato"'); // the word's font: until it's in, a back isn't kept (backWord measures with it)
+const backKey = (i) => `${i}:${EDIT_KEY ? editLockedBy(i) ?? "edit" : ""}:${i18n.lang ?? ""}:${backFontIn() ? "" : "early"}`;
 function backArt(i) {
-  let a = BACKS.get(i);
+  const k = backKey(i);
+  let a = BACKS.get(k);
   if (a) return a;
   a = riso.artwork.parse(cardArt(backSrc(i))).artwork; // with the paper margin round it, as the front has
-  BACKS.set(i, a);
+  // Kept once its word's font is in: measured before, its lines could be wrong (backWord).
+  if (backFontIn()) BACKS.set(k, a);
   return a;
 }
+// "edit card" on a card's back, in card units: its box (also where a press opens the card in the maker).
+const EDIT_SPOT = { x: 28, y: CARD - 64, w: 150, h: 36 };
+/** The word on a card's back, as printed: as many lines as it takes (smaller type past two), and where
+ *  the meaning starts under it. */
+function backWord(word) {
+  const lines = (size) => {
+    const t = { type: "text", x: 0, y: 0, w: CARD - 56, h: 60, text: word, font: "Zorzal", weight: 700, italic: true, size, inset: 0 };
+    try { return AB.art?.layoutText(t)?.length || 1; } catch { return 1; }
+  };
+  let size = 34, n = lines(size);
+  while (n > 2 && size > 20) n = lines((size -= 2));
+  const h = n * size * 1.25;
+  return { size, h, below: 34 + h + (96 - 34 - 34 * 1.25) }; // one line of 34: the meaning at 96, as before
+}
+/** The meaning's type size: 20, or smaller (down to 11) until its lines fit the height h under the word. */
+function meaningSize(text, h) {
+  const lines = (size) => {
+    try { return AB.art?.layoutText({ type: "text", x: 0, y: 0, w: CARD - 56, h, text, font: "Sato", weight: 400, size, inset: 0 })?.length || 1; } catch { return 1; }
+  };
+  let size = 20;
+  while (size > 11 && lines(size) * size * 1.25 > h) size -= 1;
+  return size;
+}
 function backSrc(i) {
-  const v = AB.values[i];
-  return { ...ARTWORK, swatches: { dark: { inks: { 0: 1 } } }, items: [{ type: "frame", w: CARD, h: CARD, corner: 8, border: { width: 2.5, swatch: "dark" }, items: [
+  const v = AB.values[i], w = backWord(v.word), mh = CARD - (EDIT_KEY ? 170 : 130) - (w.below - 96), items = [
     { type: "rect", x: 0, y: 0, w: CARD, h: CARD, swatch: "paper", knockout: true },
-    { type: "text", x: 28, y: 34, w: CARD - 56, h: 60, text: v.word, font: "Zorzal", weight: 700, italic: true, size: 34, inset: 0, inks: { 0: 1 } },
-    { type: "text", x: 28, y: 96, w: CARD - 56, h: CARD - 130, text: v.meaning, font: "Sato", weight: 400, size: 20, inset: 0, inks: { 0: 1 } },
-  ] }] };
+    { type: "text", x: 28, y: 34, w: CARD - 56, h: w.h, text: v.word, font: "Zorzal", weight: 700, italic: true, size: w.size, inset: 0, inks: { 0: 1 } },
+    { type: "text", x: 28, y: w.below, w: CARD - 56, h: mh, text: v.meaning, font: "Sato", weight: 400, size: meaningSize(v.meaning || "", mh), inset: 0, inks: { 0: 1 } },
+  ];
+  if (EDIT_KEY) {
+    const a = editLockedBy(i) ? 0.3 : 1, s = EDIT_SPOT;
+    items.push({ type: "text", x: s.x, y: s.y + 4, w: s.w, h: 26, text: i18n.t("editCard"), font: "Sato", weight: 600, size: 19, inset: 0, wrap: false, inks: { 0: a } });
+    items.push({ type: "line", points: [s.x, s.y + 31, s.x + 0.62 * s.w, s.y + 31], weight: 1.6, inks: { 0: a } });
+  }
+  // The card's own edge: its corner's rounding and its border (width and ink, in its swatches).
+  const root = v.card?.items?.[0] ?? {};
+  return { ...ARTWORK, ...(v.card?.swatches && { swatches: v.card.swatches }), items: [{ type: "frame", w: CARD, h: CARD, corner: cornerOf(v.card), ...(root.border && { border: root.border }), items }] };
+}
+/** Your card turned over, with "edit card" under this point on screen: its index, or null. */
+function editSpotAt(sx, sy) {
+  if (!EDIT_KEY) return null;
+  const [wx, wy] = toWorld(sx, sy), i = myCardAt(wx, wy);
+  if (i === null || !G2.flipped.has(i) || G2.flips.has(i) || myCardCovered(i)) return null;
+  const b = G2.inst.get("me:" + i)?.box;
+  if (!b) return null;
+  const [px, py] = rotPt(wx, wy, b.cx, b.cy, -(b.rot || 0)), k = CARD / b.s;
+  const lx = (px - b.cx) * k + CARD / 2, ly = (py - b.cy) * k + CARD / 2, s = EDIT_SPOT;
+  return lx >= s.x - 6 && lx <= s.x + s.w && ly >= s.y - 4 && ly <= s.y + s.h + 4 ? i : null;
+}
+// Who else is editing the deck, and the card each has open (server/edit.js): this board only listens.
+const EDITORS = { peers: new Map(), mine: null, owner: false };
+/** Why "edit card" is closed to you on this card: "editLockedCreator" (its creator locked it, and you
+ *  aren't them), "editLocked" (someone else has it open), or null. */
+function editLockedBy(i) {
+  if (AB.values?.[i]?.locked && !EDITORS.owner) return "editLockedCreator";
+  const id = G2.deck?.[i]?.id;
+  for (const p of EDITORS.peers.values()) if (id && p.at === id && p.c !== EDITORS.mine) return "editLocked";
+  return null;
+}
+function watchEditors() {
+  if (!EDIT_KEY) return;
+  // Your own maker's colour (this browser's), so a card you have open there isn't locked to you here.
+  // And whether you're its creator (your browser keeps its edit key): its locked cards stay open to you.
+  try { const d = JSON.parse(localStorage.getItem("values-sort-maker-1"))?.decks?.find((x) => x?.publicId === DECK_ID); EDITORS.mine = d?.color ?? null; EDITORS.owner = !!d?.editKey && !d.editor; } catch {}
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/edit/${DECK_ID}`);
+  ws.onopen = () => ws.send(JSON.stringify({ t: "join", key: EDIT_KEY }));
+  ws.onmessage = (e) => {
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    if (m.t === "hello") { EDITORS.peers = new Map(Object.entries(m.peers || {})); }
+    else if (m.t === "here") EDITORS.peers.set(m.id, { c: m.c, at: m.at });
+    else if (m.t === "leave") EDITORS.peers.delete(m.id);
+    else return;
+    assemble();
+  };
+  ws.onclose = (e) => { EDITORS.peers.clear(); if (e.code !== 4003 && e.code !== 4004) setTimeout(watchEditors, 3000); };
+}
+/** "edit card" pressed: the card opens in the maker's editor (a tab of its own), or, if someone else has it open, you're told. */
+function editFromBoard(i, wx, wy) {
+  const why = editLockedBy(i);
+  if (why) { G2.nope = { c: G2.inst.get("me:" + i), at: performance.now(), w: [wx, wy], text: why }; nopeSoon(); return; }
+  window.open(`/make${window.RISO_RUNS ? "" : "?engine=beta"}#edit/${DECK_ID}/${EDIT_KEY}/${encodeURIComponent(G2.deck[i].id)}`, "maker-" + DECK_ID);
 }
 /** A card (front or back) with its bottom right corner cut away, f card units along each side, so what's
  *  under it shows: the card, its border and the paper margin round it (cardArt's bleed) all clipped to the
  *  card less that triangle. */
 let CORNERED = { key: "", art: null };
 function cornered(i, back, f) {
-  const key = `${i}:${back}:${Math.round(f)}`;
+  const key = `${i}:${back && backKey(i)}:${Math.round(f)}`;
   if (CORNERED.key === key) return CORNERED.art;
   // The card's own frame (its border too) sits inside the masked group, so the mask cuts it as it prints.
   const raw = back ? backSrc(i) : AB.values[i].card, inner = raw.items[0];
@@ -670,6 +790,12 @@ ov.addEventListener("pointerdown", (e) => {
       assemble(); return;
     }
   }
+  if (ART && !G2.spread?.waiting) {
+    const on = onPile(sx, sy);
+    if (e.pointerType !== "mouse" && on !== G2.pileOver) { G2.pileOver = on; animate(); if (on && G2.pileUp < 0.5) return; } // a tap on it, tucked: it comes out
+    // On the landing (the cards all down: a reload, say), the end card is the way on to the board.
+    if (on && pileEmpty() && G2.intro > 0.5 && !endLinkAt(sx, sy)) { showIntro(false); return; }
+  }
   const link = endLinkAt(sx, sy);
   if (link === "keep") { keepSpread(); return; }
   if (link === "putBack") { putBackSpread(); return; }
@@ -688,6 +814,7 @@ ov.addEventListener("pointerdown", (e) => {
   }
   if (G2.intro > 0.5) { if (e.pointerType === "touch") G2.drag = { kind: "lpan", sx, sy, lcam: { ...G2.lcam } }; return; } // the landing pans on its own camera
   if (onFlip(sx, sy)) { flipSelected(); return; } // the flip button: the selection stays
+  { const ei = editSpotAt(sx, sy); if (ei !== null) { editFromBoard(ei, wx, wy); return; } } // "edit card", on a card turned over
   const corner = onCorner(sx, sy);
   if (corner !== null) { flipCard(corner); return; }
   const i = myCardAt(wx, wy);
@@ -798,8 +925,8 @@ ov.addEventListener("pointermove", (e) => {
       const h = cornerZoneAt(sx, sy);
       if (h !== G2.hoverCard) { G2.hoverCard = h; assemble(); }
     }
-    // On the landing, hovering the deck brings it up out of the corner.
-    if (ART && G2.intro > 0.5) { const up = onPile(sx, sy) ? 1 : 0; if (up !== G2.deckUpTo) { G2.deckUpTo = up; animate(); } }
+    // The pile (or the end card), tucked away: the pointer on it brings it out.
+    if (ART && e.pointerType === "mouse") { const on = onPile(sx, sy); if (on !== G2.pileOver) { G2.pileOver = on; animate(); } }
     // Over the notice in its corner, it comes out a little.
     const onNote = ART && onNoticeDock(sx, sy);
     if ((onNote ? 1 : 0) !== G2.note.outTo) { G2.note.outTo = onNote ? 1 : 0; animate(); }
@@ -816,7 +943,8 @@ ov.addEventListener("pointermove", (e) => {
       if (l) phrase = l;
     }
     const onIns = ART && G2.intro > 0.5 && !(G2.top && onPile(sx, sy)) && insAt(sx, sy) !== null;
-    ov.style.cursor = langAt(sx, sy) || onFlip(sx, sy) ? "pointer" : onNote ? "grab" : phrase ? "pointer" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
+    const es = editSpotAt(sx, sy);
+    ov.style.cursor = es !== null ? (editLockedBy(es) ? "not-allowed" : "pointer") : langAt(sx, sy) || onFlip(sx, sy) ? "pointer" : onNote ? "grab" : phrase ? "pointer" : onHelp(sx, sy) || onPile(sx, sy) || endLinkAt(sx, sy) ? "pointer" : onIns || (G2.intro < 0.5 && myCardAt(wx, wy) !== null) ? "grab" : "default";
   }
   sendMove();
 }, true);
@@ -883,7 +1011,7 @@ ov.addEventListener("pointerup", (e) => {
       if (G2.land) S.cam = G2.land.to;
       G2.intro = 0;
       const p = pileGeom(), [fx, fy] = toWorld(p.cx, p.cy);
-      [cx, cy] = dealSpot(G2.land ? [W / 2, H / 2] : null); // leaving the landing: the middle of the view flown into
+      [cx, cy] = dealSpot(); // the middle of the view (leaving the landing: of the view flown into)
       S.cam = cam; G2.intro = intro;
       d.rot = p.rot;
       G2.deal = { i: d.i, from: [fx, fy, p.s / CARD / S.cam.z], at: performance.now() }; dealSoon();
@@ -1031,8 +1159,13 @@ function deckFan() {
   if (d) { const r = reachOf(d); return { ...r, tilts: d.tilts, above: (n, L) => (n ? Math.round((slotOf(d, n) / n) * L) : 0) }; }
   return { e: 0, dx: 0, dy: 0, tilts: [], above: () => 0 };
 }
-/** The held card's place in a deck of n: 0 on top. */
-const slotOf = (d, n) => Math.min(n, Math.floor(n * d.slot));
+/** The held card's place in a deck of n: 0 on top. Dealt in order, its own place (backInto), so the
+ *  deck opens where it will go: not at all if that's the top. */
+const slotOf = (d, n) => {
+  if (!inOrder()) return Math.min(n, Math.floor(n * d.slot));
+  const left = remaining().filter((x) => x !== d.i), at = left.findIndex((x) => x > d.i);
+  return at < 0 ? left.length : at;
+};
 /** A turn for each layer of the deck as it opens, different every time: either way, 3–11°. */
 const fanTilts = () => Array.from({ length: 6 }, () => (Math.random() < 0.5 ? -1 : 1) * (3 + Math.random() * 8));
 /** The card's way into the deck: from where it was dropped (board units) to the deck's place, at the deck's size. */
@@ -1221,23 +1354,12 @@ const DEAL_MS = 520;
 function dealSoon() {
   requestAnimationFrame(() => { if (!G2.deal) return; if (performance.now() - G2.deal.at >= DEAL_MS) G2.deal = null; assemble(); if (G2.deal) dealSoon(); });
 }
-/** A free spot for a dealt card, near a point on screen (default: between the deck and the middle). */
-function dealSpot(near) {
-  const p = pileGeom(), z = S.cam.z, [tx, ty] = toWorld(...(near || [lerp(p.cx, W / 2, 0.5), lerp(p.cy, H / 2, 0.5)]));
-  const taken = Object.entries(G2.me.placed).map(([, q]) => [q.x + CARD / 2, q.y + CARD / 2]);
-  for (const [, o] of G2.others) for (const [, x, y] of o.cards || []) taken.push([x + CARD / 2, y + CARD / 2]);
-  const m = 0.6 * CARD * z, onScreen = (x, y) => { const sx = (x - S.cam.x) * z, sy = (y - S.cam.y) * z; return sx > m && sx < W - m && sy > m && sy < H - m; };
-  // Clear of the cards on the board, and of the deck in the corner.
-  const clearOfDeck = (x, y) => Math.hypot((x - S.cam.x) * z - p.cx, (y - S.cam.y) * z - p.cy) > (p.s + CARD * z) * 0.55;
-  const free = (x, y) => clearOfDeck(x, y) && taken.every(([a, b]) => Math.hypot(a - x, b - y) > 1.05 * CARD);
-  for (let r = 0; r <= 8; r++) {
-    const n = Math.max(1, 8 * r);
-    for (let k = 0; k < n; k++) {
-      const a = (k / n) * 2 * Math.PI, x = tx + Math.cos(a) * r * 0.5 * CARD, y = ty + Math.sin(a) * r * 0.5 * CARD;
-      if (free(x, y) && (onScreen(x, y) || r > 6)) return [x, y];
-    }
-  }
-  return [tx, ty];
+/** Where a card dealt by a click on the deck lands (board units). */
+function dealSpot() {
+  // Where you can see it: the middle of the view, over other cards if they're there, a little off it
+  // each time (as a card put down by hand), so cards dealt one after another don't hide each other exactly.
+  const [x, y] = toWorld(W / 2, H / 2), j = () => (Math.random() - 0.5) * 0.16 * CARD;
+  return [x + j(), y + j()];
 }
 // ---- note cards: a note you write on and put on the board. Yours shows your words; everyone else sees
 // only lines where the words are (the room gets each line's length, never the text). Kept in your browser.
@@ -1570,8 +1692,8 @@ function animate() {
   const step = () => {
     const d = G2.introTo - G2.intro;
     G2.intro = Math.abs(d) < 0.01 ? G2.introTo : G2.intro + d * 0.14;
-    const e = G2.deckUpTo - G2.deckUp;
-    G2.deckUp = Math.abs(e) < 0.01 ? G2.deckUpTo : G2.deckUp + e * 0.2;
+    const eu = pileUpTo() - G2.pileUp;
+    G2.pileUp = Math.abs(eu) < 0.01 ? pileUpTo() : G2.pileUp + eu * 0.2;
     let fading = false;
     for (const h of META) {
       const f = G2.metaFade.get(h.key) ?? (h.after ? 1 : 0), to = G2.metaGone.has(h.key) || (h.after && !G2.metaShown.has(h.key)) ? 1 : 0;
@@ -1585,7 +1707,7 @@ function animate() {
       if (g.t >= 1) N.glide = null;
     }
     assemble();
-    if (G2.intro !== G2.introTo || G2.deckUp !== G2.deckUpTo || N.out !== N.outTo || N.glide || fading) requestAnimationFrame(step); else animating = false;
+    if (G2.intro !== G2.introTo || G2.pileUp !== pileUpTo() || N.out !== N.outTo || N.glide || fading) requestAnimationFrame(step); else animating = false;
   };
   requestAnimationFrame(step);
 }
@@ -1622,13 +1744,7 @@ function animate() {
 
 // The room's boil is on/off at full strength. The game has levels, set by cards.json's
 // press.boil ("off", "subtle", "full", or true = "full") and, for trying them, by ?boil= in the URL.
-const BOIL = {
-  off: null,
-  // A new pull 8 times a second: the passes barely wobble (a fifth of full), and the texture
-  // (pinholes, streaks, drift) moves at about a tenth.
-  subtle: (press) => ({ rate: 8, registration: press.registrationDefault * 0.2, pinholes: 0.12, streaks: 0.1, drift: 0.1, mottle: 0 }),
-  full: (press) => ({ rate: 12, registration: press.registrationDefault }),
-};
+const BOIL = { ...window.RISO_BOIL, off: null }; // the levels (boil.js); off: the room doesn't boil
 function boilLevel(fromDeck) {
   let q = null;
   try { q = new URLSearchParams(location.search).get("boil"); } catch {}
@@ -1641,6 +1757,9 @@ function boilLevel(fromDeck) {
   const base = applyCamera;
   applyCamera = function () {
     base();
+    if (!DOTS_ON_SCREEN && press.display.zoomedOut !== "coarsen") press.display.zoomedOut = "coarsen"; // zoomed out: a coarser ruling
+    // The side build: the paper's and the ink's grain held still on the screen and sized by the zoom.
+    if (window.RISO_RUNS && press.display.texture !== "canvas") press.display.texture = "canvas";
     if (PRESET !== "play" || !S.press.boil || !BOIL[G2.boil]) return;
     press.boil = BOIL[G2.boil](press);
   };
@@ -1707,18 +1826,18 @@ function boilWhenSettled() {
       for (const card of G2.stack) {
         const box = card.box;
         if (!box) continue;
-        const [x, y] = toScreen(box.cx, box.cy), s = box.s * z, bleed = BLEED * (box.s / CARD) * z;
+        const [x, y] = toScreen(box.cx, box.cy), s = box.s * z, bleed = BLEED * (box.s / CARD) * z, r = cardCorner(card.i) * (box.s / CARD) * z;
         h.save(); h.translate(x, y); h.rotate((box.rot || 0) * D2R);
         // Its paper (printed card plus bleed) hides whatever is under it.
         h.globalCompositeOperation = "destination-out";
-        h.beginPath(); h.roundRect(-s / 2 - bleed, -s / 2 - bleed, s + 2 * bleed, s + 2 * bleed, 8 * z + bleed); h.fill();
+        h.beginPath(); h.roundRect(-s / 2 - bleed, -s / 2 - bleed, s + 2 * bleed, s + 2 * bleed, r + bleed); h.fill();
         h.globalCompositeOperation = "source-over";
         const mark = ink.get(card);
         if (mark) {
           // Just outside the paper; full width on a card of 150 px and up, thinner as it shrinks.
           const [color, wide] = mark, f = Math.max(0.2, Math.min(1, s / 150)), pad = bleed + (wide ? 5 : 3) * f;
           h.strokeStyle = color; h.lineWidth = Math.max(0.75, (wide ? 6 : 2.5) * f);
-          h.beginPath(); h.roundRect(-s / 2 - pad, -s / 2 - pad, s + 2 * pad, s + 2 * pad, 8 * z + pad); h.stroke();
+          h.beginPath(); h.roundRect(-s / 2 - pad, -s / 2 - pad, s + 2 * pad, s + 2 * pad, r + pad); h.stroke();
         }
         h.restore();
       }
@@ -1809,8 +1928,10 @@ function adopt(st) {
     const at = deckIndex(), seen = new Set();
     order = st.order.map((id) => at.get(id)).filter((i) => i !== undefined && !seen.has(i) && seen.add(i));
     for (const [id, p] of Object.entries(st.placed || {})) if (at.has(id) && p && typeof p === "object") placed[at.get(id)] = { ...p };
+    // A deck dealt in order keeps its pile in the deck's order, so a card moved in the deck moves in the
+    // pile too.
     const added = G2.deck.map((_, i) => i).filter((i) => !seen.has(i));
-    if (added.length) {
+    if (added.length || inOrder()) {
       const pile = dealOrder([...order.filter((i) => !(i in placed)), ...added]);
       order = [...order.filter((i) => i in placed), ...pile];
     }
@@ -1836,15 +1957,19 @@ function adopt(st) {
 // placement is pinned, so the print's screen and texture stay still on the screen.
 const ART = new URLSearchParams(location.search).get("art") !== "0"; // prototype: artwork by default; ?art=0 for the room's renderer
 if (ART) landingDrum = true; // the landing's black gets its own drum (see buildPress)
-const DECK_MODULE_VERSION = "0.1"; // bump when public/deck.mjs changes
+const DECK_MODULE_VERSION = "0.3"; // bump when public/deck.mjs changes
 const AB = { art: null, cards: null, values: null, ready: false, owner: new WeakMap(), placed: new Map(), src: new Map(), at: new Map(), order: [] };
 const ARTWORK = { schema: "riso-artwork", version: 1, units: "px" };
 
 /** A card's artwork on its stock: paper a little wider than the printed edge, turned with it. */
+/** A card design's corner radius (card units): its root frame's, so its paper and outlines round with it. */
+function cornerOf(a) { const r = a?.items?.[0]?.corner; return typeof r === "number" && r >= 0 ? r : 8; }
+/** Value i's card corner radius. */
+const cardCorner = (i) => cornerOf(AB.values?.[i]?.card);
 function cardArt(a) {
   const s = CARD + 2 * BLEED;
   return { ...a, items: [{ type: "frame", x: -BLEED, y: -BLEED, w: s, h: s, clip: false, items: [
-    { type: "rect", x: 0, y: 0, w: s, h: s, corner: 8 + BLEED, swatch: "paper", knockout: true },
+    { type: "rect", x: 0, y: 0, w: s, h: s, corner: cornerOf(a) + BLEED, swatch: "paper", knockout: true },
     { ...a.items[0], x: BLEED, y: BLEED },
   ] }] };
 }
@@ -1883,7 +2008,8 @@ function roundArt(a) {
 function cardInk(c) {
   if (c === G2.drag?.c || c === G2.pileCard || c === G2.fly?.c || G2.lit.has(c) || G2.flies.some((f) => f.c === c)) return 1;
   const others = c.key?.startsWith("me:") ? 1 : OTHERS_INK; // someone else's card: fainter
-  return Math.round((1 - ease(G2.intro)) * others * 40) / 40;
+  const f = (1 - ease(G2.intro)) * others;
+  return window.RISO_RUNS ? f : Math.round(f * 40) / 40; // the side build tints a placement (any amount); beta.5 makes an artwork per 1/40
 }
 const OTHERS_INK = 0.5; // how much ink other people's cards print at
 /** A stable id per card instance, for its placement (instances are relabelled when a card lands). */
@@ -1914,9 +2040,10 @@ function placeArt(key, artwork, at, srcKey) {
   let pl = AB.placed.get(key);
   if (pl && srcKey !== undefined && AB.src.get(key) !== srcKey) { pl.set(riso.artwork.parse(artwork).artwork); AB.src.set(key, srcKey); }
   // Moved only when it moved: the library skips unchanged moves, but this skips the call.
-  const atKey = `${at.x},${at.y},${at.scale ?? 1},${at.rotate ?? 0}`;
-  if (pl) { if (AB.at.get(key) !== atKey) { pl.move(at); AB.at.set(key, atKey); } return pl; }
-  pl = AB.art.place(artwork, { ...at, pinned: true });
+  const { sheet, ...to } = at; // sheet: placed on the sheet (its dots the board's), not pinned to the screen
+  const atKey = `${to.x},${to.y},${to.scale ?? 1},${to.rotate ?? 0},${to.run?.tint ?? ""},${to.run?.ownSheet ? 1 : ""},${to.run?.inks ?? ""},${to.run?.screens ? JSON.stringify(to.run.screens) : ""}`;
+  if (pl) { if (AB.at.get(key) !== atKey) { pl.move(to); AB.at.set(key, atKey); } return pl; }
+  pl = AB.art.place(artwork, { ...to, pinned: !sheet });
   AB.placed.set(key, pl); AB.src.set(key, srcKey); AB.at.set(key, atKey);
   return pl;
 }
@@ -1926,12 +2053,13 @@ function placeMemoArt(c) {
   const ink = c.key.startsWith("fly:") || G2.drag?.mc === c ? 1 : Math.round((1 - ease(G2.intro)) * (c.mine ? 1 : OTHERS_INK) * 40) / 40;
   const align = (c.mine ? c.m?.align : c.shape?.[5]) || 0;
   const src = c.mine ? `m:${ink}:${caret}:${align}:${c.m.text}` : `o:${ink}:${JSON.stringify(c.shape)}`;
-  return placeArt("memo:" + c.key, memoArt(c.mine, c.m?.text || "", c.shape, ink, caret, align), { x: (b.cx - S.cam.x) * z - (MEMO / 2) * sc, y: (b.cy - S.cam.y) * z - (MEMO / 2) * sc, scale: sc, rotate: b.rot || 0 }, src);
+  return placeArt("memo:" + c.key, memoArt(c.mine, c.m?.text || "", c.shape, ink, caret, align), { ...boardAt(b.cx, b.cy, MEMO, b.s / MEMO, b.rot || 0), ...(OWN_DOTS ? { run: { ownSheet: true } } : {}) }, src);
 }
 function drawArt() {
   if (!AB.ready) return;
-  if (AB.art?.press !== press) {
-    AB.art?.remove(); AB.art = riso.artwork(press, { defaultFont: UI_FONT, fonts: AB.fonts ?? [] }); AB.placed.clear(); AB.src.clear(); AB.at.clear(); AB.order = [];
+  if (AB.art?.press !== press || AB.rebuild) { // a new press, or new fonts for it
+    AB.rebuild = false;
+    AB.art?.remove(); AB.art = riso.artwork(press, { atlasSize: 4096, defaultFont: UI_FONT, fonts: AB.fonts ?? [], ...(window.RISO_RUNS ? { board: /[?&]exact=0\b/.test(location.search) ? { exact: false } : true } : {}) }); /* ?engine=runs: the side build's board */ AB.placed.clear(); AB.src.clear(); AB.at.clear(); AB.order = [];
     // Rich blacks hold their other inks back from the darkest drum; the landing drum must never be it.
     // (Overrides the package's darkest(); worth a public option in riso.strands.)
     const deckDrums = S.press.drums.length;
@@ -1943,9 +2071,10 @@ function drawArt() {
   }
   if (liftStep()) { dirty = true; requestRender(); } // the corner lifting or folding back: next frame too
   const z = S.cam.z, order = [], used = new Set(), seen = new Set();
-  // Bare paper first, pinned too, so the paper's texture stays still between the cards.
+  // Bare paper first, under the view: on the sheet (its texture the board's), or pinned with ?dots=screen.
   used.add("paper");
-  order.push(placeArt("paper", { ...ARTWORK, items: [{ type: "rect", x: 0, y: 0, w: W, h: H, swatch: "paper", knockout: true }] }, { x: 0, y: 0 }, `${W}x${H}`));
+  const under = DOTS_ON_SCREEN ? { x: 0, y: 0 } : { x: (S.cam.x + ORIGIN) / MM, y: (S.cam.y + ORIGIN) / MM, scale: 1 / z, sheet: true };
+  order.push(placeArt("paper", { ...ARTWORK, items: [{ type: "rect", x: 0, y: 0, w: W, h: H, swatch: "paper", knockout: true }] }, under, `${W}x${H}`));
   let run = [], runs = 0, landing = false;
   const flush = () => {
     if (!run.length) return;
@@ -1971,11 +2100,21 @@ function drawArt() {
       else { dip = 1 - 0.14 * Math.sin(Math.PI * t); if (t < 0.5) back = !back; }
     }
     const cut = mine && liftShown() === c.i ? cornerGeom(c.i, liftK()) : null; // its corner lifted: cut away
-    const sd = s * dip, art = cut ? cornered(c.i, back, cut.f / sd) : back ? backArt(c.i) : f >= 1 ? AB.cards[c.i] : fadedCard(c.i, f);
-    order.push(placeArt(key, art, { x: (b.cx - S.cam.x) * z - (CARD / 2) * sd, y: (b.cy - S.cam.y) * z - (CARD / 2) * sd, scale: sd, rotate: b.rot || 0 }, `${c.i}:${f}:${back ? "back" : "front"}:${cut ? Math.round(cut.f / sd) : ""}`));
+    // A fade: with the side build (?engine=runs) the card's own artwork printed with less ink (the run's
+    // tint, no new artwork); with beta.5 an artwork per step. Its back and a lifted corner don't fade.
+    const tints = window.RISO_RUNS, sd = s * dip;
+    const art = cut ? cornered(c.i, back, cut.f / sd) : back ? backArt(c.i) : f >= 1 || tints ? AB.cards[c.i] : fadedCard(c.i, f);
+    // The pile's top card sits on the screen with the pile (its board place follows the view): pinned,
+    // so its dots stay with it as the board pans under it.
+    const at = boardAt(b.cx, b.cy, CARD, (b.s / CARD) * dip, b.rot || 0, DOTS_ON_SCREEN || c === G2.pileCard);
+    // The side build: printed on its own sheet (its dots its own), and in its own inks if it has them
+    // (the landing's drum stays the press's).
+    const { inks, screens } = AB.values[c.i] ?? {};
+    if (tints) at.run = { tint: cut || back ? 1 : f, ...(OWN_DOTS ? { ownSheet: true } : {}), ...(inks ? { inks } : {}), ...(screens ? { screens } : {}) };
+    order.push(placeArt(key, art, at, `${c.i}:${tints ? "t" : f}:${back ? "back:" + backKey(c.i) : "front"}:${cut ? Math.round(cut.f / sd) : ""}`));
     // Its flap, just over it (so the notice, the button and the deck stay over both).
     const fold = cut && cornerArt(c.i);
-    if (fold) { used.add("corner"); order.push(placeArt("corner", fold, { x: 0, y: 0 }, JSON.stringify(fold))); }
+    if (fold) { used.add("corner"); order.push(placeArt("corner", fold, { x: 0, y: 0, ...(tints && { run: { ...(inks && { inks }), ...(screens && { screens }) } }) }, JSON.stringify(fold))); }
   }
   flush();
   if (!landing) placeLanding(order, used);
@@ -2000,7 +2139,8 @@ function insStock(a) {
 }
 // Instruction cards and the lines they wrap to: instruction-art.js (shared with the deck maker).
 const wrapLines = (...a) => instructionCards.wrapLines(...a);
-const instructionArt = (c, n) => instructionCards.art(c, n);
+let INS_SWATCHES = null; // the deck's swatches (press.swatches), set when it loads
+const instructionArt = (c, n) => instructionCards.art(c, n, INS_SWATCHES);
 /** The instruction pile on the board: its cards' size (board units, set when the pile is dealt so they
  *  start a little bigger than the deck in the corner) and its home, the middle of the first view. */
 function insGeom() { const z = G2.lcam.z; return { s: G2.insW * z, size: G2.insW, cx: G2.insHome[0], cy: G2.insHome[1] }; }
@@ -2539,11 +2679,12 @@ function nopeArt() {
   // Out from the edge, along it (as it reads), the turn to read along it, and the press's place along it.
   const E = { top: [[0, -1], [1, 0], 0, lx], bottom: [[0, 1], [1, 0], 0, lx], right: [[1, 0], [0, 1], 90, ly], left: [[-1, 0], [0, -1], -90, -ly] }[edge];
   const [[nx, ny], [ux, uy], turn, along] = E;
-  const size = 15 * screenUnit(), ht = size * 1.6, L = metaLetters(i18n.t("notYours"), size).at(-1)?.[1] || size * i18n.t("notYours").length * 0.5;
+  const said = i18n.t(n.text || "notYours");
+  const size = 15 * screenUnit(), ht = size * 1.6, L = metaLetters(said, size).at(-1)?.[1] || size * said.length * 0.5;
   const at = L >= s ? 0 : Math.max(-s / 2 + L / 2, Math.min(s / 2 - L / 2, along)); // centred on the press, kept on the edge
   const off = s / 2 + 0.04 * s + ht / 2, [x, y] = rotPt(cx + nx * off + ux * at, cy + ny * off + uy * at, cx, cy, rot);
   const ink = Math.round(Math.min(1, (NOPE_MS - age) / NOPE_FADE) * 1000) / 1000, w = L + 2 * size;
-  return { ...ARTWORK, items: [{ type: "text", x: x - w / 2, y: y - ht / 2, w, h: ht, rotate: rot + turn, text: i18n.t("notYours"), font: "Sato", weight: 400, italic: true, size, inset: 0, align: "center", wrap: false, inks: { 0: ink } }] };
+  return { ...ARTWORK, items: [{ type: "text", x: x - w / 2, y: y - ht / 2, w, h: ht, rotate: rot + turn, text: said, font: "Sato", weight: 400, italic: true, size, inset: 0, align: "center", wrap: false, inks: { 0: ink } }] };
 }
 /** A meta instruction's moment to show has come: it fades in. */
 function metaShow(key) { if (!G2.metaShown.has(key)) { G2.metaShown.add(key); animate(); } }
@@ -2596,8 +2737,15 @@ function metaHints(a) {
         continue;
       }
       const [nx, ny, turn] = META_EDGE[pt.edge];
-      const [x, y] = rotPt(g.cx + nx * off, g.cy + ny * off, g.cx, g.cy, g.rot);
-      const box = { x: x - g.s / 2, y: y - ht / 2, w: g.s, h: ht, rotate: g.rot + turn, text: pt.text, font: "Sato", weight: 400, italic: true, size, inset: 2, align: pt.align === "end" ? "right" : pt.align === "center" ? "center" : "left", wrap: false }; // turned, a line's left is where it starts reading
+      let [x, y] = rotPt(g.cx + nx * off, g.cy + ny * off, g.cx, g.cy, g.rot);
+      // A line longer than its edge runs past it, from its aligned end: the box widened to the line (the
+      // text is clipped to its box), its aligned end where it was.
+      const L = (metaLetters(pt.text, size).at(-1)?.[1] ?? pt.text.length * size * 0.5) + 4 + size, bw = Math.max(g.s, L);
+      if (bw > g.s && pt.align !== "center") {
+        const rd = ((g.rot + turn) * Math.PI) / 180, k = ((bw - g.s) / 2) * (pt.align === "end" ? -1 : 1);
+        x += Math.cos(rd) * k; y += Math.sin(rd) * k;
+      }
+      const box = { x: x - bw / 2, y: y - ht / 2, w: bw, h: ht, rotate: g.rot + turn, text: pt.text, font: "Sato", weight: 400, italic: true, size, inset: 2, align: pt.align === "end" ? "right" : pt.align === "center" ? "center" : "left", wrap: false }; // turned, a line's left is where it starts reading
       if (h.board) { items.push(...boardInk(box, seen, size)); continue; }
       // Paper showing through the black, in a black outline (so it reads where it crosses a card); fading,
       // the black closes in from the letters' edges, as on the title, and the outline thins away with it.
@@ -2640,7 +2788,7 @@ async function loadDeckFile() {
   let deck, errors;
   try {
     // Versioned, so a browser that cached an older (or wrongly typed) copy fetches it afresh.
-    const { parseDeck, dealt } = await import("./deck.mjs?v=" + DECK_MODULE_VERSION);
+    const { parseDeck, dealt, cardInks, cardScreens } = await import("./deck.mjs?v=" + DECK_MODULE_VERSION);
     const env = { artwork: riso.artwork, inks: Object.keys(riso.inks), papers: Object.keys(riso.papers) };
     if (TRY) {
       let mine = null;
@@ -2652,7 +2800,9 @@ async function loadDeckFile() {
       if (!r.ok) throw new Error(r.status === 404 ? "there's no deck here" : "the server answered " + r.status);
       ({ deck, errors } = parseDeck(await r.text(), env, { untrusted: DECK_ID !== "default" }));
     }
-    if (deck) AB.values = dealt(deck);
+    // A value with its own inks or screens: all of them, its own over the deck's (deck.mjs cardInks, cardScreens).
+    if (deck) INS_SWATCHES = deck.press.swatches;
+    if (deck) AB.values = dealt(deck).map((v) => (v.inks || v.screens ? { ...v, ...(v.inks && { inks: cardInks(deck, v) }), ...(v.screens && { screens: cardScreens(deck, v) }) } : v));
   } catch (e) { errors = [{ path: "", message: String(e.message || e) }]; }
   if (deck) return deck;
   console.warn("deck", errors);
@@ -2668,6 +2818,14 @@ function deckPress(base, p) {
     fx: { ...base.fx, edges: p.texture.edges, tooth: p.texture.tooth }, slop: p.texture.registration, boil: p.texture.boil,
   };
 }
+/** The fonts a deck names anywhere (its values, cover and instruction cards): of the card font library, the
+ *  board loads only these. */
+function fontsNamed(deck) {
+  const out = new Set();
+  const walk = (o) => { if (Array.isArray(o)) o.forEach(walk); else if (o && typeof o === "object") { if (typeof o.font === "string") out.add(o.font); Object.values(o).forEach(walk); } };
+  walk(deck);
+  return out;
+}
 /** Loads the fonts the deck names, then takes over drawing. */
 async function startArt(deck) {
   if (!deck) {
@@ -2677,7 +2835,7 @@ async function startArt(deck) {
   }
   const link = document.createElement("link"); link.rel = "stylesheet"; link.href = "fonts-ofl/fonts.css"; document.head.append(link);
   await new Promise((r) => { link.onload = r; link.onerror = r; });
-  AB.fonts = await printFonts(S.fonts); // the press shapes these itself, glyph by glyph
+  AB.fonts = await printFonts(S.fonts, fontsNamed(deck)); // the press shapes these itself, glyph by glyph
   AB.deckFile = deck;
   AB.cards = AB.values.map((v) => riso.artwork.parse(cardArt(v.card)).artwork);
   // Every face the cards and screens name, loaded before any type is laid out.
@@ -2746,6 +2904,7 @@ async function startPlay() {
   try { st = JSON.parse(localStorage.getItem(STORE_KEY) || "null"); } catch {}
   if (file) AB.deckFile = file; // known before the deal: the deck says whether it's shuffled
   if (!adopt(st)) G2.me = fresh();
+  watchEditors();
   { const z = startZoom(); S.cam = { z, x: -W / 2 / z, y: -H / 2 / z }; }
   G2.intro = G2.introTo = 1;
   if (COMPARE) startCompare();
@@ -2780,8 +2939,105 @@ function freeInk() {
   save(); share(); // the card list carries the ink, so this resends it
 }
 
+/** The deck changed (edited together in the maker, server/edit.js): loaded again in place. Your sort,
+ *  kept by value id, carries over: a value taken out leaves the board, a new one joins the deck.
+ *  PROTOTYPE, with editing together. */
+/** After a change to the deck: what was drawn of each card is kept, under its new place in the deck, and
+ *  only what changed is drawn again: a card's front when its design changed, its back when its word or
+ *  meaning did (a lock changes only the back's "edit card", which follows it by itself). `now[j]` is card
+ *  j's old place (-1: new) and what of it changed. */
+function keepDrawn(now) {
+  const to = new Map(now.flatMap((n, j) => (n.i >= 0 ? [[n.i, j]] : [])));
+  const front = (j) => now[j].front, back = (j) => now[j].back;
+  // The cards on the board (yours, the others', one flying): the same ones, at their new places.
+  const inst = new Map();
+  for (const [key, c] of G2.inst) {
+    if (typeof c.i !== "number") { inst.set(key, c); continue; }
+    const j = to.get(c.i);
+    if (j === undefined) continue; // no longer in the deck
+    const k = /:\d+$/.test(key) ? key.replace(/\d+$/, String(j)) : key;
+    if (c.key === key) c.key = k;
+    c.i = j; c.at = null; inst.set(k, c);
+  }
+  G2.inst = inst;
+  // Their placements on the press: the same, unless what they show changed.
+  const placed = new Map(), src = new Map(), at = new Map();
+  for (const [k, pl] of AB.placed) {
+    const m = /^card:(\d+):(\d+)$/.exec(k);
+    if (!m) { placed.set(k, pl); src.set(k, AB.src.get(k)); at.set(k, AB.at.get(k)); continue; }
+    const j = to.get(Number(m[2]));
+    if (j === undefined) { pl.remove(); continue; }
+    const nk = `card:${m[1]}:${j}`, was = String(AB.src.get(k) ?? "");
+    const stale = (front(j) && was.includes(":front:")) || (back(j) && was.includes(":back:"));
+    placed.set(nk, pl); at.set(nk, AB.at.get(k));
+    if (!stale) src.set(nk, was.replace(/^\d+:/, j + ":").replace(/back:\d+:/, `back:${j}:`));
+  }
+  AB.placed = placed; AB.src = src; AB.at = at;
+  // The cached artworks: faded fronts and backs, under their new places.
+  const move = (cache, changed) => {
+    const out = [...cache].flatMap(([k, v]) => { const j = to.get(Number(k.split(":")[0])); return j === undefined || changed(j) ? [] : [[k.replace(/^\d+/, String(j)), v]]; });
+    cache.clear(); for (const [k, v] of out) cache.set(k, v);
+  };
+  move(FADED, front); move(BACKS, back);
+  CORNERED = { key: "", art: null };
+}
+async function reloadDeck() {
+  if (TRY || !ART || !AB.ready) return;
+  // Not while a card is in hand or a spread waits: once it's put down.
+  if (G2.drag || G2.spread || G2.deal || G2.glides.size || G2.reloading) { clearTimeout(G2.reloadTimer); G2.reloadTimer = setTimeout(reloadDeck, 700); return; }
+  G2.reloading = true;
+  try {
+    save();
+    const ids = (i) => G2.deck[i]?.id, flipped = [...G2.flipped].map(ids);
+    // What you'd selected, by card id and by note's place among yours: it stays selected.
+    const sel = G2.sel && { cards: [...G2.sel.cards].map(ids), memos: [...G2.sel.memos].map((m) => myMemos().indexOf(m)) };
+    const theirs = [...G2.others.values()].map((o) => [o, (o.cards || []).map(([i, ...r]) => [ids(i), ...r])]);
+    const oldValues = AB.values, oldFile = AB.deckFile, oldCards = AB.cards;
+    const deck = await loadDeckFile(); // AB.values: the new deck's
+    if (!deck) return;
+    AB.deckFile = deck;
+    // Each card: where it was (-1: new), and whether its front or back changed.
+    const was = new Map(oldValues.map((v, i) => [v.id, i]));
+    const same = (a, b, k) => JSON.stringify(a?.[k]) === JSON.stringify(b?.[k]);
+    const now = AB.values.map((v) => {
+      const i = was.get(v.id) ?? -1, o = oldValues[i];
+      // New inks or screens print both faces again (a placement keeps the inks it was given).
+      const inks = !same(o, v, "inks") || !same(o, v, "screens");
+      return { i, front: !o || inks || !same(o, v, "card"), back: !o || inks || !same(o, v, "word") || !same(o, v, "meaning") };
+    });
+    const moved = now.length !== oldValues.length || now.some((n, j) => n.i !== j);
+    const rest = (d) => JSON.stringify({ ...d, values: null, press: null }); // the cover, instruction cards, name…
+    const pressChanged = !same(oldFile, deck, "press"), restChanged = rest(oldFile) !== rest(deck);
+    const had = fontsNamed(oldFile), newFont = [...fontsNamed(deck)].some((f) => !had.has(f));
+    AB.cards = now.map((n, j) => (n.front ? riso.artwork.parse(cardArt(AB.values[j].card)).artwork : oldCards[n.i]));
+    if (moved) {
+      // Your cards, flips, selection and the others' cards, by id at their new places.
+      G2.deck = AB.values.map((v) => ({ id: v.id, name: v.word, objects: [] }));
+      G2.byId = null;
+      let st = null;
+      try { st = JSON.parse(localStorage.getItem(STORE_KEY) || "null"); } catch {}
+      if (!adopt(st)) G2.me = fresh();
+      G2.flipped = new Set(flipped.filter((id) => deckIndex().has(id)).map((id) => deckIndex().get(id)));
+      for (const [o, cards] of theirs) o.cards = okCards(cards);
+      G2.sel = sel && {
+        cards: new Set(sel.cards.filter((id) => deckIndex().has(id)).map((id) => deckIndex().get(id)).filter((i) => i in G2.me.placed)),
+        memos: new Set(sel.memos.map((k) => myMemos()[k]).filter(Boolean)),
+      };
+      if (!selCount()) G2.sel = null;
+      G2.turns.clear(); G2.flips.clear(); G2.hoverCard = G2.tapCard = null;
+    } else G2.deck.forEach((c, j) => { c.name = AB.values[j].word; });
+    keepDrawn(now);
+    if (newFont) { AB.fonts = await printFonts(S.fonts, fontsNamed(deck)); AB.rebuild = true; } // a font the edit brought in: loaded, everything drawn again
+    if (pressChanged) { S.press = deckPress(S.press, deck.press); S.press.view = "print"; buildPress(); afterInkChange(); AB.src.clear(); }
+    if (pressChanged || restChanged) buildIns(deck);
+    if (moved) { save(); share(); }
+    assemble(); invalidate();
+  } finally { G2.reloading = false; }
+}
+
 function onRoom(m) {
   if (!m || typeof m !== "object") return;
+  if (m.t === "deck") { reloadDeck(); return; }
   if (m.t === "hello" && m.peers && typeof m.peers === "object") {
     G2.others.clear();
     for (const [id, p] of Object.entries(m.peers)) if (p) G2.others.set(id, { color: okColor(p.c), cards: okCards(p.cards), memos: okMemos(p.memos), drag: okDrag(p.drag), cur: okCur(p.cur) });
