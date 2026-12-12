@@ -78,7 +78,7 @@ test("duplicate the card open from the strip: a copy just after it, opened, its 
   // An edit first: the copy has it.
   const p = await cardPoint(page, 250, 190);
   await drag(page, p, { x: p.x - 20, y: p.y + 10 });
-  await page.click(".ecard.add:has-text('duplicate')");
+  await page.click(".ecard-acts button[aria-label^='duplicate']");
   await saved(page);
   const deck = await savedDeck(page);
   assert.equal(deck.values.length, n + 1);
@@ -92,11 +92,11 @@ test("duplicate the card open from the strip: a copy just after it, opened, its 
   await page.waitForSelector("#editor", { state: "hidden" });
   await page.dblclick("[data-face=cover]");
   await page.waitForSelector("#editor:not([hidden])");
-  assert.equal((await page.$$(".ecard.add:has-text('duplicate')")).length, 0);
+  assert.equal((await page.$$(".ecard-acts button[aria-label^='duplicate']")).length, 0);
   // An instruction card: its copy just after it.
   const m = (await savedDeck(page)).instructions.length;
   await page.click("#e-cards .ecard[data-t='ins:0']");
-  await page.click(".ecard.add:has-text('duplicate')");
+  await page.click(".ecard-acts button[aria-label^='duplicate']");
   await saved(page);
   const ins = (await savedDeck(page)).instructions;
   assert.equal(ins.length, m + 1);
@@ -206,5 +206,30 @@ test("moving between cards, editing the cover, and back to the deck", async () =
   await saved(page);
   const deck = await savedDeck(page);
   assert.equal(deck.cover.items[0].items.at(-1).text, "made by hand");
+  assert.deepEqual(page.errors, []);
+});
+
+test("beside the open card in the strip: + makes a new card just after it and opens it (a value, or an instruction card after the cover)", async () => {
+  const page = await newPage(app.browser);
+  await openDefaultDeck(page, app.url);
+  await editValue(page, 2);
+  const v0 = (await savedDeck(page)).values;
+  assert.equal(await page.$$eval("#e-cards > *", (xs) => xs.findIndex((x) => x.classList.contains("ecard-acts")) - xs.findIndex((x) => x.classList.contains("on"))), 1, "the icons follow the open card");
+  await page.click(".ecard-acts button[aria-label^='a new value']");
+  await saved(page);
+  const vs = (await savedDeck(page)).values;
+  assert.equal(vs.length, v0.length + 1);
+  assert.equal(vs[2].id, v0[2].id);
+  assert.equal(await page.getAttribute("#e-cards .ecard.on", "data-t"), vs[3].id, "the new value, just after, is open");
+
+  await page.click("#e-back");
+  await page.waitForSelector("#editor", { state: "hidden" });
+  await page.dblclick("[data-face=cover]");
+  await page.waitForSelector("#editor:not([hidden])");
+  const n = (await savedDeck(page)).instructions.length;
+  await page.click(".ecard-acts button[aria-label^='a new instruction']");
+  await saved(page);
+  assert.equal((await savedDeck(page)).instructions.length, n + 1);
+  assert.equal(await page.getAttribute("#e-cards .ecard.on", "data-t"), "ins:0", "the new card, first after the cover, is open");
   assert.deepEqual(page.errors, []);
 });

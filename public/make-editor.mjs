@@ -34,7 +34,7 @@ const KIND = { text: "text", rect: "box", ellipse: "oval", triangle: "triangle",
 const PLAIN = new Set(["Plain card", "Plain cover"]);
 
 const st = {
-  hooks: null, // from the deck screen: { deck, mine, targets(), faceOf(t), labelOf(t), cardOf(t), save(t, card), addValue(), close(t) }
+  hooks: null, // from the deck screen: { deck, mine, targets(), faceOf(t), labelOf(t), cardOf(t), save(t, card), addValue(after), close(t) }
   target: null, // "cover", "ins:<n>" (instruction card n, from 0) or a value's id
   cur: null, // the card being edited (artwork JSON; an instruction card's { blocks, tips })
   sel: [], // selected paths
@@ -928,23 +928,20 @@ function renderStrip() {
     } else b.append(el("span", null, st.hooks.labelOf(t)));
     b.onclick = () => { if (!justDragged(b)) go(t); };
     if (t !== "cover") { b.dataset.movable = ""; reorderable(b, { list: () => [...row.querySelectorAll(".ecard[data-movable]")], onDrop: (from, to) => reorderStrip(intro, from, to) }); }
-    return b;
-  }));
-  const add = el("button", "ecard add");
-  add.innerHTML = intro ? "<b>+</b><span>instruction</span>" : "<b>+</b><span>new value</span>";
-  add.onclick = intro
-    ? () => deckChange(() => st.hooks.addInstruction(groupTargets().length - 2))
-    : () => { const id = st.hooks.addValue(); if (id) { go(id); renderStrip(); } };
-  row.append(add);
-  // A copy of the card open now, just after it, opened in its place. Not the cover: there's one.
-  if (st.target !== "cover") {
-    const dup = el("button", "ecard add");
-    dup.innerHTML = "<b>⧉</b><span>duplicate</span>";
-    dup.title = "a copy of this card, just after it";
-    dup.onclick = () => deckChange(() => st.hooks.duplicate(st.target));
-    row.append(dup);
-  }
+    return t === st.target ? [b, cardActions(intro)] : b;
+  }).flat());
   row.querySelector(".on")?.scrollIntoView({ inline: "nearest", block: "nearest" });
+}
+/** Beside the card open now, in the strip: a new card just after it, and a copy of it just after it
+ *  (not of the cover: there's one), each opened in its place. */
+function cardActions(intro) {
+  const box = el("span", "ecard-acts"), t = st.target;
+  const b = (glyph, label, fn) => { const x = el("button", null, glyph); x.title = x.ariaLabel = label; x.onclick = fn; box.append(x); };
+  b("+", intro ? "a new instruction card, just after this one" : "a new value, just after this one", intro
+    ? () => deckChange(() => st.hooks.addInstruction(t === "cover" ? -1 : +t.slice(4)))
+    : () => { const id = st.hooks.addValue(t); if (id) { go(id); renderStrip(); } });
+  if (t !== "cover") b("⧉", "duplicate: a copy of this card, just after it", () => deckChange(() => st.hooks.duplicate(t)));
+  return box;
 }
 
 // ---- the panel ----------------------------------------------------------------------------------

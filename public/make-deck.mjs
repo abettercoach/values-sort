@@ -545,11 +545,12 @@ function newId() {
   return id;
 }
 /** Adds a value with a plain card of its word. Returns its id. */
-function addValue() {
+/** A new value: just after value `after` (an id), or at the end. Returns its id (null: the deck is full). */
+function addValue(after) {
   if (ed.deck.values.length >= LIMITS.values) return null;
   const id = newId();
-  const word = "new value";
-  ed.deck.values.push({ id, word, meaning: "", hidden: false, card: plainCard(word) });
+  const word = "new value", i = ed.deck.values.findIndex((v) => v.id === after);
+  ed.deck.values.splice(i < 0 ? ed.deck.values.length : i + 1, 0, { id, word, meaning: "", hidden: false, card: plainCard(word) });
   renderGrid(); changed(); printAll();
   return id;
 }
@@ -615,7 +616,7 @@ const editorHooks = {
     else { const v = valueOf(t); if (!v) return; v.card = card; }
     changed(); reprintSoon();
   },
-  addValue: () => addValue(),
+  addValue: (after) => addValue(after),
   /** Whether you can delete card `t` here: the deck's creator can, and not the cover. */
   canRemove: (t) => !isEditor() && t !== "cover",
   /** Deletes value `t` and its card (the editor has asked first). Returns the card to show next: the one
