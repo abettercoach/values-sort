@@ -88,6 +88,49 @@ export function rotateBy(o, deg, cx, cy) {
     o.points = p;
   } else turnBox(o);
 }
+/** Mirrors objects, left to right (across) or top to bottom: one in place (about the middle of its
+ *  frame); several as one, about the middle of the part of the card their frames cover (a frame
+ *  that runs off the card, a bleed, doesn't pull the middle off it). Where each is, its turn, its
+ *  corners, its fades and pattern lines mirror. Text can't print back to front: its place and turn
+ *  mirror, and its alignment (left and right swap), so its words land where they'd be; they still read. */
+export function mirror(card, paths, across) {
+  const objs = paths.map((p) => at(card, p)).filter(Boolean), boxes = objs.map(boxOf).filter(Boolean);
+  if (!boxes.length) return;
+  let u = union(boxes);
+  if (objs.length > 1) {
+    const c = cardBox(card), x0 = Math.max(u.x, c.x), y0 = Math.max(u.y, c.y), x1 = Math.min(u.x + u.w, c.x + c.w), y1 = Math.min(u.y + u.h, c.y + c.h);
+    if (x1 > x0 && y1 > y0) u = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  }
+  for (const o of objs) mirrorObj(o, across, across ? u.x + u.w / 2 : u.y + u.h / 2);
+}
+/** Mirrors one object about the line x = axis (across) or y = axis. */
+export function mirrorObj(o, across, axis) {
+  const r2 = (v) => Math.round(v * 100) / 100, k = across ? 0 : 1;
+  const flip = (p) => p.map((v, i) => (i % 2 === k ? r2(2 * axis - v) : v));
+  const box = (b) => {
+    // A box mirrors about its own middle (its own corners, if it has them), then its middle moves.
+    const m = [(b.x ?? 0) + b.w / 2, (b.y ?? 0) + b.h / 2];
+    if (b.type === "triangle" || b.points) b.points = (b.points ?? [b.x + b.w / 2, b.y, b.x + b.w, b.y + b.h, b.x, b.y + b.h]).map((v, i) => (i % 2 === k ? r2(2 * m[k] - v) : v));
+    const d = r2(2 * axis - 2 * m[k]);
+    if (across) b.x = r2((b.x ?? 0) + d); else b.y = r2((b.y ?? 0) + d);
+    if (b.points) b.points = b.points.map((v, i) => (i % 2 === k ? r2(v + d) : v));
+    if (b.rotate) b.rotate = -b.rotate;
+  };
+  if (o.type === "group") {
+    for (const c of o.items ?? []) mirrorObj(c, across, axis);
+    for (const m of o.mask ?? []) box(m);
+    return;
+  }
+  if (o.type === "line") o.points = flip(o.points);
+  else box(o);
+  // Text keeps reading forwards: its alignment swaps, so its words land where the mirror puts them.
+  if (o.type === "text" && across && o.align !== "center") { if (o.align === "right") delete o.align; else o.align = "right"; }
+  // A fade's direction and a pattern's lines mirror with it (its own inks: a swatch's are the card's).
+  const turn = (a) => (((across ? 180 - a : -a) % 360) + 360) % 360;
+  if (o.inks && typeof o.inks === "object") for (const v of Object.values(o.inks)) if (v && typeof v === "object" && !v.radial && v.angle != null) v.angle = turn(v.angle);
+  if (o.pattern?.angle != null) o.pattern.angle = (180 - o.pattern.angle) % 180;
+}
+
 /** The middle of an object's box, card units. */
 export const centerOf = (o) => { const b = boxOf(o); return b ? { x: b.x + b.w / 2, y: b.y + b.h / 2 } : null; };
 

@@ -1340,6 +1340,13 @@ function arrangeSection(objs) {
     }
     out.push(el("div", "sub", withCard ? "spread out evenly over the card" : "spread out evenly"), spread);
   }
+  const mirror = el("div", "eicons");
+  for (const [across, glyph, label] of [[true, "⇋", "mirror left to right (⇧H)"], [false, "⇵", "mirror top to bottom (⇧V)"]]) {
+    const b = el("button", null, glyph); b.title = b.ariaLabel = label;
+    b.onclick = () => doMirror(across);
+    mirror.append(b);
+  }
+  out.push(el("div", "sub", "mirror"), mirror);
   out.push(el("div", "sub", "order"), chips([["toBack", "to back"], ["back", "back"], ["front", "front"], ["toFront", "to front"]], (v) => order(v)));
   const g = n === 1 && objs[0].type === "group", more = [];
   if (n > 1 && sameList) more.push(["group", "group"]);
@@ -1348,6 +1355,7 @@ function arrangeSection(objs) {
   out.push(el("div", "sub", ""), chips(more, (v) => ({ group: doGroup, ungroup: doUngroup, duplicate, delete: doDelete })[v]()));
   return section("arrange", out);
 }
+function doMirror(across) { if (st.sel.length) edit((c) => E.mirror(c, st.sel, across)); }
 function order(where) { let paths; edit((c) => { paths = E.reorder(c, st.sel, where); }); select(paths); }
 function doGroup() { if (st.sel.length < 2) return; let p; edit((c) => { p = E.group(c, st.sel); }); if (p) select([p]); }
 function doUngroup() { if (st.sel.length !== 1) return; let ps; edit((c) => { ps = E.ungroup(c, st.sel[0]); }); select(ps); }
@@ -1563,6 +1571,7 @@ function keydown(e) {
     e.preventDefault(); return;
   }
   if (arrows[e.key] && !st.sel.length && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { step(e.key === "ArrowLeft" ? -1 : 1); e.preventDefault(); return; }
+  if (!mod && e.shiftKey && st.sel.length && (e.key === "H" || e.key === "V")) { doMirror(e.key === "H"); e.preventDefault(); return; }
   if (!mod) {
     const tool = { v: "select", t: "text", b: "rect", o: "ellipse", y: "triangle", l: "line" }[e.key.toLowerCase()];
     if (tool) { setTool(tool); e.preventDefault(); }
